@@ -14,3 +14,9 @@ for name, data in {
 }.items():
     (root/(name+".fastq")).write_bytes(data)
     print(name, len(data), hashlib.sha256(data).hexdigest())
+
+with (root / "varied.fastq").open("wb") as stream:
+    for index in range(250000):
+        size = 75 + (index * 73) % 177
+        stream.write(f"@read_{index} instrument:1:2:3\n".encode())
+        stream.write((b"ACGT" * 63)[:size] + b"\n+\n" + b"I" * size + b"\n")
