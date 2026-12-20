@@ -13,11 +13,14 @@ def budget(threads: Int) raises -> Int:
     return max(1, num_logical_cores()) if threads == 0 else threads
 
 
+def _native_fd(handle: FileHandle) -> Int32:
+    # Darwin declares dup with a scalar C int. Passing the Mojo wrapper
+    # directly gives LLVM a conflicting single-field struct signature.
+    return RawFileDescriptor(handle)._raw()
+
+
 def seekable(handle: FileHandle) raises -> Bool:
-    if (
-        external_call["lseek", Int](RawFileDescriptor(handle), Int(0), Int32(1))
-        >= 0
-    ):
+    if external_call["lseek", Int](_native_fd(handle), Int(0), Int32(1)) >= 0:
         return True
     var code: Int32
     comptime if CompilationTarget.is_linux():
@@ -44,7 +47,7 @@ struct Parallel(Movable):
         self.handle = 0
         # The path ABI opens a native reader on the already selected file.
         # Keep a duplicate alive through rg_open, then retire the probe reader.
-        var fd = external_call["dup", Int32](RawFileDescriptor(file))
+        var fd = external_call["dup", Int32](_native_fd(file))
         if fd < 0:
             raise Error("Cannot duplicate compressed input")
         var path = String("/dev/fd/") + String(fd)
