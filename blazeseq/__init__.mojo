@@ -60,6 +60,7 @@ from blazeseq.gff import (
 )
 
 from blazeseq.io import (
+    BgzfReader,
     FileReader,
     MemoryReader,
     GZFile,
@@ -85,3 +86,13 @@ from blazeseq.fastq.paired import PairedFastqReader, PairError
 from blazeseq.fastq.device import Full, Seq, Qual, Both
 from blazeseq.fastq.packed import PackedDnaView, Encoding
 from blazeseq.fastq.device_reader import DeviceBatches
+
+from blazeseq.alignment import (
+    Alignment,
+    AlignmentHeader,
+    AlignmentFlags,
+    AlignmentView,
+    AlignmentRecord,
+)
+from blazeseq.sam import SamReader
+from blazeseq.bam import BamReader

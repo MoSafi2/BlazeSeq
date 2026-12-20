@@ -1,0 +1,123 @@
+"""Checked BAM core and variable-field boundaries over a complete record."""
+
+from blazeseq.alignment.fields import _le32
+from blazeseq.alignment.record import _Slice, _Layout, AlignmentFlags
+from blazeseq.alignment import AlignmentHeader
+
+
+def _signed(d: Span[Byte, _], p: Int) -> Int:
+    var n = _le32(d, p)
+    return n if n < 2147483648 else n - 4294967296
+
+
+def _reference(header: AlignmentHeader, id: Int) raises -> _Slice:
+    if id == -1:
+        return _Slice(0, 0)
+    if id < 0 or id >= len(header._locations):
+        raise Error("Invalid BAM reference ID")
+    return header._locations[id]
+
+
+def _check_aux(
+    d: Span[Byte, _], start: Int, cigar: _Slice, placeholder: Bool
+) raises -> _Slice:
+    var actual = cigar
+    var i = start
+    while i < len(d):
+        if len(d) - i < 3:
+            raise Error("Truncated BAM tag")
+        var cg = placeholder and d[i] == 67 and d[i + 1] == 71
+        var kind = d[i + 2]
+        i += 3
+        if kind == 90 or kind == 72:  # Z, H
+            while i < len(d) and d[i]:
+                i += 1
+            if i == len(d):
+                raise Error("Unterminated BAM tag")
+            i += 1
+            continue
+        var count = 1
+        var array = kind == 66
+        if array:
+            if len(d) - i < 5:
+                raise Error("Truncated BAM array")
+            kind = d[i]
+            count = _le32(d, i + 1)
+            i += 5
+            # A long CIGAR is stored in CG:B,I instead of the two-op stub.
+            if cg and kind == 73 and count > 65535:
+                actual = _Slice(i, i + 4 * count)
+        if kind == 99 or kind == 67 or (kind == 65 and not array):
+            i += count
+        elif kind == 115 or kind == 83:
+            i += 2 * count
+        elif kind == 105 or kind == 73 or kind == 102:
+            i += 4 * count
+        elif kind == 100 and not array:
+            i += 8 * count
+        else:
+            raise Error("Invalid BAM tag type")
+        if i > len(d):
+            raise Error("Truncated BAM tag payload")
+    return actual
+
+
+def decode(d: Span[Byte, _], header: AlignmentHeader) raises -> _Layout:
+    if len(d) < 32:
+        raise Error("Short BAM core")
+    var ref_id = _signed(d, 0)
+    var pos = _signed(d, 4)
+    var name_end = 32 + Int(d[8])
+    var op_count = Int(d[12]) + 256 * Int(d[13])
+    var flags = UInt16(d[14]) | (UInt16(d[15]) << 8)
+    var n = _signed(d, 16)
+    var mate_id = _signed(d, 20)
+    var mate_pos = _signed(d, 24)
+    if pos < -1 or mate_pos < -1 or n < 0:
+        raise Error("Invalid BAM position or sequence length")
+    var seq = name_end + op_count * 4
+    var qual = seq + (n + 1) // 2
+    var aux = qual + n
+    if aux > len(d) or name_end < 34 or d[name_end - 1] != 0:
+        raise Error("Invalid BAM record layout")
+    for ch in d[32 : name_end - 1]:
+        if ch < 33 or ch > 126 or ch == 64:
+            raise Error("Invalid BAM QNAME")
+    var name = _Slice(32, name_end - 1)
+    if name_end == 34 and d[32] == 42:
+        name.end = 32
+    var placeholder = (
+        op_count == 2
+        and _le32(d, name_end) == (n << 4) + 4
+        and (d[name_end + 4] & 15) == 3
+    )
+    var cigar = _check_aux(d, aux, _Slice(name_end, seq), placeholder)
+    var query_length = 0
+    for p in range(cigar.start, cigar.end, 4):
+        var op = _le32(d, p)
+        var code = op & 15
+        if code > 8:
+            raise Error("Invalid BAM CIGAR opcode")
+        if code == 0 or code == 1 or code == 4 or code == 7 or code == 8:
+            query_length += op >> 4
+    if n and op_count and query_length != n:
+        raise Error("CIGAR and SEQ lengths differ")
+    var scores = _Slice(qual, aux)
+    if n and d[qual] == 255:
+        scores.end = qual
+    return _Layout(
+        name,
+        _reference(header, ref_id),
+        cigar,
+        _reference(header, mate_id),
+        _Slice(seq, qual),
+        scores,
+        _Slice(aux, len(d)),
+        AlignmentFlags(flags),
+        pos,
+        d[9],
+        mate_pos,
+        _signed(d, 28),
+        n,
+        True,
+    )

@@ -8,7 +8,28 @@
 [![Mojo](https://img.shields.io/badge/Mojo-1.3+-fire)](https://mojolang.org)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
-BlazeSeq reads FASTQ, FASTA, FAI, BED, GFF3 and GTF. Use borrowed FASTQ views, packed records or columnar batches for GPU transfer. See the [Python bindings](python/README.md) for wheel usage.
+BlazeSeq reads FASTQ, FASTA, FAI, BED, GFF3, GTF, SAM and BAM. Use borrowed FASTQ views, packed records or columnar batches for GPU transfer. See the [Python bindings](python/README.md) for wheel usage.
+
+## Reading alignments
+
+Use `SamReader` for text or gzip-compressed SAM and `BamReader` for BGZF-compressed BAM. Both expose the header before the first alignment. BAM decompression uses zlib one block at a time.
+
+```mojo
+from blazeseq import BamReader
+
+def main() raises:
+    var reader = BamReader("reads.bam")
+    while case .some(row) = reader.next_view():
+        if row.flags().is_unmapped():
+            continue
+        print(row.qname(), row.reference_name(), row.position(), row.sequence_length())
+```
+
+Positions are zero-based. Unavailable positions and MAPQ return `None`. Sequence indexing returns ASCII bytes and quality indexing returns numeric Phred scores. Missing sequence and quality fields have length zero. `raw_tags()` exposes the original SAM or BAM auxiliary bytes.
+
+Use the checked loop above to propagate parse failures. The convenience `views()` and `records()` loops report errors and stop. Borrowed rows and their fields expire on advancement. Keep a row with `row.to_record()` or `reader.next_record()`, and call `record.view()` to access its fields. For repeated reads into the same allocation, pass an `AlignmentRecord` to `reader.read_into(record)`.
+
+Try `pixi run mojo run -I . examples/checked_alignments.mojo bam tests/test_data/alignment/reads.bam`. Change `bam` to `sam` and use `reads.sam` for the text equivalent.
 
 ## Quick start
 

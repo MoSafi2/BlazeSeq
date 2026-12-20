@@ -1,0 +1,140 @@
+"""Sequential SAM input over files, gzip paths and injected byte readers."""
+
+from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
+from blazeseq.alignment import AlignmentHeader, AlignmentRecord, AlignmentView
+from blazeseq.errors import ParseError
+from blazeseq.io import Reader, FileReader, GzipReader, LineIterator
+from blazeseq.sam.scan import scan, add_header_line
+
+
+struct SamReader[R: Reader = GzipReader[FileReader]](Movable):
+    """Use checked next_view() or next_record() for error-sensitive reads."""
+
+    var _lines: LineIterator[Self.R]
+    var _header: AlignmentHeader
+    var _number: Int
+    var _failed: Bool
+
+    def __init__(
+        out self,
+        var reader: Self.R,
+        *,
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = MAX_CAPACITY,
+        max_header_bytes: Int = MAX_CAPACITY,
+    ) raises:
+        if capacity <= 0 or max_capacity < capacity or max_header_bytes < 0:
+            raise Error("Invalid SAM capacity")
+        self._lines = LineIterator(reader^, capacity, True, max_capacity)
+        self._header = AlignmentHeader()
+        self._failed = False
+        self._number = 0
+        # Probe one byte before consuming a line, including after a refill.
+        while True:
+            if not len(self._lines.buffer) and not self._lines.buffer.is_eof():
+                _ = self._lines.buffer.compact_and_fill()
+            if not len(self._lines.buffer) or self._lines.buffer[0] != 64:
+                break
+            var line = self._lines.next_line()
+            if self._lines.stream_position() > max_header_bytes:
+                raise Error("SAM header exceeds byte limit")
+            add_header_line(self._header, line)
+
+    def __init__(
+        out self: SamReader[GzipReader[FileReader]],
+        path: String,
+        *,
+        threads: Int = 1,
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = MAX_CAPACITY,
+        max_header_bytes: Int = MAX_CAPACITY,
+    ) raises:
+        self = type_of(self)(
+            GzipReader[FileReader](path, threads=threads),
+            capacity=capacity,
+            max_capacity=max_capacity,
+            max_header_bytes=max_header_bytes,
+        )
+
+    def header(self) -> ref[self] AlignmentHeader:
+        return self._header
+
+    def next_view(
+        mut self,
+    ) raises ParseError -> Optional[
+        AlignmentView[type_of(self._lines.buffer.view()).origin]
+    ]:
+        """Return None only at clean EOF. A malformed record stops the reader.
+        """
+        var pos = Int64(self._lines.stream_position())
+        var number = self._lines.get_line_number() + 1
+        if self._failed:
+            raise ParseError(
+                "SAM reader stopped after an earlier failure",
+                self._number + 1,
+                number,
+                pos,
+            )
+        self._failed = True
+        try:
+            if case .some(line) = self._lines.read_line():
+                var layout = scan(line)
+                self._number += 1
+                self._failed = False
+                return AlignmentView(line, layout, line)
+        except e:
+            raise ParseError(String(e), self._number + 1, number, pos)
+        self._failed = False
+        return None
+
+    def next_record(mut self) raises ParseError -> Optional[AlignmentRecord]:
+        if case .some(row) = self.next_view():
+            return row.to_record()
+        return None
+
+    def read_into(
+        mut self, mut record: AlignmentRecord
+    ) raises ParseError -> Bool:
+        """Replace only after successful parsing. Preserve record on EOF or error.
+        """
+        if case .some(row) = self.next_view():
+            record._replace(row)
+            return True
+        return False
+
+    def views(mut self) -> _Views[Self.R, origin_of(self)]:
+        return _Views(Pointer(to=self))
+
+    def records(mut self) -> _Records[Self.R, origin_of(self)]:
+        return _Records(self.views())
+
+
+@fieldwise_init
+struct _Views[R: Reader, o: MutOrigin](Movable):
+    var src: Pointer[SamReader[Self.R], Self.o]
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(
+        mut self,
+    ) raises StopIteration -> AlignmentView[
+        type_of(self.src[]._lines.buffer.view()).origin
+    ]:
+        try:
+            if case .some(row) = self.src[].next_view():
+                return row
+        except err:
+            print(err)
+        raise StopIteration()
+
+
+@fieldwise_init
+struct _Records[R: Reader, o: MutOrigin](Movable):
+    var cursor: _Views[Self.R, Self.o]
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(mut self) raises StopIteration -> AlignmentRecord:
+        return self.cursor.__next__().to_record()
