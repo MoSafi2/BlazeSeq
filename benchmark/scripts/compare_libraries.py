@@ -187,8 +187,7 @@ def main():
             "title": "Plain FASTQ",
             "input": fastq,
             "commands": {
-                "BlazeSeq masks": [binaries / "plain", fastq, "masks"],
-                "BlazeSeq memchr-seq": [binaries / "plain", fastq, "memchr-seq"],
+                "BlazeSeq": [binaries / "plain", fastq],
                 "needletail": [rust / "needletail_runner", fastq],
                 "seq_io": [rust / "seq_io_runner", fastq],
                 "kseq (C)": [binaries / "kseq", fastq],
@@ -295,7 +294,7 @@ def main():
             "BlazeSeq ASCII/quality validation disabled; libraries retain their structural checks.",
             "BlazeSeq batches copy into SoA buffers; Rust RecordSets retain views into buffers.",
             "seq_io's requested record-set size uses an approximate byte capacity.",
-            "Gzip throughput uses uncompressed input bytes. RapidgzipReader currently delegates to single-threaded GZFile.",
+            "Gzip throughput uses uncompressed input bytes. The worker budget selects serial zlib or parallel rapidgzip.",
             "Synthetic warm-cache CPU parsing measurements, not disk or invalid-input benchmarks.",
         ],
     }

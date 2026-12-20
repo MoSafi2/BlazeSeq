@@ -1,6 +1,6 @@
 from std.sys import argv
 from blazeseq import FileReader, GZFile
-from blazeseq import FastqParser, ParserConfig
+from blazeseq import FastqReader
 from std.pathlib import Path
 
 
@@ -13,14 +13,10 @@ def main() raises:
         )
         return
     var file_name: String = args[1]
-    comptime config = ParserConfig(
-        check_ascii=False,
-        check_quality=False,
-        buffer_capacity=64 * 1024,
-        buffer_growth_enabled=False,
-    )
 
-    var parser = FastqParser[FileReader, config](FileReader(Path(file_name)))
+    var parser = FastqReader[
+        FileReader, check_ascii=False, check_quality=False
+    ](FileReader(Path(file_name)), capacity=64 * 1024)
     var total_reads = 0
     var total_base_pairs = 0
 

@@ -134,7 +134,7 @@ Results: `benchmark_results.md`, `benchmark_results.json`. Ensure at least ~5 GB
 
 ## 3. Parser comparison (gzip FASTQ)
 
-Compares **decompress + parse** across kseq (C + zlib), seq_io (Rust, flate2), needletail (Rust), and BlazeSeq (RapidgzipReader).
+Compares **decompress + parse** across kseq (C + zlib), seq_io (Rust, flate2), needletail (Rust), and BlazeSeq (FastqReader).
 
 - **Data**: Same 3 GB synthetic FASTQ, compressed with `gzip` to a single `.fastq.gz`; only the compressed file is used during hyperfine.
 - **Output**: Separate from plain benchmark — `benchmark_results_gzip.md` / `benchmark_results_gzip.json` (multi-threaded) or `benchmark_results_gzip_single.md` / `.json` (single-threaded).

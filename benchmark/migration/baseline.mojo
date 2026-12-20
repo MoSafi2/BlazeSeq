@@ -1,10 +1,8 @@
 from std.sys import argv
 from std.pathlib import Path
-from blazeseq.fastq.parser import FastqParser
+from blazeseq.fastq.reader import FastqReader
 from blazeseq.io.readers import FileReader
 from std.time import perf_counter_ns
-
-
 
 
 def main() raises:
@@ -15,7 +13,9 @@ def main() raises:
                 var n = 0
                 var start = perf_counter_ns()
                 try:
-                    var p = FastqParser[FileReader](FileReader(Path(root + name + ".fastq")), String(schema))
+                    var p = FastqReader[FileReader](
+                        FileReader(Path(root + name + ".fastq")), String(schema)
+                    )
                     if mode == "records":
                         for _ in p.records():
                             n += 1
@@ -26,8 +26,7 @@ def main() raises:
                         for b in p.batches(2):
                             n += len(b)
                     else:
-                        while p.has_more():
-                            _ = p.next_record()
+                        while case .some(_) = p.next_record():
                             n += 1
                 except e:
                     print(name, schema, mode, n, e)

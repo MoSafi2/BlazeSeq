@@ -1,6 +1,6 @@
 """BlazeSeq FASTQ batch runner for benchmarking.
 
-Iterates over `FastqParser.batches(batch_size)` and computes:
+Iterates over `FastqReader.batches(batch_size)` and computes:
 - total_reads: total number of FASTQ records
 - total_base_pairs: sum of sequence lengths (bases) across all records
 
@@ -14,7 +14,7 @@ from std.sys import argv
 from std.pathlib import Path
 
 from blazeseq.io.readers import FileReader
-from blazeseq.fastq.parser import FastqParser, ParserConfig
+from blazeseq.fastq.reader import FastqReader
 from blazeseq.CONSTS import KB
 
 
@@ -32,14 +32,9 @@ def main() raises:
             print("batch_size must be positive")
             return
 
-    comptime config = ParserConfig(
-        check_ascii=False,
-        check_quality=False,
-        buffer_capacity=64 * KB,
-        buffer_growth_enabled=False,
-    )
-
-    var parser = FastqParser[FileReader, config](FileReader(Path(file_path)))
+    var parser = FastqReader[
+        FileReader, check_ascii=False, check_quality=False
+    ](FileReader(Path(file_path)), capacity=64 * KB)
 
     var total_reads: Int = 0
     var total_base_pairs: Int = 0

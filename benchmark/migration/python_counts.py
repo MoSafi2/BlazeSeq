@@ -7,7 +7,7 @@ for name in ("valid", "empty", "middle", "short", "missing"):
         for batches in (False, True):
             count = 0
             try:
-                factory = getattr(blazeseq, "reader", None) or blazeseq.parser
+                factory = blazeseq.reader
                 reader = factory(str(Path(sys.argv[1]) / (name+".fastq")), schema)
                 for item in reader.batches_with_size(2) if batches else reader:
                     count += sum(1 for _ in item) if batches else 1

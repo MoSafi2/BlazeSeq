@@ -1,7 +1,7 @@
 """BlazeSeq gzip parser runner for benchmarking.
 
 Reads a gzip-compressed FASTQ file (.fastq.gz) from the given path using
-RapidgzipReader, counts records and base pairs, and prints exactly
+automatic decoding, counts records and base pairs, and prints exactly
 "records base_pairs" on one line for verification against other parsers.
 
 Usage:
@@ -10,8 +10,7 @@ Usage:
 
 from std.sys import argv
 from std.pathlib import Path
-from blazeseq.io.readers import RapidgzipReader
-from blazeseq.fastq.parser import FastqParser, ParserConfig
+from blazeseq.fastq.reader import FastqReader
 
 
 def main() raises:
@@ -29,19 +28,12 @@ def main() raises:
     if len(args) >= 3:
         parallelism = UInt32(atol(args[2]))
 
-    comptime config = ParserConfig(
-        check_ascii=False,
-        check_quality=False,
-        buffer_capacity=1024 * 1024,
-        buffer_growth_enabled=False,
-    )
-
-    var parser = FastqParser[RapidgzipReader, config](
-        RapidgzipReader(file_path, parallelism=parallelism)
+    var parser = FastqReader(
+        file_path, threads=Int(parallelism), capacity=1024 * 1024
     )
     var total_reads: Int = 0
     var total_base_pairs: Int = 0
-    for record in parser.views():
+    while case .some(record) = parser.next_view():
         total_reads += 1
         total_base_pairs += len(record)
 

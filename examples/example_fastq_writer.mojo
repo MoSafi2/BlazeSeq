@@ -18,7 +18,7 @@ from std.sys import argv
 from std.os import remove
 from std.collections.string import StringSpan
 
-from blazeseq import FastqRecord, FastqParser, FileReader, GZFile
+from blazeseq import FastqRecord, FastqReader, FileReader, GZFile
 from blazeseq.io.writers import WriterBackend
 from blazeseq.io.buffered import (
     BufferedWriter,
@@ -114,11 +114,11 @@ def example_read_then_write_plain_and_gzip(input_path: String) raises:
     # Parse all records
     var records = List[FastqRecord]()
     if is_gz:
-        var parser = FastqParser[GZFile](GZFile(path_str, "rb"), "sanger")
+        var parser = FastqReader[GZFile](GZFile(path_str, "rb"), "sanger")
         for record in parser.records():
             records.append(record.copy())
     else:
-        var parser = FastqParser[FileReader](
+        var parser = FastqReader[FileReader](
             FileReader(Path(path_str)), "sanger"
         )
         for record in parser.records():

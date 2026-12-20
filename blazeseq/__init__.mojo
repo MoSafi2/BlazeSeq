@@ -13,8 +13,8 @@ Key features:
 - Multiple quality schemas: generic, sanger, solexa, illumina_1.3/1.5/1.8.
 - Readers: `FileReader`, `MemoryReader`, `GZFile`. Writers: `FileWriter`, `MemoryWriter`, `GZWriter`.
 
-Exceptions:
-- The public API (e.g. `FastqReader.next_view()`, `next_record()`) raises only Mojo `Error` and `EOFError`. Parse and buffer-capacity failures use `Error` with consistent messages; end-of-input uses `EOFError`. Iterators (`records()`, `views()`, `batches()`) catch `EOFError` and raise `StopIteration` instead.
+Checked FASTQ reads return None at EOF and raise ParseError on failure.
+Single-reader iterators report errors and stop.
 
 Example:
     ```mojo

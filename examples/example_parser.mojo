@@ -1,8 +1,8 @@
-"""Example: Using `FastqParser` for FASTQ parsing.
+"""Example: Using `FastqReader` for FASTQ parsing.
 
 This example demonstrates:
-1. `FastqParser`: Parsing records one at a time with validation (ASCII + quality schema)
-2. `FastqParser`: Parsing with validation disabled for maximum speed
+1. `FastqReader`: Parsing records one at a time with validation (ASCII + quality schema)
+2. `FastqReader`: Parsing with validation disabled for maximum speed
 
 Use `parser.records()` for owned `FastqRecord`s, `parser.views()` for zero-copy `FastqView`s,
 or `parser.batches()` for `FastqBatch` (SoA). Direct methods: `next_record()`, `next_view()`, `next_batch()`.
@@ -11,28 +11,27 @@ Usage:
     pixi run mojo run examples/example_parser.mojo /path/to/file.fastq
 """
 
-from blazeseq import FastqParser, FileReader
-from blazeseq.fastq import ParserConfig
+from blazeseq import FastqReader, FileReader
 from std.pathlib import Path
 from std.sys import argv
 
 
 # ---------------------------------------------------------------------------
-# Example 1: FastqParser - Single record iteration via records()
+# Example 1: FastqReader - Single record iteration via records()
 # ---------------------------------------------------------------------------
 
 
 def example_record_parser(file_path: String) raises:
     """
-    Example using FastqParser to parse records one at a time via parser.records().
+    Example using FastqReader to parse records one at a time via parser.records().
     Useful for streaming processing or when you need to process records individually.
     """
     print("=" * 60)
-    print("Example 1: FastqParser - Single record iteration")
+    print("Example 1: FastqReader - Single record iteration")
     print("=" * 60)
     print()
 
-    var parser = FastqParser[FileReader](FileReader(Path(file_path)), "generic")
+    var parser = FastqReader[check_ascii=True, check_quality=True](file_path)
 
     var record_count = 0
     var total_base_pairs = 0
@@ -46,7 +45,7 @@ def example_record_parser(file_path: String) raises:
             print(t"Record {record_count}:")
             print(t"  Id: {record.id()}")
             print(t"  Sequence length: {len(record)}")
-            print(t"  Quality length: {len(record._quality)}")
+            print(t"  Quality length: {record.quality().byte_length()}")
             print()
 
     print("Summary:")
@@ -56,24 +55,22 @@ def example_record_parser(file_path: String) raises:
 
 
 # ---------------------------------------------------------------------------
-# Example 2: FastqParser - No validation (faster)
+# Example 2: FastqReader - No validation (faster)
 # ---------------------------------------------------------------------------
 
 
 def example_record_parser_no_validation(file_path: String) raises:
     """
-    Example using FastqParser with validation disabled for maximum speed.
+    Example using FastqReader with validation disabled for maximum speed.
     Use when you trust the input data format.
     """
     print("=" * 60)
-    print("Example 2: FastqParser - No validation (faster)")
+    print("Example 2: FastqReader - No validation (faster)")
     print("=" * 60)
     print()
 
-    # Disable both ASCII and quality validation via ParserConfig for maximum performance
-    var parser = FastqParser[
-        FileReader, ParserConfig(check_ascii=False, check_quality=False)
-    ](FileReader(Path(file_path)), "generic")
+    # Disable both ASCII and quality validation for maximum performance
+    var parser = FastqReader[check_ascii=False, check_quality=False](file_path)
 
     var record_count = 0
     var total_base_pairs = 0
@@ -87,7 +84,7 @@ def example_record_parser_no_validation(file_path: String) raises:
             print(t"Record {record_count}:")
             print(t"  Id: {record.id()}")
             print(t"  Sequence length: {len(record)}")
-            print(t"  Quality length: {len(record._quality)}")
+            print(t"  Quality length: {record.quality().byte_length()}")
             print()
 
     print("Summary:")
@@ -97,23 +94,21 @@ def example_record_parser_no_validation(file_path: String) raises:
 
 
 # ---------------------------------------------------------------------------
-# Example 3: FastqParser - Parsing in batches
+# Example 3: FastqReader - Parsing in batches
 # ---------------------------------------------------------------------------
 
 
 def example_batched_parser(file_path: String) raises:
     """
-    Example using FastqParser for parsing in batches.
+    Example using FastqReader for parsing in batches.
     Use parser.batches() for FastqBatch (SoA) when you need batch processing.
     """
     print("=" * 60)
-    print("Example 3: FastqParser - Parsing in batches")
+    print("Example 3: FastqReader - Parsing in batches")
     print("=" * 60)
     print()
 
-    var parser = FastqParser[
-        FileReader, ParserConfig(check_ascii=True, check_quality=True)
-    ](FileReader(Path(file_path)), "generic")
+    var parser = FastqReader[check_ascii=True, check_quality=True](file_path)
 
     var record_count = 0
     var total_base_pairs = 0
@@ -126,7 +121,7 @@ def example_batched_parser(file_path: String) raises:
                 print(t"Record {i + 1}:")
                 print(t"  Id: {rec.id()}")
                 print(t"  Sequence length: {len(rec)}")
-                print(t"  Quality length: {len(rec._quality)}")
+                print(t"  Quality length: {rec.quality().byte_length()}")
                 print()
             batch_no += 1
         record_count += batch.num_records()
@@ -144,7 +139,7 @@ def example_batched_parser(file_path: String) raises:
 
 
 def main() raises:
-    """Main function that runs FastqParser examples."""
+    """Main function that runs FastqReader examples."""
 
     var args = argv()
     if len(args) < 2:

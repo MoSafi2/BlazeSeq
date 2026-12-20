@@ -8,121 +8,67 @@
 [![Mojo](https://img.shields.io/badge/Mojo-1.3+-fire)](https://mojolang.org)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
-A high-throughput **FASTQ** parser written in [Mojo](https://docs.modular.com/mojo/). BlazeSeq targets several GB/s throughput from disk using zero-copy parsing, with owned records and GPU-friendly batching for read pipelines. It also supports streaming **FASTA** and samtools-style **`.fai`** index files (five- or six-column rows from `faidx`, index metadata only). Gzip parsing remains available through `GZFile` and a temporary `RapidgzipReader` compatibility wrapper while the external `rapidgzip` dependency is disabled. Configurable validation is available — all through a single unified API.
+BlazeSeq reads FASTQ, FASTA, FAI, BED, GFF3 and GTF. Use borrowed FASTQ views, packed records or columnar batches for GPU transfer. See the [Python bindings](python/README.md) for wheel usage.
 
-## ✨ Key Features
+## Migrating to Mojo 1.3
 
-- **SIMD-accelerated scanning** — Vectorized from the ground up using mojo SIMD first-class support.
-- **Three parsing modes** — Choose your trade-off between speed and convenience:
-  - `views()` — Zero-copy views (fastest, borrow semantics)
-  - `records()` — Owned records (thread-safe)
-  - `batches()` — Structure-of-Arrays for GPU upload
-- **Compile-time validation toggles** — Enable/Disable ASCII/quality-range checks at compile time for maximum throughput
-- **Gzip reader compatibility** — Gzipped FASTQ (`.fastq.gz`) works through `GZFile`, and `RapidgzipReader` is currently a compatibility wrapper with the same constructor signature while the external dependency is disabled.
-- **FASTA and FAI** — Streaming FASTA parsing and `.fai` index files; see the API reference for `FastaParser` and `FaiParser`.
+Use Mojo 1.3 or newer and MAX 26.8 or newer. From a checkout run `pixi install`, then `pixi run mojo run -I . examples/checked_fastq.mojo tests/test_data/fastq_parser/example.fastq`.
 
-![Throughput](benchmark/results/assets/throughput_gbps.png)
+| Previous type | Import from `blazeseq` |
+| --- | --- |
+| FastqParser | FastqReader |
+| FastaParser | FastaReader |
+| FaiParser | FaiReader |
+| BedParser | BedReader |
+| Gff3Parser | Gff3Reader |
+| GtfParser | GtfReader |
 
-## Quick Start
+Format modules now end in `.reader`. The byte-source trait is still `Reader`. Both FASTQ and FASTA drop `ParserConfig`. Use named compile-time flags such as `check_ascii=True`. FASTQ also accepts `check_quality` and `grow`. Pass size limits and the quality schema at runtime.
 
-### Mojo package from repo (Pixi)
-
-Use BlazeSeq as a Mojo dependency in your project. Install [pixi](https://prefix.dev/docs/pixi/) first, then add BlazeSeq to your `pixi.toml`:
-
-```toml
-[dependencies]
-blazeseq = { git = "https://github.com/MoSafi2/BlazeSeq", branch = "main" }
-```
-
-Then run `pixi install`. BlazeSeq requires Mojo 1.3 or later and MAX 26.8 or later. CPU parsing runs without GPU hardware. Device batches and transfer helpers are part of `blazeseq`.
-
-## Python bindings (experimental)
-
-Python bindings are available via a wheel-only package on PyPI. They are **experimental** and may change. Install with `pip install blazeseq` or `uv pip install blazeseq`. Usage and API are documented in [python/README.md](python/README.md).
-
-### 🛠 Usage examples
-
-```sh
-# FastqParser with and without validation
-pixi run mojo run examples/example_parser.mojo /path/to/file.fastq
-
-# GPU needleman-wunsch global alignment (requires GPU)
-pixi run mojo run -I . examples/nw_gpu/main.mojo
-```
-
-### Count reads and base pairs
+### Read a file
 
 ```mojo
-from blazeseq import FastqParser, FileReader
-from std.pathlib import Path
+from blazeseq import FastqReader
 
 def main() raises:
-    var parser = FastqParser(FileReader(Path("data.fastq")), "sanger")
-    var reads = 0
-    var bases = 0
-    for record in parser.records():
-        reads += 1
-        bases += len(record)
-    print(reads, bases)
+    var reader = FastqReader("reads.fastq")
+    for record in reader.records():
+        print(record.id(), len(record))
 ```
 
-### Maximum speed (validation off)
+Owned records pack all three fields together. For a borrowed view use `for index, row in reader.views().enumerate()`. Finish using the view before advancing. Borrowed `.zip()` stops with the shorter input. It cannot verify matching counts.
+
+### Propagate errors
 
 ```mojo
-from blazeseq import FastqParser, ParserConfig, FileReader
-from std.pathlib import Path
+from blazeseq import FastqReader
 
 def main() raises:
-    comptime config = ParserConfig(check_ascii=False, check_quality=False)
-    var parser = FastqParser[config=config](FileReader(Path("data.fastq")), "generic")
-    for view in parser.views():   # zero-copy
-        _ = len(view)
-```
-
-### Batched (for GPU pipelines)
-
-```mojo
-from blazeseq import FastqParser, FileReader
-from std.pathlib import Path
-from max.gpu.host import DeviceContext
-
-
-def main() raises:
-    var ctx = DeviceContext()
-    var parser = FastqParser(
-        FileReader(Path("data.fastq")), schema="generic", batch_size=4096
+    var reader = FastqReader[check_ascii=True, check_quality=True](
+        "reads.fastq.gz", schema="sanger", threads=4, capacity=262144
     )
-    for batch in parser.batches():
-        var device_batch = batch.to_device(ctx)
-        # Use device_batch's structure-of-arrays buffers in a GPU kernel.
-
-        # Alternatively, upload from owned pinned staging buffers:
-        var staged = batch.stage(ctx)
-        var staged_device_batch = staged^.to_device(ctx)
+    while case .some(row) = reader.next_view():
+        print(row.id(), len(row))
 ```
 
-### Reading gzip
+Checked FASTQ methods return an optional value at clean EOF and raise `ParseError` on failure. Use `next_record()` or `next_batch(4096)` for owned results. Ordinary single-reader loops print a diagnostic and stop on error because the iterator protocol cannot forward typed parse errors. Use checked reads when completeness matters.
 
-BlazeSeq currently ships with a compatibility `RapidgzipReader` that preserves the public API but delegates to `GZFile` while the external `rapidgzip` package is disabled.
+For reusable storage, call `reader.read_into(record)` or `reader.read_into(batch)`. A false result leaves previous contents intact. After a later record fails, a batch keeps the successful prefix of the current read. The reader's `batch_size` limits records per read. The batch constructor's `capacity`, `avg_id_length` and `avg_read_length` only reserve space.
+
+### Read paired files
 
 ```mojo
-from blazeseq import RapidgzipReader, FastqParser
+from blazeseq import PairedFastqReader
 
-var reader = RapidgzipReader("data.fastq.gz", parallelism=4)  # parallelism is currently ignored.
-var parser = FastqParser(reader^, "illumina_1.8")
-for record in parser.records():
-    _ = record.id()
+def main() raises:
+    with PairedFastqReader("R1.fq.gz", "R2.fq.gz", threads=4) as pairs:
+        for left, right in pairs:
+            print(left.id(), right.id())
 ```
 
-## Architecture & Trade-offs
+The pair scope checks counts only. Leaving early reports incomplete traversal without draining either input. Direct `while case .some(pair) = reader.next_view()` checks counts when driven to exhaustion. Pair errors identify the shorter side and position.
 
-| Mode                           | Return Type        | Copies Data? | Use When                                                           |
-| ------------------------------ | ------------------ | ------------ | ------------------------------------------------------------------ |
-| `next_view()` / `views()`      | `FastqView`        | **No**       | Streaming transforms (QC, filtering) where you process and discard. Not thread-safe |
-| `next_record()` / `records()`  | `FastqRecord`      | **Yes**      | Simple scripting, building in-memory collections       |
-| `next_batch()` / `batches()`   | `FastqBatch` (SoA) | **Yes**      | GPU pipelines, parallel CPU operations                |
-
-**Critical**: `FastqView` spans are only valid until the next parser operation. Do not store them in collections or use after iteration advances.
+The path constructor probes content. One thread selects streaming zlib for gzip, zero selects automatic parallelism, and larger budgets allow rapidgzip-mojo 0.2.0 on seekable gzip. Plain input ignores the budget. Pipes stay serial. Paired files share one budget. Python exposes `blazeseq.reader(path, threads=1)` and raises exceptions on malformed records.
 
 ## Benchmarks
 
@@ -137,8 +83,7 @@ Throughput (file-based and in-memory) and comparison with needletail, seq_io, an
 ## Limitations
 
 - No multi-line FASTQ support — Records must fit four lines (standard Illumina/ONT format)
-- No current support for Paired-end reads (in progress)
-- No random seek within FASTQ/FASTA streams — sequence parsers are sequential; use `MemoryReader` for repeated scans. `.fai` index metadata is parsed separately with `FaiParser`.
+- No random seek within FASTQ/FASTA streams — sequence parsers are sequential; use `MemoryReader` for repeated scans. `.fai` index metadata is parsed separately with `FaiReader`.
 - Python package is wheel-only (no source build of the extension on install)
 
 ## Testing
