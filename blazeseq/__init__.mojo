@@ -82,3 +82,4 @@ from blazeseq.io import (
     DelimitedRecord,
     DelimitedReader,
 )
+from blazeseq.fastq.paired import PairedFastqReader, PairError

@@ -9,3 +9,4 @@ from blazeseq.fastq.record_batch import (
     move_staged_to_device,
     download_device_batch_to_staged,
 )
+from blazeseq.fastq.paired import PairedFastqReader, PairError
