@@ -7,7 +7,9 @@ from blazeseq.byte_string import BString
 from blazeseq.CONSTS import EOF
 from blazeseq.io.buffered import EOFError, LineIterator
 from blazeseq.io.readers import Reader
-from blazeseq.utils import memchr
+from std.memory import pack_bits
+from std.bit import count_trailing_zeros
+from blazeseq.CONSTS import simd_width
 from blazeseq.errors import ParseContext, raise_parse_error
 
 
@@ -129,17 +131,24 @@ def _fill_offsets[
     var n = len(line)
     var start = 0
 
-    while start <= n:
-        var idx = memchr(line, delimiter, start)
-        var end = idx if idx != -1 else n
-        offsets._push(start, end)
-        if idx == -1:
-            break
-        start = idx + 1
-
-    # Trailing delimiter -> one extra empty field.
-    if n > 0 and line[n - 1] == delimiter:
-        offsets._push(n, n)
+    var i = 0
+    comptime width = simd_width
+    var pattern = SIMD[.uint8, width](delimiter)
+    while i + width <= n:
+        var chunk = line.unsafe_ptr().unsafe_load[width=width](i)
+        var mask = UInt64(pack_bits(chunk.eq(pattern)))
+        while mask:
+            var stop = i + Int(count_trailing_zeros(mask))
+            offsets._push(start, stop)
+            start = stop + 1
+            mask &= mask - 1
+        i += width
+    while i < n:
+        if line[i] == delimiter:
+            offsets._push(start, i)
+            start = i + 1
+        i += 1
+    offsets._push(start, n)
 
 
 # ---------------------------------------------------------------------------
@@ -335,7 +344,11 @@ struct DelimitedReader[
 
         if self._has_header and self.lines.has_more():
             var line = self._next_data_line()
-            self._parse_header_from(line)
+            var header = DelimitedView[line.origin, Self.MAX](
+                line, self._delimiter
+            )
+            self._expected_num_fields = header.num_fields()
+            self._header = header^.to_record()
 
     @inline(.always)
     def has_more(self) -> Bool:
@@ -359,7 +372,9 @@ struct DelimitedReader[
 
     def next_view(
         mut self,
-    ) raises -> DelimitedView[MutUntrackedOrigin, Self.MAX]:
+    ) raises -> DelimitedView[
+        type_of(self.lines.buffer.view()).origin, Self.MAX
+    ]:
         """Return the next row as a zero-unsafe_alloc `DelimitedView`.
 
         The view borrows from the reader's internal line buffer and is
@@ -372,10 +387,16 @@ struct DelimitedReader[
             raise EOFError()
 
         var line = self._next_data_line()
-        var view = DelimitedView[MutUntrackedOrigin, Self.MAX](
-            line, self._delimiter
-        )
-        self._check_field_count(view.num_fields())
+        var view = DelimitedView[
+            type_of(self.lines.buffer.view()).origin, Self.MAX
+        ](line, self._delimiter)
+        if self._expected_num_fields == 0:
+            self._expected_num_fields = view.num_fields()
+        elif self._expected_num_fields != view.num_fields():
+            raise_parse_error(
+                self._parse_context(),
+                "Delimited row has inconsistent number of fields",
+            )
         self._record_number += 1
         return view^
 
@@ -396,7 +417,7 @@ struct DelimitedReader[
     # ------------------------------------------------------------------
 
     def views(
-        ref self,
+        mut self,
     ) -> _DelimitedViewIter[Self.R, Self.P, Self.MAX, origin_of(self)]:
         """Iterator yielding zero-unsafe_alloc `DelimitedView`s."""
         return _DelimitedViewIter[Self.R, Self.P, Self.MAX, origin_of(self)](
@@ -404,7 +425,7 @@ struct DelimitedReader[
         )
 
     def records(
-        ref self,
+        mut self,
     ) -> _DelimitedRecordIter[Self.R, Self.P, Self.MAX, origin_of(self)]:
         """Iterator yielding owned `DelimitedRecord`s."""
         return _DelimitedRecordIter[Self.R, Self.P, Self.MAX, origin_of(self)](
@@ -412,7 +433,7 @@ struct DelimitedReader[
         )
 
     def __iter__(
-        ref self,
+        mut self,
     ) -> _DelimitedViewIter[Self.R, Self.P, Self.MAX, origin_of(self)]:
         """Default iteration yields zero-unsafe_alloc views."""
         return self.views()
@@ -423,7 +444,7 @@ struct DelimitedReader[
 
     def _next_data_line(
         mut self,
-    ) raises -> Span[UInt8, MutUntrackedOrigin]:
+    ) raises -> Span[UInt8, type_of(self.lines.buffer.view()).origin]:
         """Return the next line to treat as a data row.
 
         Dispatches on policy.classify(): YIELD -> return; SKIP -> continue;
@@ -439,47 +460,23 @@ struct DelimitedReader[
                 case == LineAction.SKIP | == LineAction.METADATA:
                     continue
                 case == LineAction.HEADER:
-                    self._parse_header_from(line)
+                    var header = DelimitedView[line.origin, Self.MAX](
+                        line, self._delimiter
+                    )
+                    self._expected_num_fields = header.num_fields()
+                    self._header = header^.to_record()
                     continue
                 case _:
                     raise EOFError()
-
-    def _parse_header_from(
-        mut self, line: Span[UInt8, MutUntrackedOrigin]
-    ) raises:
-        """Parse a line as column names and store as header. Sets _expected_num_fields.
-        """
-        var view = DelimitedView[MutUntrackedOrigin, Self.MAX](
-            line, self._delimiter
-        )
-        self._expected_num_fields = view.num_fields()
-        self._header = view^.to_record()
-
-    @inline(.always)
-    def _check_field_count(mut self, n: Int) raises:
-        if self._expected_num_fields == 0:
-            self._expected_num_fields = n
-        elif n != self._expected_num_fields:
-            raise_parse_error(
-                self._parse_context(),
-                "Delimited row has inconsistent number of fields",
-            )
-
-
-# ---------------------------------------------------------------------------
-# Iterator — views (zero-unsafe_alloc)
-# ---------------------------------------------------------------------------
 
 
 struct _DelimitedViewIter[
     R: Reader,
     P: LinePolicy,
     MAX: Int,
-    origin: Origin,
-](Iterator):
+    origin: MutOrigin,
+](Movable):
     """Yields `DelimitedView` — no heap allocation per row."""
-
-    comptime Element = DelimitedView[MutUntrackedOrigin, Self.MAX]
 
     var _src: Pointer[DelimitedReader[Self.R, Self.P, Self.MAX], Self.origin]
 
@@ -497,14 +494,11 @@ struct _DelimitedViewIter[
         return self._src[].has_more()
 
     @inline(.always)
-    def __next__(mut self) raises StopIteration -> Self.Element:
-        var mut_ptr = rebind[
-            Pointer[
-                DelimitedReader[Self.R, Self.P, Self.MAX], MutUntrackedOrigin
-            ]
-        ](self._src)
+    def __next__(
+        mut self,
+    ) raises StopIteration -> type_of(self._src[].next_view()):
         try:
-            return mut_ptr[].next_view()
+            return self._src[].next_view()
         except e:
             var msg = String(e)
             if msg == EOF or msg.startswith(EOF):
@@ -523,8 +517,8 @@ struct _DelimitedRecordIter[
     R: Reader,
     P: LinePolicy,
     MAX: Int,
-    origin: Origin,
-](Iterator):
+    origin: MutOrigin,
+](Movable):
     """Yields owned `DelimitedRecord`s — use when records must be stored."""
 
     comptime Element = DelimitedRecord[Self.MAX]
@@ -546,13 +540,8 @@ struct _DelimitedRecordIter[
 
     @inline(.always)
     def __next__(mut self) raises StopIteration -> Self.Element:
-        var mut_ptr = rebind[
-            Pointer[
-                DelimitedReader[Self.R, Self.P, Self.MAX], MutUntrackedOrigin
-            ]
-        ](self._src)
         try:
-            return mut_ptr[].next_record()
+            return self._src[].next_record()
         except e:
             var msg = String(e)
             if msg == EOF or msg.startswith(EOF):
