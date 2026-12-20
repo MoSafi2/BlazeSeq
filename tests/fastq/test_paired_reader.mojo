@@ -1,5 +1,5 @@
 from blazeseq.fastq import PairedFastqReader, PairError
-from blazeseq.io import MemoryReader
+from blazeseq.io import ByteSink, MemoryReader, Reader
 from std.testing import assert_equal, assert_raises, TestSuite
 
 comptime A = "@a\nC\n+\n!\n"
@@ -63,8 +63,8 @@ def test_budget() raises:
         for right in [plain, gz]:
             for n in [1, 2, 3, 4, 0]:
                 var pair = PairedFastqReader(left, right, threads=n)
-                ref a = pair.left.src.reader.source.multi
-                ref b = pair.right.src.reader.source.multi
+                ref a = pair._left.src.reader.source.multi
+                ref b = pair._right.src.reader.source.multi
                 if n > 1 and left == gz and right == plain:
                     assert_equal(a.value().workers, n)
                 if n == 4 and left == gz and right == gz:
@@ -78,3 +78,58 @@ def test_budget() raises:
                     if len(row[0]):
                         count += 1
                 assert_equal(count, 3)
+
+
+@fieldwise_init
+struct _SinglePairSource(Reader):
+    comptime requires_init = False
+    var calls: Int
+
+    def read_into(mut self, mut dst: Some[ByteSink]) raises:
+        self.calls += 1
+        if self.calls == 1:
+            dst.extend(String(A).as_bytes())
+
+
+def _walk_counted(
+    mut reader: PairedFastqReader[_SinglePairSource, _SinglePairSource],
+    mode: Int,
+) raises:
+    with reader as pairs:
+        for a, b in pairs:
+            assert_equal(len(a), len(b))
+            if mode == 1:
+                break
+            if mode == 2:
+                return
+            if mode == 3:
+                raise Error("body")
+
+
+def test_scope_exit_does_not_probe_eof() raises:
+    for mode in range(4):
+        var reader = PairedFastqReader(_SinglePairSource(0), _SinglePairSource(0))
+        if mode == 0:
+            _walk_counted(reader, mode)
+        else:
+            with assert_raises(
+                contains="body" if mode == 3 else "Incomplete traversal"
+            ):
+                _walk_counted(reader, mode)
+        # Only a complete traversal should request EOF after the single pair.
+        var expected = 2 if mode == 0 else 1
+        assert_equal(reader._left.src.reader.source.calls, expected)
+        assert_equal(reader._right.src.reader.source.calls, expected)
+
+
+def test_resume_after_incomplete_scope() raises:
+    var reader = PairedFastqReader(MemoryReader(A + A), MemoryReader(B))
+    with assert_raises(contains="Incomplete traversal at pair 2"):
+        with reader as pairs:
+            for a, b in pairs:
+                assert_equal(len(a), len(b))
+                break
+    with assert_raises(contains="pair 2 (R2)"):
+        with reader as pairs:
+            for _ in pairs:
+                raise Error("Unexpected extra pair")

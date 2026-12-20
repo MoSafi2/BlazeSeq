@@ -25,11 +25,11 @@ struct PairError(Copyable, Writable):
 struct PairedFastqReader[
     L: Reader = GzipReader[FileReader], R: Reader = GzipReader[FileReader]
 ](Movable):
-    var left: FastqReader[Self.L]
-    var right: FastqReader[Self.R]
-    var count: Int
-    var finished: Bool
-    var failure: Optional[PairError]
+    var _left: FastqReader[Self.L]
+    var _right: FastqReader[Self.R]
+    var _count: Int
+    var _finished: Bool
+    var _failure: Optional[PairError]
 
     def __init__(
         out self,
@@ -38,11 +38,11 @@ struct PairedFastqReader[
         *,
         schema: String = "generic",
     ) raises:
-        self.left = FastqReader[Self.L](left^, schema)
-        self.right = FastqReader[Self.R](right^, schema)
-        self.count = 0
-        self.finished = False
-        self.failure = None
+        self._left = FastqReader[Self.L](left^, schema)
+        self._right = FastqReader[Self.R](right^, schema)
+        self._count = 0
+        self._finished = False
+        self._failure = None
 
     def __init__(
         out self: PairedFastqReader[
@@ -73,43 +73,43 @@ struct PairedFastqReader[
         self = type_of(self)(a^, b^, schema=schema)
 
     def check(self) raises PairError:
-        if self.failure:
-            raise self.failure.value().copy()
+        if self._failure:
+            raise self._failure.value().copy()
 
     def next_view(
         mut self,
     ) raises PairError -> Optional[
         Tuple[
-            FastqView[origin=type_of(self.left.src.reader.view()).origin],
-            FastqView[origin=type_of(self.right.src.reader.view()).origin],
+            FastqView[origin=type_of(self._left.src.reader.view()).origin],
+            FastqView[origin=type_of(self._right.src.reader.view()).origin],
         ]
     ]:
         self.check()
-        if self.finished:
+        if self._finished:
             return None
         var side = 1
         try:
-            var x = self.left.next_view()
+            var x = self._left.next_view()
             side = 2
-            var y = self.right.next_view()
+            var y = self._right.next_view()
             if Bool(x) != Bool(y):
-                self.failure = PairError(
+                self._failure = PairError(
                     PairError.MISMATCH,
-                    self.count + 1,
+                    self._count + 1,
                     2 if x else 1,
                     "Shorter input",
                 )
             elif not x:
-                self.finished = True
+                self._finished = True
                 return None
             else:
-                self.count += 1
+                self._count += 1
                 return (x.take(), y.take())
         except e:
-            self.failure = PairError(
-                PairError.READ, self.count + 1, side, String(e)
+            self._failure = PairError(
+                PairError.READ, self._count + 1, side, String(e)
             )
-        raise self.failure.value().copy()
+        raise self._failure.value().copy()
 
     def __enter__(mut self) -> _Pairs[Self.L, Self.R, origin_of(self)]:
         return _Pairs(Pointer(to=self))
@@ -119,9 +119,9 @@ struct PairedFastqReader[
 
     def __exit__(self) raises PairError:
         self.check()
-        if not self.finished:
+        if not self._finished:
             raise PairError(
-                PairError.INCOMPLETE, self.count + 1, 0, "Incomplete traversal"
+                PairError.INCOMPLETE, self._count + 1, 0, "Incomplete traversal"
             )
 
 
@@ -135,8 +135,8 @@ struct _Pairs[L: Reader, R: Reader, o: MutOrigin](Movable):
     def __next__(
         mut self,
     ) raises StopIteration -> Tuple[
-        FastqView[origin=type_of(self.p[].left.src.reader.view()).origin],
-        FastqView[origin=type_of(self.p[].right.src.reader.view()).origin],
+        FastqView[origin=type_of(self.p[]._left.src.reader.view()).origin],
+        FastqView[origin=type_of(self.p[]._right.src.reader.view()).origin],
     ]:
         var pair: type_of(self.p[].next_view())
         try:
