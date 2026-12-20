@@ -152,7 +152,7 @@ def _fill_offsets[
 
 
 # ---------------------------------------------------------------------------
-# DelimitedView — zero-unsafe_alloc, NOT thread-safe, NOT to be stored
+# DelimitedView — zero-copy, NOT thread-safe, NOT to be stored
 # ---------------------------------------------------------------------------
 
 
@@ -302,7 +302,7 @@ struct DelimitedReader[
     current iteration step; `next_record()` / `for record in dr.records()` do
     this automatically (one `BString` unsafe_alloc per row).
 
-    `for view in dr` (i.e. `__iter__`) defaults to the zero-unsafe_alloc view path.
+    `for view in dr` (i.e. `__iter__`) defaults to the zero-copy view path.
 
     Example — filter without allocating on every row:
         ```mojo
@@ -342,11 +342,14 @@ struct DelimitedReader[
         self._expected_num_fields = 0
         self.policy = Self.P()
 
-        if self._has_header and self.lines.has_more():
-            var line = self._next_data_line()
-            var header = DelimitedView[line.origin, Self.MAX](
-                line, self._delimiter
-            )
+        if self._has_header:
+            var data = self._next_data_line()
+            if not data:
+                return
+            var line = data.take()
+            var header = DelimitedView[
+                type_of(self.lines.buffer.view()).origin, Self.MAX
+            ](line, self._delimiter)
             self._expected_num_fields = header.num_fields()
             self._header = header^.to_record()
 
@@ -367,7 +370,7 @@ struct DelimitedReader[
         return self._header.copy()
 
     # ------------------------------------------------------------------
-    # Hot path: zero-unsafe_alloc view
+    # Hot path: zero-copy view
     # ------------------------------------------------------------------
 
     def next_view(
@@ -375,18 +378,28 @@ struct DelimitedReader[
     ) raises -> DelimitedView[
         type_of(self.lines.buffer.view()).origin, Self.MAX
     ]:
-        """Return the next row as a zero-unsafe_alloc `DelimitedView`.
+        var row = self.read_view()
+        if row:
+            return row.take()
+        raise EOFError()
+
+    def read_view(
+        mut self,
+    ) raises -> Optional[
+        DelimitedView[type_of(self.lines.buffer.view()).origin, Self.MAX]
+    ]:
+        """Return the next row as a zero-copy `DelimitedView`.
 
         The view borrows from the reader's internal line buffer and is
         invalidated on the next call to any advancing method. Call
         `.to_record()` to obtain an owned `DelimitedRecord`.
 
-        Raises `EOFError` when no more records are available.
+        Returns None at end of input.
         """
-        if not self.has_more():
-            raise EOFError()
-
-        var line = self._next_data_line()
+        var data = self._next_data_line()
+        if not data:
+            return None
+        var line = data.take()
         var view = DelimitedView[
             type_of(self.lines.buffer.view()).origin, Self.MAX
         ](line, self._delimiter)
@@ -401,14 +414,14 @@ struct DelimitedReader[
         return view^
 
     # ------------------------------------------------------------------
-    # Convenience: owned record (one BString unsafe_alloc per row)
+    # Convenience: owned record (one BString allocation per row)
     # ------------------------------------------------------------------
 
     def next_record(mut self) raises -> DelimitedRecord[Self.MAX]:
         """Return the next row as an owned `DelimitedRecord`.
 
         Convenience wrapper around `next_view().to_record()`.
-        Raises `EOFError` when no more records are available.
+        Returns None at end of input.
         """
         return self.next_view().to_record()
 
@@ -419,7 +432,7 @@ struct DelimitedReader[
     def views(
         mut self,
     ) -> _DelimitedViewIter[Self.R, Self.P, Self.MAX, origin_of(self)]:
-        """Iterator yielding zero-unsafe_alloc `DelimitedView`s."""
+        """Iterator yielding zero-copy `DelimitedView`s."""
         return _DelimitedViewIter[Self.R, Self.P, Self.MAX, origin_of(self)](
             Pointer(to=self)
         )
@@ -435,7 +448,7 @@ struct DelimitedReader[
     def __iter__(
         mut self,
     ) -> _DelimitedViewIter[Self.R, Self.P, Self.MAX, origin_of(self)]:
-        """Default iteration yields zero-unsafe_alloc views."""
+        """Default iteration yields zero-copy views."""
         return self.views()
 
     # ------------------------------------------------------------------
@@ -444,15 +457,14 @@ struct DelimitedReader[
 
     def _next_data_line(
         mut self,
-    ) raises -> Span[UInt8, type_of(self.lines.buffer.view()).origin]:
+    ) raises -> Optional[Span[UInt8, type_of(self.lines.buffer.view()).origin]]:
         """Return the next line to treat as a data row.
 
         Dispatches on policy.classify(): YIELD -> return; SKIP -> continue;
         METADATA -> handle_metadata then continue; HEADER -> _parse_header_from
-        then continue; STOP -> raise EOFError.
+        then continue. STOP and clean exhaustion return None.
         """
-        while True:
-            var line = self.lines.next_line()  # raises EOFError at EOF
+        while case .some(line) = self.lines.read_line():
             var action = self.policy.classify(line)
             match action:
                 case == LineAction.YIELD:
@@ -460,14 +472,15 @@ struct DelimitedReader[
                 case == LineAction.SKIP | == LineAction.METADATA:
                     continue
                 case == LineAction.HEADER:
-                    var header = DelimitedView[line.origin, Self.MAX](
-                        line, self._delimiter
-                    )
+                    var header = DelimitedView[
+                        type_of(self.lines.buffer.view()).origin, Self.MAX
+                    ](line, self._delimiter)
                     self._expected_num_fields = header.num_fields()
                     self._header = header^.to_record()
                     continue
                 case _:
-                    raise EOFError()
+                    return None
+        return None
 
 
 struct _DelimitedViewIter[
@@ -509,7 +522,7 @@ struct _DelimitedViewIter[
 
 
 # ---------------------------------------------------------------------------
-# Iterator — owned records (one BString unsafe_alloc per row)
+# Iterator — owned records (one BString allocation per row)
 # ---------------------------------------------------------------------------
 
 

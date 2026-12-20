@@ -272,7 +272,7 @@ struct BedLinePolicy(Copyable, LinePolicy, Movable, TrivialRegisterPassable):
         return LineAction.YIELD
 
 
-struct BedParser[R: Reader](Iterable, Movable):
+struct BedReader[R: Reader](Movable):
     """Streaming BED parser over a Reader.
 
     Skips comment lines (#), blank lines, and UCSC track/browser header lines.
@@ -286,7 +286,9 @@ struct BedParser[R: Reader](Iterable, Movable):
         - for view in parser.views() -> BedView
     """
 
-    comptime IteratorType[origin: Origin] = _BedParserRecordIter[Self.R, origin]
+    comptime IteratorType[origin: MutOrigin] = _BedReaderRecordIter[
+        Self.R, origin
+    ]
 
     var _rows: DelimitedReader[Self.R, BedLinePolicy, 32]
 
@@ -305,8 +307,8 @@ struct BedParser[R: Reader](Iterable, Movable):
 
     def _parse_bed_row(
         ref self,
-        view: DelimitedView[MutUntrackedOrigin, 32],
-    ) raises -> BedView[MutUntrackedOrigin]:
+        view: DelimitedView[type_of(self._rows.lines.buffer.view()).origin, 32],
+    ) raises -> BedView[type_of(self._rows.lines.buffer.view()).origin]:
         """Parse all BED fields from a DelimitedView and return a BedView directly.
 
         Validates field count (>= 3) and parses required and optional fields in
@@ -332,7 +334,9 @@ struct BedParser[R: Reader](Iterable, Movable):
             raise_parse_error(ctx, "BED: chromStart must be <= chromEnd")
 
         # Optional fields
-        var name_opt: Optional[Span[UInt8, MutUntrackedOrigin]] = None
+        var name_opt: Optional[
+            Span[UInt8, type_of(self._rows.lines.buffer.view()).origin]
+        ] = None
         var score_opt: Optional[UInt16] = None
         var strand_opt: Optional[Strand] = None
         var thick_start_opt: Optional[UInt64] = None
@@ -340,13 +344,13 @@ struct BedParser[R: Reader](Iterable, Movable):
         var item_rgb_opt: Optional[ItemRgb] = None
         var block_count_opt: Optional[Int] = None
         var block_sizes_span_opt: Optional[
-            Span[UInt8, MutUntrackedOrigin]
+            Span[UInt8, type_of(self._rows.lines.buffer.view()).origin]
         ] = None
         var block_starts_span_opt: Optional[
-            Span[UInt8, MutUntrackedOrigin]
+            Span[UInt8, type_of(self._rows.lines.buffer.view()).origin]
         ] = None
         var other_fields_opt: Optional[
-            List[Span[UInt8, MutUntrackedOrigin]]
+            List[Span[UInt8, type_of(self._rows.lines.buffer.view()).origin]]
         ] = None
 
         if n >= 4:
@@ -392,18 +396,22 @@ struct BedParser[R: Reader](Iterable, Movable):
             block_sizes_span_opt = view.get_span(10)
             block_starts_span_opt = view.get_span(11)
             if n > 12:
-                var extras = List[Span[UInt8, MutUntrackedOrigin]]()
+                var extras = List[
+                    Span[UInt8, type_of(self._rows.lines.buffer.view()).origin]
+                ]()
                 for i in range(12, n):
                     extras.append(view.get_span(i))
                 other_fields_opt = extras^
         elif n > 9:
             # BED10 or BED11: columns 10..n go to other_fields
-            var extras = List[Span[UInt8, MutUntrackedOrigin]]()
+            var extras = List[
+                Span[UInt8, type_of(self._rows.lines.buffer.view()).origin]
+            ]()
             for i in range(9, n):
                 extras.append(view.get_span(i))
             other_fields_opt = extras^
 
-        return BedView[MutUntrackedOrigin](
+        return BedView[type_of(self._rows.lines.buffer.view()).origin](
             _chrom=chrom_span,
             chrom_start=chrom_start,
             chrom_end=chrom_end,
@@ -420,7 +428,9 @@ struct BedParser[R: Reader](Iterable, Movable):
             num_fields=n,
         )
 
-    def next_view(mut self) raises -> BedView[MutUntrackedOrigin]:
+    def next_view(
+        mut self,
+    ) raises -> BedView[type_of(self._rows.lines.buffer.view()).origin]:
         """Return the next BED record as a zero-unsafe_alloc view.
 
         Raises:
@@ -437,24 +447,22 @@ struct BedParser[R: Reader](Iterable, Movable):
         """Return the next BED record as an owned BedRecord."""
         return self.next_view().to_record()
 
-    def views(ref self) -> _BedParserViewIter[Self.R, origin_of(self)]:
+    def views(mut self) -> _BedReaderViewIter[Self.R, origin_of(self)]:
         """Iterator yielding zero-unsafe_alloc BedViews."""
-        return _BedParserViewIter[Self.R, origin_of(self)](Pointer(to=self))
+        return _BedReaderViewIter[Self.R, origin_of(self)](Pointer(to=self))
 
-    def records(ref self) -> _BedParserRecordIter[Self.R, origin_of(self)]:
+    def records(mut self) -> _BedReaderRecordIter[Self.R, origin_of(self)]:
         """Iterator yielding owned BedRecords."""
-        return _BedParserRecordIter[Self.R, origin_of(self)](Pointer(to=self))
+        return _BedReaderRecordIter[Self.R, origin_of(self)](Pointer(to=self))
 
-    def __iter__(ref self) -> Self.IteratorType[origin_of(self)]:
+    def __iter__(mut self) -> Self.IteratorType[origin_of(self)]:
         return self.records()
 
 
-struct _BedParserViewIter[R: Reader, origin: Origin](Iterator):
-    comptime Element = BedView[MutUntrackedOrigin]
+struct _BedReaderViewIter[R: Reader, origin: MutOrigin](Movable):
+    var _src: Pointer[BedReader[Self.R], Self.origin]
 
-    var _src: Pointer[BedParser[Self.R], Self.origin]
-
-    def __init__(out self, src: Pointer[BedParser[Self.R], Self.origin]):
+    def __init__(out self, src: Pointer[BedReader[Self.R], Self.origin]):
         self._src = src
 
     def __iter__(ref self) -> Self:
@@ -465,12 +473,11 @@ struct _BedParserViewIter[R: Reader, origin: Origin](Iterator):
         return self._src[].has_more()
 
     @inline(.always)
-    def __next__(mut self) raises StopIteration -> Self.Element:
-        var mut_ptr = rebind[Pointer[BedParser[Self.R], MutUntrackedOrigin]](
-            self._src
-        )
+    def __next__(
+        mut self,
+    ) raises StopIteration -> type_of(self._src[].next_view()):
         try:
-            return mut_ptr[].next_view()
+            return self._src[].next_view()
         except e:
             var msg = String(e)
             if msg == EOF or msg.startswith(EOF):
@@ -480,12 +487,12 @@ struct _BedParserViewIter[R: Reader, origin: Origin](Iterator):
                 raise StopIteration()
 
 
-struct _BedParserRecordIter[R: Reader, origin: Origin](Iterator):
+struct _BedReaderRecordIter[R: Reader, origin: MutOrigin](Movable):
     comptime Element = BedRecord
 
-    var _src: Pointer[BedParser[Self.R], Self.origin]
+    var _src: Pointer[BedReader[Self.R], Self.origin]
 
-    def __init__(out self, src: Pointer[BedParser[Self.R], Self.origin]):
+    def __init__(out self, src: Pointer[BedReader[Self.R], Self.origin]):
         self._src = src
 
     def __iter__(ref self) -> Self:
@@ -497,11 +504,8 @@ struct _BedParserRecordIter[R: Reader, origin: Origin](Iterator):
 
     @inline(.always)
     def __next__(mut self) raises StopIteration -> Self.Element:
-        var mut_ptr = rebind[Pointer[BedParser[Self.R], MutUntrackedOrigin]](
-            self._src
-        )
         try:
-            return mut_ptr[].next_record()
+            return self._src[].next_record()
         except e:
             var msg = String(e)
             if msg == EOF or msg.startswith(EOF):

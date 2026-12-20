@@ -85,7 +85,7 @@ def _parse_int64_from_span(
     return FaiErrorCode.OK
 
 
-struct FaiParser[R: Reader](Iterable, Movable):
+struct FaiReader[R: Reader](Movable):
     """Streaming parser for .fai index files over a `Reader`.
 
     API:
@@ -97,7 +97,9 @@ struct FaiParser[R: Reader](Iterable, Movable):
     """
 
     # Iterator type alias for `for rec in parser` loops.
-    comptime IteratorType[origin: Origin] = _FaiParserRecordIter[Self.R, origin]
+    comptime IteratorType[origin: MutOrigin] = _FaiReaderRecordIter[
+        Self.R, origin
+    ]
 
     var _rows: DelimitedReader[Self.R]
 
@@ -122,7 +124,9 @@ struct FaiParser[R: Reader](Iterable, Movable):
     # Record API                                                         #
     # ------------------------------------------------------------------ #
 
-    def next_view(mut self) raises -> FaiView[MutUntrackedOrigin]:
+    def next_view(
+        mut self,
+    ) raises -> FaiView[type_of(self._rows.lines.buffer.view()).origin]:
         """Return the next FAI index row as a zero-unsafe_alloc `FaiView`.
 
         The view borrows from the reader's buffer and is invalidated on the
@@ -167,7 +171,7 @@ struct FaiParser[R: Reader](Iterable, Movable):
                 raise_parse_error(ctx, qc.message())
             qual_offset = qo
 
-        return FaiView[MutUntrackedOrigin](
+        return FaiView[type_of(self._rows.lines.buffer.view()).origin](
             _name=view.get_span(0),
             _length=length,
             _offset=offset,
@@ -201,26 +205,24 @@ struct FaiParser[R: Reader](Iterable, Movable):
                 raise e^
         return out^
 
-    def views(ref self) -> _FaiParserViewIter[Self.R, origin_of(self)]:
+    def views(mut self) -> _FaiReaderViewIter[Self.R, origin_of(self)]:
         """Iterator yielding zero-unsafe_alloc `FaiView`s."""
-        return _FaiParserViewIter[Self.R, origin_of(self)](Pointer(to=self))
+        return _FaiReaderViewIter[Self.R, origin_of(self)](Pointer(to=self))
 
-    def records(ref self) -> _FaiParserRecordIter[Self.R, origin_of(self)]:
+    def records(mut self) -> _FaiReaderRecordIter[Self.R, origin_of(self)]:
         """Iterator yielding owned `FaiRecord`s."""
         return {Pointer(to=self)}
 
-    def __iter__(ref self) -> Self.IteratorType[origin_of(self)]:
+    def __iter__(mut self) -> Self.IteratorType[origin_of(self)]:
         return self.records()
 
 
-struct _FaiParserViewIter[R: Reader, origin: Origin](Iterator):
+struct _FaiReaderViewIter[R: Reader, origin: MutOrigin](Movable):
     """Iterator yielding zero-unsafe_alloc `FaiView`s."""
 
-    comptime Element = FaiView[MutUntrackedOrigin]
+    var _src: Pointer[FaiReader[Self.R], Self.origin]
 
-    var _src: Pointer[FaiParser[Self.R], Self.origin]
-
-    def __init__(out self, src: Pointer[FaiParser[Self.R], Self.origin]):
+    def __init__(out self, src: Pointer[FaiReader[Self.R], Self.origin]):
         self._src = src
 
     def __iter__(ref self) -> Self:
@@ -231,12 +233,11 @@ struct _FaiParserViewIter[R: Reader, origin: Origin](Iterator):
         return self._src[].has_more()
 
     @inline(.always)
-    def __next__(mut self) raises StopIteration -> Self.Element:
-        var mut_ptr = rebind[Pointer[FaiParser[Self.R], MutUntrackedOrigin]](
-            self._src
-        )
+    def __next__(
+        mut self,
+    ) raises StopIteration -> type_of(self._src[].next_view()):
         try:
-            return mut_ptr[].next_view()
+            return self._src[].next_view()
         except e:
             var msg = String(e)
             if msg == EOF or msg.startswith(EOF):
@@ -246,16 +247,16 @@ struct _FaiParserViewIter[R: Reader, origin: Origin](Iterator):
                 raise StopIteration()
 
 
-struct _FaiParserRecordIter[R: Reader, origin: Origin](Iterator):
+struct _FaiReaderRecordIter[R: Reader, origin: MutOrigin](Movable):
     """Iterator returned by `for rec in parser`."""
 
     comptime Element = FaiRecord
 
-    var _src: Pointer[FaiParser[Self.R], Self.origin]
+    var _src: Pointer[FaiReader[Self.R], Self.origin]
 
     def __init__(
         out self,
-        src: Pointer[FaiParser[Self.R], Self.origin],
+        src: Pointer[FaiReader[Self.R], Self.origin],
     ):
         self._src = src
 
@@ -268,11 +269,8 @@ struct _FaiParserRecordIter[R: Reader, origin: Origin](Iterator):
 
     @inline(.always)
     def __next__(mut self) raises StopIteration -> Self.Element:
-        var mut_ptr = rebind[Pointer[FaiParser[Self.R], MutUntrackedOrigin]](
-            self._src
-        )
         try:
-            return mut_ptr[].next_record()
+            return self._src[].next_record()
         except e:
             var msg = String(e)
             if msg == EOF or msg.startswith(EOF):

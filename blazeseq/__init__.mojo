@@ -29,8 +29,8 @@ Example:
 
 from blazeseq.fastq.record import FastqRecord, FastqView
 from blazeseq.fastq.reader import FastqReader
-from blazeseq.fasta import FastaRecord, FastaParser
-from blazeseq.fai import FaiRecord, FaiView, FaiParser
+from blazeseq.fasta import FastaRecord, FastaReader
+from blazeseq.fai import FaiRecord, FaiView, FaiReader
 from blazeseq.fastq.record_batch import (
     FastqBatch,
     DeviceFastqBatch,
@@ -41,7 +41,7 @@ from blazeseq.fastq.record_batch import (
     download_device_batch_to_staged,
 )
 from blazeseq.bed import (
-    BedParser,
+    BedReader,
     BedRecord,
     BedView,
     BedWriter,
@@ -49,14 +49,14 @@ from blazeseq.bed import (
     ItemRgb,
 )
 from blazeseq.gtf import (
-    GtfParser,
+    GtfReader,
     GtfRecord,
     GtfView,
     GtfStrand,
     GtfAttributes,
 )
 from blazeseq.gff import (
-    Gff3Parser,
+    Gff3Reader,
     Gff3Record,
     Gff3View,
     Gff3Strand,

@@ -19,19 +19,6 @@ from std.collections.string import StringSpan, String
 comptime FASTA_HEADER_BYTE: Byte = 62  # ord('>')
 
 
-struct ParserConfig(Copyable):
-    """Configuration for FASTA parsing.
-
-    Attributes:
-        check_ascii: If True, validate that id and sequence bytes are ASCII.
-    """
-
-    var check_ascii: Bool
-
-    def __init__(out self, check_ascii: Bool = False):
-        self.check_ascii = check_ascii
-
-
 struct Validator(Copyable):
     """Validator for FASTA records; enforces 7-bit ASCII on id and sequence."""
 
@@ -58,9 +45,7 @@ struct Validator(Copyable):
             raise_validation_error(ctx, code.message(), "", "")
 
 
-struct FastaParser[R: Reader, config: ParserConfig = ParserConfig()](
-    Iterable, Movable
-):
+struct FastaReader[R: Reader, check_ascii: Bool = False](Movable):
     """Streaming FASTA parser over a `Reader`.
 
     Multi-line FASTA sequences are normalised so that all line breaks within
@@ -71,14 +56,14 @@ struct FastaParser[R: Reader, config: ParserConfig = ParserConfig()](
         - `next_record()` → `FastaRecord`   (raises EOFError when exhausted)
         - `for rec in parser:`              (standard iteration, propagates
                                              parse errors — see note on
-                                             _FastaParserRecordIter)
+                                             _FastaReaderRecordIter)
     """
 
     # Iterator type alias for `for rec in parser` loops.
     # Only the origin is relevant here; avoid parameter inference
     # where one parameter depends on another to satisfy 26.2 rules.
-    comptime IteratorType[origin: Origin] = _FastaParserRecordIter[
-        Self.R, Self.config, origin
+    comptime IteratorType[origin: MutOrigin] = _FastaReaderRecordIter[
+        Self.R, Self.check_ascii, origin
     ]
 
     var lines: LineIterator[Self.R]
@@ -161,13 +146,13 @@ struct FastaParser[R: Reader, config: ParserConfig = ParserConfig()](
                 "FASTA record has empty sequence",
             )
 
-        comptime if Self.config.check_ascii:
+        comptime if Self.check_ascii:
             self.validator.validate(id_str, seq_buf, self._parse_context())
 
         self._record_number += 1
         return FastaRecord(id_str^, seq_buf^)
 
-    def records(ref self) -> Self.IteratorType[origin_of(self)]:
+    def records(mut self) -> Self.IteratorType[origin_of(self)]:
         return {Pointer(to=self)}
 
     # ------------------------------------------------------------------ #
@@ -197,11 +182,11 @@ struct FastaParser[R: Reader, config: ParserConfig = ParserConfig()](
             var id_span = _strip_spaces(trimmed[1:])
             return BString(id_span)
 
-    def __iter__(ref self) -> Self.IteratorType[origin_of(self)]:
+    def __iter__(mut self) -> Self.IteratorType[origin_of(self)]:
         return self.records()
 
 
-struct _FastaParserRecordIter[R: Reader, cfg: ParserConfig, origin: Origin](
+struct _FastaReaderRecordIter[R: Reader, cfg: Bool, origin: MutOrigin](
     Iterator
 ):
     """Iterator returned by `for rec in parser`.
@@ -215,11 +200,11 @@ struct _FastaParserRecordIter[R: Reader, cfg: ParserConfig, origin: Origin](
 
     comptime Element = FastaRecord
 
-    var _src: Pointer[FastaParser[Self.R, Self.cfg], Self.origin]
+    var _src: Pointer[FastaReader[Self.R, Self.cfg], Self.origin]
 
     def __init__(
         out self,
-        src: Pointer[FastaParser[Self.R, Self.cfg], Self.origin],
+        src: Pointer[FastaReader[Self.R, Self.cfg], Self.origin],
     ):
         self._src = src
 
@@ -233,11 +218,8 @@ struct _FastaParserRecordIter[R: Reader, cfg: ParserConfig, origin: Origin](
 
     @inline(.always)
     def __next__(mut self) raises StopIteration -> Self.Element:
-        var mut_ptr = rebind[Pointer[FastaParser[Self.R], MutUntrackedOrigin]](
-            self._src
-        )
         try:
-            return mut_ptr[].next_record()
+            return self._src[].next_record()
         except e:
             var msg = String(e)
             if msg == EOF or msg.startswith(EOF):
