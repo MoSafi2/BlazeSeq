@@ -1,7 +1,7 @@
-"""GPU and CPU Needleman-Wunsch kernels for the needlemann-wunsh_gpu_alignment example.
+"""GPU and CPU Needleman-Wunsch kernels for the batch alignment example.
 
   - nw_kernel: GPU kernel runs one block per read. Each block computes
-    the global alignment score (Needleman-Wunsch)     for one (reference, query) pair
+    the global alignment score (Needleman-Wunsch) for one (reference, query) pair
     using two-row DP and writes the score to scores[block_idx]. Uses ref_ptr
     for the reference, and seq_ptr + seq_ends to get the query for this record.
   - needleman_wunsch_cpu: host-side reference implementation with the same

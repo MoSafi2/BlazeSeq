@@ -1,172 +1,36 @@
-"""Example: Writing FASTQ to plain or gzipped files.
+"""Write a record to memory or stream a FASTQ file to a new destination.
 
-This example demonstrates:
-1. Writing `FastqRecord`s to a plain .fastq file
-2. Writing `FastqRecord`s to a gzipped .fastq.gz file
-3. Optionally reading from an input file and writing to both formats
-
-Usage:
-    # Write sample records to plain and gzip (no input file):
-    pixi run mojo run examples/example_fastq_writer.mojo
-
-    # Read from file, write to plain and gzip:
-    pixi run mojo run examples/example_fastq_writer.mojo /path/to/input.fastq
+    pixi run mojo run -I . examples/example_fastq_writer.mojo
+    pixi run mojo run -I . examples/example_fastq_writer.mojo reads.fq copy.fq.gz
 """
 
+from std.os.path import exists
 from std.pathlib import Path
 from std.sys import argv
-from std.os import remove
-from std.collections.string import StringSpan
-
-from blazeseq import FastqRecord, FastqReader, FileReader, GZFile
-from blazeseq import open_writer
-
-
-# ---------------------------------------------------------------------------
-# Example 1: Write sample records to plain and gzipped files
-# ---------------------------------------------------------------------------
-
-
-def example_write_sample_to_plain_and_gzip() raises:
-    """
-    Build a few FastqRecords in code and write them to both a plain .fastq
-    and a .fastq.gz file.
-    """
-    print("=" * 60)
-    print("Example 1: Write sample records to plain and gzip")
-    print("=" * 60)
-    print()
-
-    # Sanger quality (offset 33 via generic_schema); id, sequence, quality
-    var records = List[FastqRecord]()
-    from blazeseq.fastq.quality_schema import generic_schema
-
-    records.append(
-        FastqRecord("read/1", "ACGTACGT", "IIIIIIII", generic_schema)
-    )
-    records.append(
-        FastqRecord("read/2", "NNNNGATTACA", "!!!!!IIIIII", generic_schema)
-    )
-    records.append(
-        FastqRecord("read/3", "GGGGCCCC", "HHHHHHHH", generic_schema)
-    )
-
-    var plain_path = Path("example_output.fastq")
-    var gz_path = "example_output.fastq.gz"
-
-    # Write to plain file
-    with open_writer(plain_path) as writer:
-        for record in records:
-            writer.write(record)
-    print(t"Wrote {len(records)} records to {plain_path}")
-
-    # Write to gzipped file
-    with open_writer(gz_path) as writer:
-        for record in records:
-            writer.write(record)
-    print(t"Wrote {len(records)} records to {gz_path}")
-    print()
-
-    # Clean up example outputs (optional)
-    remove(plain_path)
-    remove(gz_path)
-    print("Removed example_output.fastq and example_output.fastq.gz")
-    print()
-
-
-# ---------------------------------------------------------------------------
-# Example 2: Read from file, write to plain and gzip
-# ---------------------------------------------------------------------------
-
-
-def example_read_then_write_plain_and_gzip(input_path: String) raises:
-    """
-    Parse FASTQ from an input file (plain or .gz), then write the same
-    records to both a plain .fastq and a .fastq.gz file.
-    """
-    print("=" * 60)
-    print("Example 2: Read from file → write to plain and gzip")
-    print("=" * 60)
-    print()
-
-    var path_str = input_path
-    var is_gz = path_str.endswith(".gz")
-
-    # Parse all records
-    var records = List[FastqRecord]()
-    if is_gz:
-        var parser = FastqReader[GZFile](GZFile(path_str, "rb"), "sanger")
-        for record in parser.records():
-            records.append(record.copy())
-    else:
-        var parser = FastqReader[FileReader](
-            FileReader(Path(path_str)), "sanger"
-        )
-        for record in parser.records():
-            records.append(record.copy())
-
-    if len(records) == 0:
-        print(t"No records found in {path_str}")
-        print()
-        return
-
-    # Output paths (strip .gz from base name for plain, add .gz for gzip)
-    var base = path_str
-    if is_gz:
-        var path_bytes = path_str.as_bytes()
-        var stripped_gz = String(
-            StringSpan(
-                unsafe_from_utf8=path_bytes[: path_str.byte_length() - 3]
-            )
-        )  # remove ".gz"
-        base = stripped_gz
-    if base.endswith(".fastq"):
-        var base_bytes = base.as_bytes()
-        var stripped_fastq = String(
-            StringSpan(unsafe_from_utf8=base_bytes[: base.byte_length() - 6])
-        )  # remove ".fastq"
-        base = stripped_fastq
-    var plain_out = base + "_out.fastq"
-    var gz_out = base + "_out.fastq.gz"
-
-    # Write to plain file
-    with open_writer(Path(plain_out)) as writer:
-        for record in records:
-            writer.write(record)
-    print(t"Wrote {len(records)} records to {plain_out}")
-
-    # Write to gzipped file
-    with open_writer(gz_out) as writer:
-        for record in records:
-            writer.write(record)
-    print(t"Wrote {len(records)} records to {gz_out}")
-    print()
-
-
-# ---------------------------------------------------------------------------
-# Main entry point
-# ---------------------------------------------------------------------------
+from blazeseq import FastqReader, FastqRecord, open_writer
 
 
 def main() raises:
-    """Run FASTQ writing examples."""
-
     var args = argv()
+    if len(args) == 1:
+        var data = List[Byte]()
+        with open_writer(data) as writer:
+            writer.write(FastqRecord("r1", "ACGT", "IIII"))
+        print(String(from_utf8=data[:]), end="")
+        return
 
-    # Example 1: always run — write sample data to plain and gzip
-    example_write_sample_to_plain_and_gzip()
+    if len(args) != 3:
+        raise Error("Expected an input FASTQ and a new output path")
+    var output = String(args[2])
+    if exists(Path(output)):
+        raise Error("Choose a new output path to avoid overwriting ", output)
 
-    # Example 2: if an input file is given, read it and write to plain + gzip
-    if len(args) >= 2:
-        example_read_then_write_plain_and_gzip(args[1])
-    else:
-        print("Tip: pass an input FASTQ to also run read → write plain/gzip:")
-        print(
-            "  pixi run mojo run examples/example_fastq_writer.mojo"
-            " /path/to/file.fastq"
-        )
-        print()
-
-    print("=" * 60)
-    print("All examples completed!")
-    print("=" * 60)
+    var reader = FastqReader(String(args[1]))
+    var count = 0
+    # The reader detects gzip from content. The writer uses the output suffix.
+    with open_writer(output) as writer:
+        while case .some(row) = reader.next_view():
+            writer.write(row)
+            count += 1
+    # Report success only after the final drain and any gzip trailer.
+    print("Wrote", count, "records to", output)

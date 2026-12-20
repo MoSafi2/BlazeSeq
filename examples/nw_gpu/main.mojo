@@ -1,21 +1,8 @@
-"""Entry point: GPU vs CPU Needleman-Wunsch with synthetic data.
+"""Compare CPU and GPU Needleman-Wunsch scores for synthetic 40 bp reads.
 
-This module is the main script for the needlemann-wunsh_gpu_alignment example.
-It generates synthetic FASTQ reads (no input file), runs Needleman-Wunsch
-global alignment on both GPU and CPU with the same reference, and reports
-timing and acceleration ratio.
+Run with a compatible accelerator from the repository root.
 
-Flow:
-  1. Check that a GPU is available; exit otherwise.
-  2. Generate 1M synthetic 20 bp reads and parse them into FastqBatches.
-  3. Upload the fixed 20 bp reference to the device.
-  4. Run GPU NW on all batches (one kernel block per read), then CPU NW.
-  5. Print GPU time, CPU time, and CPU/GPU ratio.
-
-Usage (from repo root):
-    pixi run mojo run -I . examples/needlemann-wunsh_gpu_alignment/main.mojo
-
-Requires a compatible GPU.
+    pixi run mojo run -I . examples/nw_gpu/main.mojo
 """
 
 from std.sys import has_accelerator, exit

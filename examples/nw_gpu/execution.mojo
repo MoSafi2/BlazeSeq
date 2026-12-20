@@ -32,7 +32,7 @@ from examples.nw_gpu.kernels import (
 
 # Max records per FastqBatch when reading or generating.
 comptime BATCH_SIZE: Int = 65536
-# Fixed 20 bp reference used for all alignments in this example.
+# Fixed 40 bp reference used for all alignments in this example.
 comptime REF_40BP: String = "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
 
 

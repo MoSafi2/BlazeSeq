@@ -1,0 +1,53 @@
+# BlazeSeq examples
+
+Run these commands from the repository root after `pixi install`. The
+included FASTQ fixture has three records and 75 bases in total.
+
+```bash
+sample=tests/test_data/fastq_parser/example.fastq
+pixi run mojo run -I . examples/checked_fastq.mojo "$sample"
+pixi run mojo run -I . examples/biofast_example.mojo "$sample"
+```
+
+[checked_fastq.mojo](checked_fastq.mojo) prints IDs and lengths.
+[biofast_example.mojo](biofast_example.mojo) prints `3 75`.
+Both accept plain or gzip input and propagate late parse errors.
+
+## Choose a storage lifetime
+
+Run [example_parser.mojo](example_parser.mojo) with one mode per invocation.
+Each mode should print `3 reads and 75 bases` for the supplied file.
+
+```bash
+pixi run mojo run -I . examples/example_parser.mojo "$sample" views
+pixi run mojo run -I . examples/example_parser.mojo "$sample" records
+pixi run mojo run -I . examples/example_parser.mojo "$sample" batches
+```
+
+Use a view when the current record is enough. An owned record can outlive
+the reader. For columnar processing, reuse one batch with `read_into`.
+The example reserves room for 256 records initially and reads up to
+4,096 at a time. The last batch can be smaller.
+
+## Write FASTQ
+
+[example_fastq_writer.mojo](example_fastq_writer.mojo) with no arguments
+writes one record to memory and prints it. Pass two paths to stream records
+to a new file. The program refuses an existing output path. The library's
+`open_writer(path)` itself opens the file for truncation.
+
+```bash
+pixi run mojo run -I . examples/example_fastq_writer.mojo
+pixi run mojo run -I . examples/example_fastq_writer.mojo "$sample" copy.fastq.gz
+pixi run mojo run -I . examples/example_fastq_writer.mojo copy.fastq.gz copy.fastq
+```
+
+This reserializes records with a bare `+` line and LF endings. A read
+failure can leave a valid file containing only the completed records.
+Check the exit status before using the output.
+
+## GPU transfer
+
+The [alignment example](nw_gpu/README.md) shows how application code can
+use uploaded batches. Cross-compile with `pixi run check-gpu`. Running
+the example requires a compatible device.
