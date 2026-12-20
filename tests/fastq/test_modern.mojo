@@ -140,3 +140,39 @@ def test_batch_columns() raises:
     assert_equal(len(batch._ends.a), 32)
     with assert_raises(contains="allocation"):
         _ = FastqBatch(capacity=Int.max)
+
+
+def test_batch_prefix() raises:
+    var s = String("")
+    for _ in range(500):
+        s += "@x\nAT\n+\nII\n"
+    for limit in [500, 501]:
+        var batch = FastqBatch(capacity=1)
+        batch.add(FastqRecord("old", "A", "I"))
+        var reader = FastqReader(MemoryReader(s + "!bad\nA\n+\nI\n"), "solexa")
+        if limit == 500:
+            assert_true(reader.read_into(batch, 500))
+        var failed = 0
+        try:
+            _ = reader.read_into(batch, limit)
+        except e:
+            failed = e.record_number
+        assert_equal(failed, 501)
+        assert_equal(len(batch), 500)
+        assert_equal(batch.quality_offset(), 64)
+        assert_equal(batch._ends[499], 1000)
+        assert_equal(batch._id_ends[499], 500)
+        assert_equal(String(batch.get_ref(499).id()), "x")
+
+    var clean = FastqReader(MemoryReader(s), batch_size=333)
+    var dst = FastqBatch(capacity=1024)
+    assert_true(clean.read_into(dst))
+    assert_equal(len(dst), 333)
+    assert_true(clean.read_into(dst))
+    assert_true(not clean.read_into(dst))
+    assert_equal(len(dst), 167)
+    var loops = FastqReader(MemoryReader(s))
+    var n = 0
+    for b in loops.batches(400):
+        n += len(b)
+    assert_equal(n, 500)

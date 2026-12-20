@@ -108,6 +108,48 @@ struct FastqReader[
             return True
         return False
 
+    def read_into(
+        mut self, mut batch: FastqBatch, max_records: Optional[Int] = None
+    ) raises ParseError -> Bool:
+        """Commit a row at a time. Leave the old batch until a replacement is ready.
+        """
+        var limit = max_records.or_else(self._batch_size)
+        if limit <= 0:
+            raise self.src.error("Expected a positive record limit")
+        var count = 0
+        while count < limit:
+            if case .some(row) = self.next_view():
+                if not count:
+                    batch.clear()
+                    batch._quality_offset = row._phred_offset
+                try:
+                    batch.add(row)
+                except e:
+                    raise ParseError(String(e), self.src.number)
+                count += 1
+            else:
+                break
+        return count > 0
+
+    def next_batch(
+        mut self, max_records: Optional[Int] = None
+    ) raises ParseError -> Optional[FastqBatch]:
+        var batch: FastqBatch
+        try:
+            batch = FastqBatch()
+        except e:
+            raise self.src.error(String(e))
+        if self.read_into(batch, max_records):
+            return batch^
+        return None
+
+    def batches(
+        mut self, max_records: Optional[Int] = None
+    ) -> _Batches[
+        Self.R, Self.check_ascii, Self.check_quality, Self.grow, origin_of(self)
+    ]:
+        return _Batches(self.views(), max_records)
+
     def records(
         mut self,
     ) -> _Records[
@@ -225,3 +267,25 @@ struct _Records[R: Reader, a: Bool, q: Bool, g: Bool, o: MutOrigin](
 
     def __next__(mut self) raises StopIteration -> FastqRecord:
         return FastqRecord(self.cursor.__next__())
+
+
+@fieldwise_init
+struct _Batches[R: Reader, a: Bool, q: Bool, g: Bool, o: MutOrigin](
+    IterableOwned, Iterator
+):
+    comptime Element = FastqBatch
+    comptime IteratorOwnedType = Self
+    var cursor: _Views[Self.R, Self.a, Self.q, Self.g, Self.o]
+    var limit: Optional[Int]
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(mut self) raises StopIteration -> FastqBatch:
+        try:
+            var batch = self.cursor.src[].next_batch(self.limit)
+            if batch:
+                return batch.take()
+        except err:
+            print(err)
+        raise StopIteration()
