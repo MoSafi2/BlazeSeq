@@ -10,3 +10,7 @@ from blazeseq.fastq.record_batch import (
     download_device_batch_to_staged,
 )
 from blazeseq.fastq.paired import PairedFastqReader, PairError
+
+from blazeseq.fastq.device import Full, Seq, Qual, Both
+from blazeseq.fastq.packed import PackedDnaView, Encoding
+from blazeseq.fastq.device_reader import DeviceBatches

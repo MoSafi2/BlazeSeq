@@ -78,3 +78,7 @@ from blazeseq.io import (
     DelimitedReader,
 )
 from blazeseq.fastq.paired import PairedFastqReader, PairError
+
+from blazeseq.fastq.device import Full, Seq, Qual, Both
+from blazeseq.fastq.packed import PackedDnaView, Encoding
+from blazeseq.fastq.device_reader import DeviceBatches

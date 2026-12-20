@@ -1,6 +1,10 @@
 """Streaming FASTQ with a single reusable input buffer."""
 
 from std.pathlib import Path
+from max.gpu.host import DeviceContext
+from blazeseq.fastq.device import _Layout, Full
+from blazeseq.fastq.packed import Encoding
+from blazeseq.fastq.device_reader import DeviceBatches
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
 from blazeseq.errors import ParseError, FastxErrorCode
 from blazeseq.fastq.quality_schema import QualitySchema, _parse_schema
@@ -68,6 +72,39 @@ struct FastqReader[
             capacity=capacity,
             max_capacity=max_capacity,
             batch_size=batch_size,
+        )
+
+    def device_batches[
+        B: _Layout = Full[Encoding.raw]
+    ](
+        mut self,
+        ctx: DeviceContext,
+        *,
+        pinned_bytes: Int = 32 * 1024 * 1024,
+        max_records: Optional[Int] = None,
+    ) raises -> DeviceBatches[
+        B,
+        Self.R,
+        Self.grow,
+        type_of(self.src.reader._storage.unsafe_span()).origin,
+    ]:
+        """Borrow this reader for two-slot pinned staging on the context stream.
+        """
+        # Narrow the source borrow to its owned buffer interior. A plain
+        # pointer to self.src allows a second advance with pending offsets.
+        # This origin expires on reader mutation or move. No buffer address
+        # is retained across compaction or growth through the adapter.
+        comptime storage = type_of(
+            self.src.reader._storage.unsafe_span()
+        ).origin
+        return DeviceBatches[B, Self.R, Self.grow, storage](
+            Pointer(to=self.src).unsafe_origin_cast[storage](),
+            ctx,
+            pinned_bytes,
+            max_records.or_else(self._batch_size),
+            self.quality_schema,
+            Self.check_ascii,
+            Self.check_quality,
         )
 
     def has_more(self) -> Bool:

@@ -4,6 +4,14 @@ import subprocess
 import tempfile
 
 EXPECTED = {
+    "device_download": "has no attribute 'copy_to_host'",
+    "device_records": "has no attribute 'to_records'",
+    "device_element": "invalid call to 'bytes'",
+    "device_mismatch": "invalid call to 'read_into'",
+    "device_quality_encoding": "'Qual' has no free parameters",
+    "device_missing": "has no attribute 'sequence_buffer'",
+    "device_reader_borrow": "use of invalidated interior reference",
+    "packed_stale": "use of invalidated interior reference",
     "unscoped_writer": "has no attribute 'write'",
     "batch_clear": "use of invalidated interior reference",
     "record_replace": "use of invalidated interior reference",
