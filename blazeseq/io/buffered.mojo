@@ -545,6 +545,7 @@ struct LineIterator[R: Reader](Movable):
     """
 
     var buffer: BufferedReader[Self.R]
+    var _limit_failed: Bool
     var _growth_enabled: Bool
     var _max_capacity: Int
     var _current_line_number: Int  # Track current line number (1-indexed)
@@ -566,6 +567,7 @@ struct LineIterator[R: Reader](Movable):
             max_capacity: Maximum buffer size when growth is enabled.
         """
         self.buffer = BufferedReader(reader^, capacity)
+        self._limit_failed = False
         self._growth_enabled = growth_enabled
         self._max_capacity = max_capacity
         self._current_line_number = 0
@@ -740,6 +742,13 @@ struct LineIterator[R: Reader](Movable):
                 max(1, self.buffer.capacity()), self._max_capacity
             )
             return
+        # The probe can consume one excess byte. Retrying must never
+        # reinterpret the buffered prefix as a complete final line.
+        if not self._limit_failed and self.buffer.capacity() > 0:
+            self._limit_failed = True
+            if self.buffer._probe_terminal_eof():
+                self._limit_failed = False
+                return
         raise Error(
             buffer_capacity_error(
                 self.buffer.capacity(),
