@@ -22,7 +22,7 @@ def create_memory_reader(content: String) -> MemoryReader:
     return MemoryReader(content_bytes)
 
 
-def span_to_string(span: Span[Byte, MutUntrackedOrigin]) -> String:
+def span_to_string(span: Span[Byte, _]) -> String:
     """Convert a span to a string for comparison."""
     return String(StringSpan(unsafe_from_utf8=span))
 
@@ -521,8 +521,7 @@ def test_next_line_exceeds_capacity() raises:
 
 
 def test_next_line_exceeds_max_capacity() raises:
-    """Line longer than buffer capacity raises (with growth disabled, raises at initial capacity 64).
-    """
+    """Growth stops at the configured maximum."""
     var long_line = String("")
     for _ in range(200):
         long_line += "A"
@@ -533,8 +532,9 @@ def test_next_line_exceeds_max_capacity() raises:
         reader^, capacity=64, growth_enabled=True, max_capacity=150
     )
 
-    # With buffer growth disabled we raise at initial capacity; message says 64 bytes.
-    with assert_raises(contains="Line exceeds buffer capacity of 64 bytes"):
+    with assert_raises(
+        contains="Line exceeds max buffer capacity of 150 bytes"
+    ):
         _ = line_iter.next_line()
 
     print("✓ test_next_line_exceeds_max_capacity passed")
@@ -814,3 +814,19 @@ def test_next_complete_line_raises_eof_when_empty_buffer_at_eof() raises:
 
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()
+
+
+def test_checked_lines_keep_empty_and_resume_growth() raises:
+    var lines = LineIterator(
+        MemoryReader("\nabcdef\r\nlast"),
+        capacity=2,
+        growth_enabled=True,
+        max_capacity=16,
+    )
+    var result = List[String]()
+    while case .some(line) = lines.read_line():
+        result.append(span_to_string(line))
+    assert_equal(len(result), 3)
+    assert_equal(result[0], "")
+    assert_equal(result[1], "abcdef")
+    assert_equal(result[2], "last")

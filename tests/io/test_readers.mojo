@@ -462,13 +462,9 @@ def test_file_reader_read_to_buffer_with_pos() raises:
     var buf = Array[Byte, 12](fill=0)
     var span = Span(buf)
 
-    # Read with position offset - FileReader reads into the entire available buffer space
-    # starting at pos, not limited by amt parameter
     var bytes_read = read_into_span(reader, span, 5, pos=3)
-
-    # FileReader reads as much as fits in the buffer (12 - 3 = 9 bytes available)
-    assert_true(bytes_read >= 5, "Should read at least 5 bytes")
-    assert_equal(bytes_read, 9, "Should read 9 bytes (remaining buffer space)")
+    assert_equal(bytes_read, 5)
+    assert_equal(span[8], Byte(0))
 
     # Verify content was written at offset position
     assert_equal(span[3], 72, "Byte at position 3 should be 'H'")
@@ -489,15 +485,10 @@ def test_file_reader_read_to_buffer_multiple_reads() raises:
     var buf = Array[Byte, 12](fill=0)
     var span = Span(buf)
 
-    # First read - FileReader reads into entire buffer (12 bytes)
-    var bytes_read1 = read_into_span(reader, span, 5)
-    assert_equal(
-        bytes_read1, 12, "First read should return 12 bytes (entire file)"
-    )
-
-    # Second read - should return 0 (EOF)
-    var bytes_read2 = read_into_span(reader, span, 7)
-    assert_equal(bytes_read2, 0, "Second read should return 0 bytes (EOF)")
+    assert_equal(read_into_span(reader, span, 5), 5)
+    assert_equal(read_into_span(reader, span, 7, pos=5), 7)
+    assert_equal(String(unsafe_from_utf8=span), content)
+    assert_equal(read_into_span(reader, span, 1), 0)
 
     print("✓ test_file_reader_read_to_buffer_multiple_reads passed")
 
@@ -664,7 +655,7 @@ struct FailingSource(Reader):
         dst.append(7)
         if self.started:
             raise Error("injected failure")
-        dst.generate(2, lambda (i: Int) -> Byte: Byte(8+i))
+        dst.generate(2, lambda (i: Int) -> Byte: Byte(8 + i))
         self.started = True
 
 

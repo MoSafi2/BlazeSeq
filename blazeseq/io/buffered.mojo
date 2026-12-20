@@ -236,12 +236,20 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
             _ = tail.unsafe_init_with(lambda (i: Int) -> Byte: Byte(0))
 
     @inline(.always)
-    def view(self) -> Span[Byte, type_of(self._storage.unsafe_span()).origin]:
-        """Borrow only the initialized, unread prefix."""
+    def _prefix(
+        self,
+    ) -> Span[Byte, type_of(self._storage.unsafe_span()).origin]:
+        # Only successful reads extend _end.
         var raw = self._storage.unsafe_ptr().unsafe_bitcast[MaybeUninit[Byte]]()
-        return Span(
-            unsafe_ptr=raw.unsafe_offset(self._head), length=len(self)
-        ).unsafe_assume_init()
+        return Span(unsafe_ptr=raw, length=self._end).unsafe_assume_init()
+
+    def view(self) -> type_of(self._prefix()):
+        return self._prefix()[self._head :]
+
+    def take(mut self, count: Int) -> type_of(self.view()):
+        var start = self._head
+        _ = self.consume(count)
+        return self._prefix()[start : self._head]
 
     def write_to[w: Writer](self, mut writer: w):
         writer.write_string(StringSpan(unsafe_from_utf8=self.view()))
@@ -268,7 +276,9 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
         var remaining = self._end - from_pos
         var ptr = self._storage.unsafe_ptr()
         # Source and destination can overlap inside this single allocation.
-        _ = external_call["memmove", Int](Int(ptr), Int(ptr.unsafe_offset(from_pos)), remaining)
+        _ = external_call["memmove", Int](
+            Int(ptr), Int(ptr.unsafe_offset(from_pos)), remaining
+        )
         if self._head < from_pos:
             self._head = 0
         else:
@@ -510,7 +520,7 @@ def buffered_writer_for_gzip(
 
 
 @inline(.always)
-def _trim_trailing_cr(view: Span[Byte, MutUntrackedOrigin], end: Int) -> Int:
+def _trim_trailing_cr(view: Span[Byte, _], end: Int) -> Int:
     """
     Return the exclusive end index for line content, trimming a single trailing \\r.
     Use when the line may end with \\r (e.g. before \\n or at EOF).
@@ -520,21 +530,9 @@ def _trim_trailing_cr(view: Span[Byte, MutUntrackedOrigin], end: Int) -> Int:
     return end
 
 
-struct LineIterator[R: Reader](Iterable, Movable):
+struct LineIterator[R: Reader](Movable):
+    """Borrow one line at a time. Checked reads distinguish empty lines and EOF.
     """
-    Iterates over newline-separated lines from a `BufferedReader`.
-    Owns the buffer; parsers hold `LineIterator` and use `next_line`.
-
-    Supports the Mojo Iterator protocol: `for line in line_iterator` works.
-    Each `line` is a `Span[Byte, MutUntrackedOrigin]` invalidated by the
-    next iteration or any buffer mutation (same contract as `next_line()`).
-    """
-
-    # Iterator type alias for `for line in LineIterator` loops.
-    # Only the origin matters for the iterator; we do not need to
-    # parameterize over mutability here, which avoids parameter
-    # inference depending on another parameter.
-    comptime IteratorType[origin: Origin] = _LineIteratorIter[Self.R, origin]
 
     var buffer: BufferedReader[Self.R]
     var _growth_enabled: Bool
@@ -596,53 +594,42 @@ struct LineIterator[R: Reader](Iterable, Movable):
     def has_more(self) -> Bool:
         """True if there is at least one more line (data in buffer or more can be read).
         """
-        return self.buffer.available() > 0 or not self.buffer.is_eof()
+        return len(self.buffer) > 0 or not (
+            self.buffer.is_eof() or self.buffer.source.exhausted()
+        )
 
     @inline(.always)
-    def next_line(mut self) raises -> Span[Byte, MutUntrackedOrigin]:
-        """
-        Next line as span excluding newline (and trimming trailing \\r). None at EOF.
-        Invalidated by next `next_line()` or any buffer mutation.
-        """
-        # Update file position before reading line
+    def next_line(mut self) raises -> type_of(self.buffer.view()):
+        if case .some(line) = self.read_line():
+            return line
+        raise EOFError()
+
+    def read_line(mut self) raises -> Optional[type_of(self.buffer.view())]:
         self._file_position = Int64(self.buffer.stream_position())
-
+        var scanned = 0
         while True:
-            if self.buffer.available() == 0:
-                if self.buffer.is_eof():
-                    raise EOFError()
-
-                self.buffer._compact_from(self.buffer.buffer_position())
-            _ = self.buffer._fill_buffer()
-            if self.buffer.available() == 0:
-                raise EOFError()
-
             var view = self.buffer.view()
-            var newline_at = memchr(haystack=view, chr=new_line)
-            if newline_at >= 0:
-                var end = _trim_trailing_cr(view, newline_at)
-                var span = view[0:end]
-                _ = self.buffer.consume(newline_at + 1)
-                # Increment line number after successfully reading a line
+            var at = memchr(haystack=view[scanned:], chr=new_line)
+            if at >= 0:
+                at += scanned
+                var end = _trim_trailing_cr(view, at)
                 self._current_line_number += 1
-                return span
-
+                return self.buffer.take(at + 1)[:end]
             if self.buffer.is_eof():
-                var result = self._handle_eof_line(view)
-                # Increment line number for EOF line
+                if not len(view):
+                    return None
+                var size = len(view)
+                var end = _trim_trailing_cr(view, size)
                 self._current_line_number += 1
-                return result
-
-            if len(view) >= self.buffer.capacity():
+                return self.buffer.take(size)[:end]
+            scanned = len(view)
+            if scanned == self.buffer.capacity():
                 self._handle_line_exceeds_capacity()
-                continue
+            _ = self.buffer.compact_and_fill()
 
-            self.buffer._compact_from(self.buffer.buffer_position())
-
-    @inline(.always)
     def next_complete_line(
         mut self,
-    ) raises LineIteratorError -> Span[Byte, MutUntrackedOrigin]:
+    ) raises LineIteratorError -> type_of(self.buffer.view()):
         """
         Return the next line only if a complete line (ending with newline) is in
         the current buffer. Does not compact. When the buffer is empty, refills
@@ -670,16 +657,16 @@ struct LineIterator[R: Reader](Iterable, Movable):
         if newline_at == -1:
             if self.buffer.is_eof():
                 self._current_line_number += 1
-                return self._handle_eof_line(view)
+                var size = len(view)
+                var end = _trim_trailing_cr(view, size)
+                return self.buffer.take(size)[:end]
             raise LineIteratorError.INCOMPLETE_LINE
 
         var end = _trim_trailing_cr(view, newline_at)
-        var span = view[0:end]
-        _ = self.buffer.consume(newline_at + 1)
         self._current_line_number += 1
-        return span
+        return self.buffer.take(newline_at + 1)[:end]
 
-    def peek(self, amt: Int) raises -> Span[Byte, MutUntrackedOrigin]:
+    def peek(self, amt: Int) raises -> type_of(self.buffer.view()):
         """
         Peek at the next `amt` bytes in the buffer without consuming them.
         """
@@ -687,31 +674,24 @@ struct LineIterator[R: Reader](Iterable, Movable):
 
     # Does not support buffer growth yet.
     @inline(.always)
-    def read_exact(
-        mut self, size: Int
-    ) raises -> Span[Byte, MutUntrackedOrigin]:
+    def read_exact(mut self, size: Int) raises -> type_of(self.buffer.view()):
         """
         Read exactly `size` bytes. Refills and compacts the buffer as needed.
         Raises EOFError if the stream ends before `size` bytes are available.
         Returns a span over the buffer; valid only until the next mutating call.
         """
-        if size == 0:
-            return self.buffer.view()[0:0]
-
-        if self.buffer.available() < size:
+        if size < 0 or size > self.buffer.capacity():
+            raise Error("Invalid read size")
+        while len(self.buffer) < size:
             if self.buffer.is_eof():
                 raise EOFError()
-            if self.buffer.available() >= self.buffer.capacity():
-                self.buffer._compact_from(self.buffer.buffer_position())
-            _ = self.buffer._fill_buffer()
-        var result = self.buffer.view()[0:size]
-        _ = self.buffer.consume(size)
-        return result
+            _ = self.buffer.compact_and_fill()
+        return self.buffer.take(size)
 
     @inline(.always)
     def consume_line_scalar(
         mut self,
-    ) raises LineIteratorError -> Span[Byte, MutUntrackedOrigin]:
+    ) raises LineIteratorError -> type_of(self.buffer.view()):
         """
         Consume the next line (plus line) using scalar memchr to find newline.
         Validates line starts with '+'. Does not refill; raises INCOMPLETE_LINE if
@@ -736,10 +716,8 @@ struct LineIterator[R: Reader](Iterable, Movable):
             raise LineIteratorError.INCOMPLETE_LINE
 
         var end = _trim_trailing_cr(view, newline_at)
-        var span = view[0:end]
-        _ = self.buffer.consume(newline_at + 1)
         self._current_line_number += 1
-        return span
+        return self.buffer.take(newline_at + 1)[:end]
 
     @inline(.always)
     def _handle_line_exceeds_capacity(mut self) raises:
@@ -747,15 +725,11 @@ struct LineIterator[R: Reader](Iterable, Movable):
         Line does not fit in current buffer. Either raise (no growth or at max)
         or grow the buffer so the caller can retry.
         """
-        # Buffer growth disabled until more stable; always raise.
-        # if not self._growth_enabled:
-        #     raise Error(buffer_capacity_error(self.buffer.capacity()))
-        # if self.buffer.capacity() >= self._max_capacity:
-        #     raise Error(buffer_capacity_error(self.buffer.capacity(),self._max_capacity,at_max=True))
-        # var current_cap = self.buffer.capacity()
-        # var growth_amount = min(current_cap, self._max_capacity - current_cap)
-        # self.buffer.grow_buffer(growth_amount, self._max_capacity)
-        # _ = self.buffer._fill_buffer()
+        if self._growth_enabled and self.buffer.capacity() < self._max_capacity:
+            self.buffer.grow_buffer(
+                max(1, self.buffer.capacity()), self._max_capacity
+            )
+            return
         raise Error(
             buffer_capacity_error(
                 self.buffer.capacity(),
@@ -768,60 +742,20 @@ struct LineIterator[R: Reader](Iterable, Movable):
         )
 
     @inline(.always)
-    def _handle_eof_line(
-        mut self, view: Span[Byte, MutUntrackedOrigin]
-    ) raises LineIteratorError -> Span[Byte, MutUntrackedOrigin]:
-        """
-        Handle EOF case: return remaining data with trailing \\r trimmed, or None if no data.
-        Assumes buffer.is_eof() is True when called.
-        """
-        if len(view) > 0:
-            var end = _trim_trailing_cr(view, len(view))
-            var span = view[0:end]
-            _ = self.buffer.consume(len(view))
-            return span
-        raise LineIteratorError.EOF
-
-    def __iter__(
-        ref self,
-    ) -> _LineIteratorIter[Self.R, origin_of(self)]:
-        """Return an iterator for use in `for line in self`."""
-        return _LineIteratorIter[Self.R, origin_of(self)](Pointer(to=self))
+    def __iter__(mut self) -> _LineIteratorIter[Self.R, origin_of(self)]:
+        return _LineIteratorIter(Pointer(to=self))
 
 
-# ---------------------------------------------------------------------------
-# Iterator adapter for LineIterator so that ``for line in line_iter`` works.
-# ---------------------------------------------------------------------------
+@fieldwise_init
+struct _LineIteratorIter[R: Reader, o: MutOrigin](Movable):
+    var src: Pointer[LineIterator[Self.R], Self.o]
 
-
-struct _LineIteratorIter[R: Reader, origin: Origin](Iterator):
-    """Iterator over lines; yields Span[Byte, MutUntrackedOrigin] per line."""
-
-    comptime Element = Span[Byte, MutUntrackedOrigin]
-
-    var _src: Pointer[LineIterator[Self.R], Self.origin]
-
-    def __init__(
-        out self,
-        src: Pointer[LineIterator[Self.R], Self.origin],
-    ):
-        self._src = src
-
-    def __has_next__(self) -> Bool:
-        return self._src[].has_more()
-
-    def __next__(mut self) raises StopIteration -> Self.Element:
-        var mut_ptr = rebind[Pointer[LineIterator[Self.R], MutUntrackedOrigin]](
-            self._src
-        )
+    def __next__(
+        mut self,
+    ) raises StopIteration -> type_of(self.src[].buffer.view()):
         try:
-            var opt = mut_ptr[].next_line()
-            if not opt:
-                raise StopIteration()
-            return opt
+            if case .some(line) = self.src[].read_line():
+                return line
         except err:
-            if String(err) == String(EOFError()):
-                raise StopIteration()
-            else:
-                print(String(err))
-                raise StopIteration()
+            print(err)
+        raise StopIteration()

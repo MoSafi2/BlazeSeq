@@ -65,6 +65,10 @@ trait ByteSink:
 
 
 trait Reader(Deinitable, Movable):
+    def exhausted(self) -> Bool:
+        """True only if no further bytes can be delivered without probing."""
+        return False
+
     comptime requires_init: Bool
 
     def read_into(mut self, mut dst: Some[ByteSink]) raises:
@@ -227,6 +231,9 @@ struct MemoryReader(Movable, Reader):
         var n = min(dst.remaining(), len(self.data) - self.position)
         dst.extend(self.data[self.position : self.position + n])
         self.position += n
+
+    def exhausted(self) -> Bool:
+        return self.position == len(self.data)
 
     def reset(mut self):
         """Reset the read position to the start. Use to re-read the same buffer (e.g. for benchmarking).
