@@ -4,7 +4,7 @@ Test data from Biopython Tests/Blat.
 URL: https://github.com/biopython/biopython/tree/master/Tests/Blat
 """
 
-from blazeseq import BedReader, BedWriter, FileReader
+from blazeseq import BedReader, BedWriter, FileReader, open_writer
 from blazeseq.bed.record import Strand
 from blazeseq.io import MemoryReader
 from std.collections import List
@@ -346,6 +346,10 @@ def test_bedwriter_round_trip_bed6() raises:
     # BedWriter must construct and write without raising
     var bw = BedWriter[String](String())
     bw.write_record(rec)
+    var output = List[Byte]()
+    with open_writer(output) as writer:
+        writer.write(rec)
+    assert_equal(output, List(data.as_bytes()))
 
     # Field values are correct (writer produces output; parsing was already tested above)
     assert_equal(rec.chrom(), "chr1")

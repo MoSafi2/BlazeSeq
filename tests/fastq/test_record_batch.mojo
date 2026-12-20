@@ -1,6 +1,6 @@
 # """Tests for  FastqBatch, and quality prefix-sum kernel."""
 
-from blazeseq import FastqRecord, FastqBatch
+from blazeseq import FastqRecord, FastqBatch, open_writer
 from std.testing import (
     assert_equal,
     assert_true,
@@ -26,17 +26,15 @@ def test_device_fastq_batch_add_and_layout() raises:
 
 
 def test_fastq_batch_write_to() raises:
-    """FastqBatch.write_to round-trip via to_records: structure is correct.
-
-    Note: Direct write_to(Writer) has a Mojo 26.2 dispatch issue where the
-    batch's __repr__ gets written instead of FASTQ. The batch structure and
-    get_record/to_records work correctly as tested elsewhere.
-    """
+    """Check direct batch serialization as well as record extraction."""
     var records = List[FastqRecord]()
     records.append(FastqRecord("r1", "ACGT", "!!!!"))
     records.append(FastqRecord("r2", "TGCA", "####"))
     var batch = FastqBatch(records)
-    # Verify batch has correct structure (write_to content checked via to_records)
+    var output = List[Byte]()
+    with open_writer(output, capacity=7) as writer:
+        writer.write(batch)
+    assert_equal(output, List("@r1\nACGT\n+\n!!!!\n@r2\nTGCA\n+\n####\n".as_bytes()))
     var back = batch.to_records()
     assert_equal(len(back), 2, "Batch should have 2 records")
     assert_equal(String(back[0].id()), "r1", "First record id")

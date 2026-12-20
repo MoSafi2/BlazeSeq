@@ -80,7 +80,7 @@ struct GtfAttributes(Copyable, Movable, Sized, Writable):
             count += 1
         return count
 
-    def write_to[w: Writer](ref self, mut writer: w):
+    def write_to[w: Writer](self, mut writer: w):
         """Emit attributes in GTF format: gene_id "..."; transcript_id "..."; ...
         """
         writer.write('gene_id "')

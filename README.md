@@ -72,6 +72,64 @@ Advance both mates together through the scoped loop or `reader.next_view()`. The
 
 The path constructor probes content. One thread selects streaming zlib for gzip, zero selects automatic parallelism, and larger budgets allow rapidgzip-mojo 0.2.0 on seekable gzip. Plain input ignores the budget. Pipes stay serial. Paired files share one budget. Python exposes `blazeseq.reader(path, threads=1)` and raises exceptions on malformed records.
 
+### Write records
+
+```mojo
+from blazeseq import FastqReader, open_writer
+
+def main() raises:
+    var reader = FastqReader("input.fastq")
+    with open_writer("output.fastq.gz", level=3) as writer:
+        while case .some(record) = reader.next_view():
+            writer.write(record)
+```
+
+A path opens for truncation. A `.gz` suffix selects serial gzip. Override
+with `compression=.plain` or `compression=.gzip`. Gzip accepts levels 0
+through 9 and defaults to zlib's setting. Level 0 still creates a gzip
+stream. Plain output ignores the level.
+
+Pass an open `FileHandle` or a `List[Byte]` to borrow it instead. Both
+default to plain bytes. Files remain open and lists retain their previous
+contents with new bytes appended. Leave the destination untouched until
+the scope exits.
+
+```mojo
+from blazeseq import FastqRecord, open_writer
+
+def main() raises:
+    var output = List[Byte]()
+    with open_writer(output) as writer:
+        writer.write(FastqRecord("r1", "ACGT", "IIII"))
+    print(len(output))
+```
+
+Records include their own terminators. Strings and `write_bytes(span)`
+receive no extra separators. Pass an ID without its FASTQ marker to the
+three-field constructor. The four-line string constructor consumes one
+leading marker. A record, view or batch can be reused after `write` returns.
+
+Use `flush()` for midstream visibility. Automatic drains leave compression
+running. `bytes_written()` counts source bytes acknowledged by the backend,
+excluding pending bytes. Scope exit drains the buffer and finishes gzip
+even on early return. A body exception takes precedence over errors during
+cleanup. Failed output is terminal and may be partial. Check for success
+after leaving the scope.
+
+For custom destinations implement `WriterBackend.write_once(mut self,
+data: Span[Byte, _]) raises -> Int`. Return the number of source bytes
+accepted synchronously. A nonempty span requires positive progress.
+Optional `flush` and `close` hooks default to no-ops. Release resources
+independently of successful completion. Use `with BufferedWriter(backend^)
+as writer` or `with BufferedWriter(GzipEncoder(backend^)) as writer`.
+A helper receiving the scoped handle can take `mut writer: WriterHandle[S]`
+with `S: WriterBackend`.
+
+The old `buffered_writer_for_*` constructors, `MemoryWriter` and
+`GZWriter` are replaced by `open_writer`. Custom backends migrate from
+`write_from_buffer` to `write_once`. The output scope is single-use.
+Only its handle exposes checked writes.
+
 ## Benchmarks
 
 Throughput (file-based and in-memory) and comparison with needletail, seq_io, and kseq. See [benchmark/README.md](benchmark/README.md) for commands and details.
@@ -94,6 +152,7 @@ Run the test suite with pixi:
 
 ```bash
 pixi run test
+pixi run check-writer
 
 # Cross-compile the GPU example and tests (GPU hardware not required).
 pixi run check-gpu

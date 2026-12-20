@@ -192,3 +192,27 @@ An isolated repeat with 30 launches and 330 samples per input and revision
 measured 2.657 vs 2.614 ms fixed (+1.66%) and 9.077 vs 9.167 ms varied
 (−0.99%). The varied standalone path remains slightly slower than 1.2.
 The identical binaries rule out a Phase 9 code generation change here.
+
+## Phase 10 writer verification
+
+Tested with Mojo 1.3.0 on Linux x86-64. Performance work remains deferred.
+
+| Check | Result |
+|---|---|
+| `pixi run test` | 579 tests passed across 24 CPU suites. |
+| `pixi run check-borrows` | All 14 negative controls produced the expected diagnostics, including a write attempted on an unopened scope. |
+| `pixi run check-writer` | Python gzip and zlib decoded empty output, forced compression and levels 0, 1, 6 and 9. The midstream prefix decoded before completion. Each stream ended once with no trailing bytes. Forced plain output preserved the original bytes. |
+| `pixi run build` | Precompiled package built with warnings treated as errors. A standalone consumer imported the isolated package and emitted streams verified by Python. The writer example and both synthetic generator programs compiled. |
+| Linux device errors | Early return from both plain and gzip scopes on `/dev/full` propagated the write failure. |
+
+The tests exercise the generic formatting path directly. Mojo selected the
+default representation for BED when its `write_to` receiver was `ref self`.
+Matching the `Writable` receiver fixed the output. Exact byte checks cover
+BED, GTF, GFF3, FASTQ batches and views, FASTA and consecutive five- and
+six-column FAI rows. The complete FASTQ string constructor consumes one
+header marker so serialization preserves a second literal marker.
+
+A moved handle shares state through `ArcPointer`. Scope exit removes the
+backend from that state. Expired handles and repeated entry are rejected
+at runtime. Callers must still leave borrowed files and lists alone until
+scope exit. No cross-thread sharing guarantee is provided.

@@ -7,7 +7,7 @@ Multi-line FASTQ tests are removed as Blazeseq does not support multi-line FASTQ
 
 from blazeseq.fastq.reader import FastqReader
 from blazeseq.io.readers import FileReader, MemoryReader
-from blazeseq.io.buffered import buffered_writer_for_memory
+from blazeseq import open_writer
 from blazeseq.fastq.synthetic import (
     generate_synthetic_fastq_buffer,
     generate_synthetic_fastq_to_writer,
@@ -269,18 +269,17 @@ def test_generate_synthetic_fastq_writer_matches_buffer() raises:
         num_reads, min_len, max_len, min_phred, max_phred, "generic"
     )
 
-    var writer = buffered_writer_for_memory(capacity=128)
-    generate_synthetic_fastq_to_writer(
-        writer,
-        num_reads,
-        min_len,
-        max_len,
-        min_phred,
-        max_phred,
-        "generic",
-    )
-    writer.flush()
-    var streamed = writer.writer.get_data()
+    var streamed = List[Byte]()
+    with open_writer(streamed, capacity=128) as writer:
+        generate_synthetic_fastq_to_writer(
+            writer,
+            num_reads,
+            min_len,
+            max_len,
+            min_phred,
+            max_phred,
+            "generic",
+        )
 
     assert_equal(
         len(streamed),

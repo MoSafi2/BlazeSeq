@@ -422,7 +422,7 @@ struct BedRecord(Copyable, Movable, Writable):
             out.append(fields[i].to_string())
         return Optional(out^)
 
-    def write_to[w: Writer](ref self, mut writer: w):
+    def write_to[w: Writer](self, mut writer: w):
         """Write this record as one TAB-delimited line (same column count as parsed).
         """
         self._write_core_fields(writer)

@@ -264,8 +264,12 @@ struct FastqRecord(
         var seqs = fast_str.strip().split("\n")
         if len(seqs) != 4:
             raise Error("Sequence does not seem to be valid")
+        # A complete FASTQ string includes the header marker. The field
+        # constructors and reader store just the ID, which may itself start with @.
+        var header = seqs[0].strip()
+        var start = 1 if header.startswith("@") else 0
         self = Self(
-            String(seqs[0].strip()),
+            String(header[byte=start:]),
             String(seqs[1].strip()),
             String(seqs[3].strip()),
         )

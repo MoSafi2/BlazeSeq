@@ -171,6 +171,33 @@ def _decode(data: List[Byte], expected: Span[Byte, _]) raises:
     assert_equal(Int(read_into_span(decoder, Span(buf), len(buf))), 0)
 
 
+def test_memory_and_record_boundaries() raises:
+    var data = List("prefix".as_bytes())
+    var row = FaiRecord(BString(String("x")), 4, 3, 4, 5, None)
+    var row6 = FaiRecord(BString(String("y")), 4, 3, 4, 5, Int64(9))
+    with open_writer(data, capacity=3) as w:
+        w.write(row, row6)
+    assert_equal(
+        data, List("prefixx\t4\t3\t4\t5\ny\t4\t3\t4\t5\t9\n".as_bytes())
+    )
+    data.clear()
+    var fq = FastqRecord("@r\nACGT\n+\nIIII\n")
+    assert_equal(
+        String(FastqRecord("@@r\nACGT\n+\nIIII\n")),
+        String("@@r\nACGT\n+\nIIII\n"),
+    )
+    var fa = FastaRecord("r", "ACGT")
+    with open_writer(data) as w:
+        w.write(fa, fa, fq, fq.view())
+    assert_equal(
+        data,
+        List(
+            ">r\nACGT\n>r\nACGT\n@r\nACGT\n+\nIIII\n@r\nACGT\n+\nIIII\n"
+            .as_bytes()
+        ),
+    )
+
+
 def test_output_selection_and_file_ownership() raises:
     var path = "tests/test_data/checked-output.gz"
     with open_writer(Path(path), compression=.plain, level=45) as w:

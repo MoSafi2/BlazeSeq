@@ -1,6 +1,7 @@
 """Correctness tests for GtfReader and Gff3Reader."""
 
 from blazeseq import (
+    open_writer,
     GtfReader,
     GtfRecord,
     GtfView,
@@ -662,3 +663,14 @@ def test_gff3_triple_hash_between_records() raises:
 
 def main() raises:
     _ = TestSuite.discover_tests[__functions_in_module()]().run()
+
+
+def test_checked_annotation_records() raises:
+    var gtf = '1\tsource\texon\t1\t12\t.\t+\t.\tgene_id "g"; transcript_id "t"\n'
+    var gff = "1\tsource\tgene\t1\t12\t.\t-\t.\tID=g\n"
+    var a = GtfReader[MemoryReader](MemoryReader(gtf))
+    var b = Gff3Reader[MemoryReader](MemoryReader(gff))
+    var output = List[Byte]()
+    with open_writer(output) as writer:
+        writer.write(a.next_record(), b.next_record())
+    assert_equal(output, List((gtf + gff).as_bytes()))

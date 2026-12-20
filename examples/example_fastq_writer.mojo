@@ -1,8 +1,8 @@
 """Example: Writing FASTQ to plain or gzipped files.
 
 This example demonstrates:
-1. Writing `FastqRecord`s to a plain .fastq file (`BufferedWriter[FileWriter]`)
-2. Writing `FastqRecord`s to a gzipped .fastq.gz file (`BufferedWriter[GZWriter]`)
+1. Writing `FastqRecord`s to a plain .fastq file
+2. Writing `FastqRecord`s to a gzipped .fastq.gz file
 3. Optionally reading from an input file and writing to both formats
 
 Usage:
@@ -19,28 +19,7 @@ from std.os import remove
 from std.collections.string import StringSpan
 
 from blazeseq import FastqRecord, FastqReader, FileReader, GZFile
-from blazeseq.io.writers import WriterBackend
-from blazeseq.io.buffered import (
-    BufferedWriter,
-    buffered_writer_for_file,
-    buffered_writer_for_gzip,
-)
-
-
-# ---------------------------------------------------------------------------
-# Helper: write FastqRecords to any BufferedWriter
-# ---------------------------------------------------------------------------
-
-
-def write_fastq_records[
-    W: WriterBackend
-](mut writer: BufferedWriter[W], records: List[FastqRecord]) raises:
-    """Write FASTQ records to a BufferedWriter (4 lines per record)."""
-    for i in range(len(records)):
-        var s = String(records[i])
-        var bytes = List(s.as_bytes())
-        writer.write_bytes(bytes)
-    writer.flush()
+from blazeseq import open_writer
 
 
 # ---------------------------------------------------------------------------
@@ -63,26 +42,28 @@ def example_write_sample_to_plain_and_gzip() raises:
     from blazeseq.fastq.quality_schema import generic_schema
 
     records.append(
-        FastqRecord("@read/1", "ACGTACGT", "IIIIIIII", generic_schema)
+        FastqRecord("read/1", "ACGTACGT", "IIIIIIII", generic_schema)
     )
     records.append(
-        FastqRecord("@read/2", "NNNNGATTACA", "!!!!!IIIIII", generic_schema)
+        FastqRecord("read/2", "NNNNGATTACA", "!!!!!IIIIII", generic_schema)
     )
     records.append(
-        FastqRecord("@read/3", "GGGGCCCC", "HHHHHHHH", generic_schema)
+        FastqRecord("read/3", "GGGGCCCC", "HHHHHHHH", generic_schema)
     )
 
     var plain_path = Path("example_output.fastq")
     var gz_path = "example_output.fastq.gz"
 
     # Write to plain file
-    var plain_writer = buffered_writer_for_file(plain_path)
-    write_fastq_records(plain_writer, records)
+    with open_writer(plain_path) as writer:
+        for record in records:
+            writer.write(record)
     print(t"Wrote {len(records)} records to {plain_path}")
 
     # Write to gzipped file
-    var gz_writer = buffered_writer_for_gzip(gz_path)
-    write_fastq_records(gz_writer, records)
+    with open_writer(gz_path) as writer:
+        for record in records:
+            writer.write(record)
     print(t"Wrote {len(records)} records to {gz_path}")
     print()
 
@@ -149,13 +130,15 @@ def example_read_then_write_plain_and_gzip(input_path: String) raises:
     var gz_out = base + "_out.fastq.gz"
 
     # Write to plain file
-    var plain_writer = buffered_writer_for_file(Path(plain_out))
-    write_fastq_records(plain_writer, records)
+    with open_writer(Path(plain_out)) as writer:
+        for record in records:
+            writer.write(record)
     print(t"Wrote {len(records)} records to {plain_out}")
 
     # Write to gzipped file
-    var gz_writer = buffered_writer_for_gzip(gz_out)
-    write_fastq_records(gz_writer, records)
+    with open_writer(gz_out) as writer:
+        for record in records:
+            writer.write(record)
     print(t"Wrote {len(records)} records to {gz_out}")
     print()
 

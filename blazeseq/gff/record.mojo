@@ -219,7 +219,7 @@ struct Gff3Record(Copyable, Movable, Writable):
         """
         return self.Attributes.get_all(key)
 
-    def write_to[w: Writer](ref self, mut writer: w):
+    def write_to[w: Writer](self, mut writer: w):
         """Write one tab-delimited GFF3 line."""
         writer.write(self.Seqid.to_string())
         writer.write("\t")
