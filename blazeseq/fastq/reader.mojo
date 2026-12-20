@@ -7,11 +7,12 @@ from blazeseq.fastq.quality_schema import QualitySchema, _parse_schema
 from blazeseq.fastq.record import FastqView, FastqRecord, Validator
 from blazeseq.fastq.record_batch import FastqBatch, DEFAULT_BATCH_SIZE
 from blazeseq.fastq.sources import BufferedSource
+from blazeseq.io.compression import GzipReader
 from blazeseq.io.readers import Reader, FileReader
 
 
 struct FastqReader[
-    R: Reader = FileReader,
+    R: Reader = GzipReader[FileReader],
     *,
     check_ascii: Bool = False,
     check_quality: Bool = False,
@@ -43,7 +44,7 @@ struct FastqReader[
 
     def __init__(
         out self: FastqReader[
-            FileReader,
+            GzipReader[FileReader],
             check_ascii=Self.check_ascii,
             check_quality=Self.check_quality,
             grow=Self.grow,
@@ -56,7 +57,7 @@ struct FastqReader[
         batch_size: Int = DEFAULT_BATCH_SIZE,
     ) raises:
         self = type_of(self)(
-            FileReader(Path(path)),
+            GzipReader(FileReader(Path(path))),
             schema,
             capacity=capacity,
             max_capacity=max_capacity,

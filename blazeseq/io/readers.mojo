@@ -42,7 +42,15 @@ comptime Destination[needs_init: Bool] = Byte if needs_init else MaybeUninit[
 ]
 
 
+from blazeseq.io.inflate import Engine
+
+
 trait ByteSink:
+    def inflate(
+        mut self, mut stream: Engine, src: Span[Byte, _]
+    ) raises -> Tuple[Int, Bool]:
+        ...
+
     comptime initialized: Bool
 
     def remaining(self) -> Int:
@@ -134,6 +142,15 @@ struct _Tail[init: Bool, o: MutOrigin](ByteSink, Movable):
         if n < 0 or n > self.remaining():
             raise Error("count")
         self._written += n
+
+    def inflate(
+        mut self, mut stream: Engine, src: Span[Byte, _]
+    ) raises -> Tuple[Int, Bool]:
+        var (used, n, ended) = stream.step(src, self._dst[self._written :])
+        if n < 0 or n > self.remaining():
+            raise Error("count")
+        self._written += n
+        return (used, ended)
 
 
 def read_into_span[
@@ -262,7 +279,10 @@ struct ZLib(Movable):
 
     def __init__(out self) raises:
         """Initialize zlib wrapper."""
-        self.lib_handle = OwnedDLHandle(Self._get_libname())
+        comptime if CompilationTarget.is_linux():
+            self.lib_handle = OwnedDLHandle("libz.so.1", flags=2 | 8)
+        else:
+            self.lib_handle = OwnedDLHandle(Self._get_libname())
 
     def gzopen(
         self, mut filename: String, mut mode: String

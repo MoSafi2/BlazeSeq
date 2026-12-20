@@ -1,3 +1,4 @@
+from blazeseq.io.compression import GzipReader
 from blazeseq.io.readers import (
     Reader,
     ByteSink,
