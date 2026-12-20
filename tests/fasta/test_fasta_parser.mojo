@@ -161,7 +161,7 @@ def test_invalid_first_line_not_header() raises:
     except e:
         raised = True
         assert_true(
-            String(e).find("does not start with") >= 0,
+            String(e).find("does not start with").or_else(-1) >= 0,
             "Expected 'does not start with' in error, got: " + String(e),
         )
     assert_true(raised, "Expected a parse error for a non-header first line")
@@ -706,7 +706,7 @@ def test_format_invalid_first_line_not_header() raises:
         err_msg = String(e)
     assert_true(raised, "Expected a parse error for a non-header first line")
     assert_true(
-        err_msg.find("does not start with") >= 0,
+        err_msg.find("does not start with").or_else(-1) >= 0,
         "Error message should indicate bad header marker, got: " + err_msg,
     )
 
@@ -726,7 +726,7 @@ def test_format_invalid_empty_sequence_at_eof() raises:
         err_msg = String(e)
     assert_true(raised, "Expected empty-sequence error for header-only input")
     assert_true(
-        err_msg.find("empty sequence") >= 0,
+        err_msg.find("empty sequence").or_else(-1) >= 0,
         "Error should mention 'empty sequence', got: " + err_msg,
     )
 
@@ -749,7 +749,7 @@ def test_format_invalid_empty_sequence_before_next_header() raises:
         "Expected empty-sequence error when a header has no sequence",
     )
     assert_true(
-        err_msg.find("empty sequence") >= 0,
+        err_msg.find("empty sequence").or_else(-1) >= 0,
         "Error should mention 'empty sequence', got: " + err_msg,
     )
 
@@ -802,7 +802,7 @@ def test_format_invalid_sequence_only_no_header() raises:
         err_msg = String(e)
     assert_true(raised, "Expected a parse error for input with no '>' header")
     assert_true(
-        err_msg.find("does not start with") >= 0 or err_msg.startswith(EOF),
+        err_msg.find("does not start with").or_else(-1) >= 0 or err_msg.startswith(EOF),
         "Error should indicate missing header marker, got: " + err_msg,
     )
 
@@ -822,7 +822,7 @@ def test_format_invalid_second_record_empty_sequence() raises:
         err_msg = String(e)
     assert_true(raised, "Expected empty-sequence error for second record")
     assert_true(
-        err_msg.find("empty sequence") >= 0,
+        err_msg.find("empty sequence").or_else(-1) >= 0,
         "Error should mention 'empty sequence', got: " + err_msg,
     )
 
@@ -1038,5 +1038,5 @@ def test_roundtrip_long_sequence_wrapping() raises:
 
 
 def main() raises:
-    var suite = TestSuite.discover_tests[__functions_in_module()]().run()
+    _ = TestSuite.discover_tests[__functions_in_module()]().run()
     # test_single_record_single_line()

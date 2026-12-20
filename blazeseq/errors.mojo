@@ -88,7 +88,8 @@ def _message_for_code(code: FastxErrorCode) -> String:
             return "FASTQ record exceeds buffer capacity"
         case == FastxErrorCode.BUFFER_AT_MAX:
             return "FASTQ record exceeds maximum buffer capacity"
-    return "Parse or validation error"
+        case _:
+            return "Parse or validation error"
 
 
 def format_parse_error_from_code(

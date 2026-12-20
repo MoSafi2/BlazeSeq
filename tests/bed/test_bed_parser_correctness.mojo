@@ -43,7 +43,7 @@ def _sniff_bed_first_line(content: String) raises -> Bool:
         return False
 
     # BED is tab-delimited; require at least one tab.
-    if first.find("\t") < 0:
+    if first.find("\t").or_else(-1) < 0:
         return False
 
     var fields = first.split("\t")
@@ -70,7 +70,7 @@ def _read_text_if_possible(path: String) -> Optional[String]:
     try:
         var f = open(path, "r")
         var content = String(f.read())
-        f.close()
+        f^.close()
         return Optional(content)
     except:
         return None
@@ -323,7 +323,7 @@ def test_score_out_of_range_rejected() raises:
         _ = parser.next_record()
     except e:
         assert_true(
-            String(e).find("score") != -1 or String(e).find("1000") != -1
+            String(e).find("score").or_else(-1) != -1 or String(e).find("1000").or_else(-1) != -1
         )
         saw_error = True
     assert_true(saw_error)
@@ -372,8 +372,8 @@ def test_overlapping_blocks_rejected() raises:
         _ = parser.next_record()
     except e:
         assert_true(
-            String(e).find("non-overlapping") != -1
-            or String(e).find("sorted") != -1
+            String(e).find("non-overlapping").or_else(-1) != -1
+            or String(e).find("sorted").or_else(-1) != -1
         )
         saw_error = True
     assert_true(saw_error)

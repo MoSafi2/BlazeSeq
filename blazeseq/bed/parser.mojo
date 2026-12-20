@@ -84,7 +84,8 @@ struct BedErrorCode(Copyable, Equatable, TrivialRegisterPassable):
                 return "BED: row must have at least 3 fields"
             case == Self.BLOCK_INVALID:
                 return "BED: blockCount must be > 0"
-        return "BED: parse error"
+            case _:
+                return "BED: parse error"
 
 
 # ---------------------------------------------------------------------------

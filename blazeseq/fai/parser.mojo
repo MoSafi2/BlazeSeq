@@ -65,7 +65,8 @@ struct FaiErrorCode(Copyable, Equatable, TrivialRegisterPassable):
                 return "FAI: invalid byte in integer field"
             case == Self.FIELD_COUNT:
                 return "FAI: row must have 5 or 6 TAB-delimited columns"
-        return "FAI: parse error"
+            case _:
+                return "FAI: parse error"
 
 
 @inline(.always)

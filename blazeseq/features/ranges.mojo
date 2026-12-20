@@ -14,7 +14,7 @@ struct Position(
 
     var _value: UInt64
     comptime MIN_VALUE: UInt64 = 1
-    comptime MAX_VALUE: UInt64 = UInt64.MAX
+    comptime MAX_VALUE: UInt64 = UInt64.max
     comptime UNSET: UInt64 = 0
 
     def __init__(out self, value: UInt64) raises:

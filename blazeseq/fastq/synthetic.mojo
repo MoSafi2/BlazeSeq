@@ -133,7 +133,8 @@ def _build_synthetic_fastq_record(
     # --- Header ---
     var index_str = String(i)
     while index_str.byte_length() < num_digits:
-        index_str = "0" + index_str
+        var padded = "0" + index_str
+        index_str = padded^
     var header_str = "@read_" + index_str + "\n"
     record.extend(header_str.as_bytes())
 

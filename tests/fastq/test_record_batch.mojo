@@ -126,7 +126,7 @@ def test_fastq_batch_empty_from_records() raises:
     """FastqBatch from empty list has 0 records."""
     var records = List[FastqRecord]()
     with assert_raises(contains="FastqBatch cannot be empty"):
-        var batch = FastqBatch(records)
+        _ = FastqBatch(records)
 
 
 def main() raises:

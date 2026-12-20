@@ -306,7 +306,7 @@ def test_gff3_rejects_start_zero() raises:
     try:
         _ = parser.next_record()
     except e:
-        assert_true(String(e).find(">= 1") != -1)
+        assert_true(String(e).find(">= 1").or_else(-1) != -1)
         saw_error = True
     assert_true(saw_error)
 
@@ -320,7 +320,7 @@ def test_gff3_rejects_end_zero() raises:
     try:
         _ = parser.next_record()
     except e:
-        assert_true(String(e).find(">= 1") != -1)
+        assert_true(String(e).find(">= 1").or_else(-1) != -1)
         saw_error = True
     assert_true(saw_error)
 
@@ -343,7 +343,7 @@ def test_gtf_rejects_start_zero() raises:
     try:
         _ = parser.next_record()
     except e:
-        assert_true(String(e).find(">= 1") != -1)
+        assert_true(String(e).find(">= 1").or_else(-1) != -1)
         saw_error = True
     assert_true(saw_error)
 
@@ -357,7 +357,7 @@ def test_gtf_rejects_end_zero() raises:
     try:
         _ = parser.next_record()
     except e:
-        assert_true(String(e).find(">= 1") != -1)
+        assert_true(String(e).find(">= 1").or_else(-1) != -1)
         saw_error = True
     assert_true(saw_error)
 
@@ -514,7 +514,7 @@ def test_gff3_version_2_rejected() raises:
         var parser = Gff3Parser[MemoryReader](reader^)
         _ = parser.next_record()
     except e:
-        assert_true(String(e).find("3.x") != -1)
+        assert_true(String(e).find("3.x").or_else(-1) != -1)
         saw_error = True
     assert_true(saw_error)
 
@@ -605,8 +605,8 @@ def test_gtf_missing_gene_id_strict() raises:
     try:
         _ = parser.next_record()
     except e:
-        assert_true(String(e).find("gene_id") != -1)
-        assert_true(String(e).find("missing") != -1)
+        assert_true(String(e).find("gene_id").or_else(-1) != -1)
+        assert_true(String(e).find("missing").or_else(-1) != -1)
         saw_error = True
     assert_true(saw_error)
 
@@ -620,8 +620,8 @@ def test_gtf_missing_transcript_id_strict() raises:
     try:
         _ = parser.next_record()
     except e:
-        assert_true(String(e).find("transcript_id") != -1)
-        assert_true(String(e).find("missing") != -1)
+        assert_true(String(e).find("transcript_id").or_else(-1) != -1)
+        assert_true(String(e).find("missing").or_else(-1) != -1)
         saw_error = True
     assert_true(saw_error)
 
@@ -661,4 +661,4 @@ def test_gff3_triple_hash_between_records() raises:
 
 
 def main() raises:
-    var suite = TestSuite.discover_tests[__functions_in_module()]().run()
+    _ = TestSuite.discover_tests[__functions_in_module()]().run()

@@ -152,11 +152,9 @@ struct MemoryWriter(Movable, WriterBackend):
         """Get a copy of the written data."""
         return self.data.copy()
 
-    def get_data_ref(self) -> Span[Byte, origin_of(self.data)]:
+    def get_data_ref(self) -> type_of(Span(self.data)):
         """Get owned reference to the written data."""
-        return Span[Byte, origin_of(self.data)](
-            unsafe_ptr=self.data.unsafe_ptr(), length=len(self.data)
-        )
+        return Span(self.data)
 
     def clear(mut self):
         """Clear the buffer."""

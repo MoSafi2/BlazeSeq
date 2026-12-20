@@ -156,4 +156,4 @@ def test_next_record_view_and_to_record() raises:
 
 
 def main() raises:
-    var suite = TestSuite.discover_tests[__functions_in_module()]().run()
+    _ = TestSuite.discover_tests[__functions_in_module()]().run()

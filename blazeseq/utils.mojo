@@ -303,7 +303,8 @@ def generate_synthetic_fasta_buffer(
         # --- Header: >read_XXXXXXX\n ---
         var index_str = String(i)
         while index_str.byte_length() < num_digits:
-            index_str = "0" + index_str
+            var padded = "0" + index_str
+            index_str = padded^
         out.append(gt)
         var header_body = "read_" + index_str + "\n"
         out.extend(header_body.as_bytes())

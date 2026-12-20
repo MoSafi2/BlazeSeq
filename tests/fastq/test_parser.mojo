@@ -612,9 +612,9 @@ def test_ref_parser_valid_file_parity() raises:
         try:
             _ = parser.next_view()
             count += 1
-        except Error:
-            var err_msg = String(Error)
-            if err_msg.find("EOF") >= 0:
+        except err:
+            var err_msg = String(err)
+            if err_msg.find("EOF").or_else(-1) >= 0:
                 break
             raise
     assert_true(count >= 1, "At least one record from valid file")

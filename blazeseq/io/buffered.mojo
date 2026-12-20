@@ -652,7 +652,7 @@ struct LineIterator[R: Reader](Iterable, Movable):
                 raise LineIteratorError.EOF
             try:
                 _ = self.buffer._fill_buffer()
-            except Error:
+            except err:
                 raise LineIteratorError.OTHER
             if self.buffer.available() == 0:
                 if self.buffer.is_eof():
@@ -717,7 +717,7 @@ struct LineIterator[R: Reader](Iterable, Movable):
                 raise LineIteratorError.EOF
             try:
                 _ = self.buffer._fill_buffer()
-            except Error:
+            except err:
                 raise LineIteratorError.OTHER
             if self.buffer.available() == 0:
                 if self.buffer.is_eof():
@@ -814,9 +814,9 @@ struct _LineIteratorIter[R: Reader, origin: Origin](Iterator):
             if not opt:
                 raise StopIteration()
             return opt
-        except Error:
-            if String(Error) == String(EOFError()):
+        except err:
+            if String(err) == String(EOFError()):
                 raise StopIteration()
             else:
-                print(String(Error))
+                print(String(err))
                 raise StopIteration()

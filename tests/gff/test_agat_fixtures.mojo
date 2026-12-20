@@ -77,7 +77,7 @@ comptime agat_dir = "tests/test_data/agat/"
 def _read_text(path: String) raises -> String:
     var f = open(path, "r")
     var content = f.read()
-    f.close()
+    f^.close()
     return content
 
 

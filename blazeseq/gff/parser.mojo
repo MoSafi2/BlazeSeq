@@ -79,7 +79,8 @@ struct Gff3ErrorCode(Copyable, Equatable, TrivialRegisterPassable):
                 return "GFF3: row must have exactly 9 fields"
             case == Self.COORD_ZERO:
                 return "GFF3: start/end coordinate must be >= 1 (1-based)"
-        return "GFF3: parse error"
+            case _:
+                return "GFF3: parse error"
 
 
 # ---------------------------------------------------------------------------
@@ -415,13 +416,13 @@ struct Gff3Parser[R: Reader](Movable):
     def next_record(mut self) raises -> Gff3Record:
         return self.next_view().to_record()
 
-    def views(ref self) -> _Gff3ParserViewIter[Self.R, origin_of(self)]:
+    def views(mut self) -> _Gff3ParserViewIter[Self.R, origin_of(self)]:
         return _Gff3ParserViewIter[Self.R, origin_of(self)](Pointer(to=self))
 
-    def records(ref self) -> _Gff3ParserRecordIter[Self.R, origin_of(self)]:
+    def records(mut self) -> _Gff3ParserRecordIter[Self.R, origin_of(self)]:
         return _Gff3ParserRecordIter[Self.R, origin_of(self)](Pointer(to=self))
 
-    def __iter__(ref self) -> _Gff3ParserRecordIter[Self.R, origin_of(self)]:
+    def __iter__(mut self) -> _Gff3ParserRecordIter[Self.R, origin_of(self)]:
         return self.records()
 
 
@@ -430,7 +431,7 @@ struct Gff3Parser[R: Reader](Movable):
 # ---------------------------------------------------------------------------
 
 
-struct _Gff3ParserViewIter[R: Reader, origin: Origin]:
+struct _Gff3ParserViewIter[R: Reader, origin: MutOrigin]:
     comptime Element = Gff3View[MutUntrackedOrigin]
 
     var _src: Pointer[Gff3Parser[Self.R], Self.origin]
@@ -445,13 +446,11 @@ struct _Gff3ParserViewIter[R: Reader, origin: Origin]:
     def __has_next__(self) -> Bool:
         return self._src[].has_more()
 
-    @inline(.always)
+    # Forcing this boundary inline crashes optimized iteration on Mojo 1.3.0.
+    @inline(.never)
     def __next__(mut self) raises -> Self.Element:
-        var mut_ptr = rebind[Pointer[Gff3Parser[Self.R], MutUntrackedOrigin]](
-            self._src
-        )
         try:
-            return mut_ptr[].next_view()
+            return self._src[].next_view()
         except e:
             var msg = String(e)
             if msg == EOF or msg.startswith(EOF):
@@ -460,7 +459,7 @@ struct _Gff3ParserViewIter[R: Reader, origin: Origin]:
                 raise e
 
 
-struct _Gff3ParserRecordIter[R: Reader, origin: Origin]:
+struct _Gff3ParserRecordIter[R: Reader, origin: MutOrigin]:
     comptime Element = Gff3Record
 
     var _src: Pointer[Gff3Parser[Self.R], Self.origin]
@@ -475,13 +474,11 @@ struct _Gff3ParserRecordIter[R: Reader, origin: Origin]:
     def __has_next__(self) -> Bool:
         return self._src[].has_more()
 
-    @inline(.always)
+    # Forcing this boundary inline crashes optimized iteration on Mojo 1.3.0.
+    @inline(.never)
     def __next__(mut self) raises -> Self.Element:
-        var mut_ptr = rebind[Pointer[Gff3Parser[Self.R], MutUntrackedOrigin]](
-            self._src
-        )
         try:
-            return mut_ptr[].next_record()
+            return self._src[].next_record()
         except e:
             var msg = String(e)
             if msg == EOF or msg.startswith(EOF):

@@ -80,7 +80,8 @@ struct GtfErrorCode(Copyable, Equatable, TrivialRegisterPassable):
                     "GTF: transcript_id attribute is missing (required by"
                     " GTF2.2)"
                 )
-        return "GTF: parse error"
+            case _:
+                return "GTF: parse error"
 
 
 # ---------------------------------------------------------------------------
@@ -267,13 +268,13 @@ struct GtfParser[R: Reader](Movable):
                 raise Error(GtfErrorCode.MISSING_TRANSCRIPT_ID.message())
         return rec^
 
-    def views(ref self) -> _GtfParserViewIter[Self.R, origin_of(self)]:
+    def views(mut self) -> _GtfParserViewIter[Self.R, origin_of(self)]:
         return _GtfParserViewIter[Self.R, origin_of(self)](Pointer(to=self))
 
-    def records(ref self) -> _GtfParserRecordIter[Self.R, origin_of(self)]:
+    def records(mut self) -> _GtfParserRecordIter[Self.R, origin_of(self)]:
         return _GtfParserRecordIter[Self.R, origin_of(self)](Pointer(to=self))
 
-    def __iter__(ref self) -> _GtfParserRecordIter[Self.R, origin_of(self)]:
+    def __iter__(mut self) -> _GtfParserRecordIter[Self.R, origin_of(self)]:
         return self.records()
 
 
@@ -282,7 +283,7 @@ struct GtfParser[R: Reader](Movable):
 # ---------------------------------------------------------------------------
 
 
-struct _GtfParserViewIter[R: Reader, origin: Origin]:
+struct _GtfParserViewIter[R: Reader, origin: MutOrigin]:
     comptime Element = GtfView[MutUntrackedOrigin]
 
     var _src: Pointer[GtfParser[Self.R], Self.origin]
@@ -297,13 +298,11 @@ struct _GtfParserViewIter[R: Reader, origin: Origin]:
     def __has_next__(self) -> Bool:
         return self._src[].has_more()
 
-    @inline(.always)
+    # Forcing this boundary inline crashes optimized iteration on Mojo 1.3.0.
+    @inline(.never)
     def __next__(mut self) raises -> Self.Element:
-        var mut_ptr = rebind[Pointer[GtfParser[Self.R], MutUntrackedOrigin]](
-            self._src
-        )
         try:
-            return mut_ptr[].next_view()
+            return self._src[].next_view()
         except e:
             var msg = String(e)
             if msg == EOF or msg.startswith(EOF):
@@ -312,7 +311,7 @@ struct _GtfParserViewIter[R: Reader, origin: Origin]:
                 raise e
 
 
-struct _GtfParserRecordIter[R: Reader, origin: Origin]:
+struct _GtfParserRecordIter[R: Reader, origin: MutOrigin]:
     comptime Element = GtfRecord
 
     var _src: Pointer[GtfParser[Self.R], Self.origin]
@@ -327,13 +326,11 @@ struct _GtfParserRecordIter[R: Reader, origin: Origin]:
     def __has_next__(self) -> Bool:
         return self._src[].has_more()
 
-    @inline(.always)
+    # Forcing this boundary inline crashes optimized iteration on Mojo 1.3.0.
+    @inline(.never)
     def __next__(mut self) raises -> Self.Element:
-        var mut_ptr = rebind[Pointer[GtfParser[Self.R], MutUntrackedOrigin]](
-            self._src
-        )
         try:
-            return mut_ptr[].next_record()
+            return self._src[].next_record()
         except e:
             var msg = String(e)
             if msg == EOF or msg.startswith(EOF):

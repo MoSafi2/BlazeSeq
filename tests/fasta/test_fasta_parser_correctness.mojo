@@ -31,7 +31,7 @@ def test_biopython_f001() raises:
     assert_equal(len(records), 1, "f001 should have 1 record")
     var id_str = String(records[0].id())
     assert_true(
-        id_str.find("gi|3318709|pdb|1A91|") >= 0,
+        id_str.find("gi|3318709|pdb|1A91|").or_else(-1) >= 0,
         "id should contain gi|3318709|pdb|1A91|",
     )
     assert_equal(
@@ -47,11 +47,11 @@ def test_biopython_f002() raises:
     assert_equal(len(records), 3, "f002 should have 3 records")
     var id0 = String(records[0].id())
     var id2 = String(records[2].id())
-    assert_true(id0.find("gi|1348912|gb|G26680|") >= 0, "first id")
-    assert_true(id2.find("gi|1592936|gb|G29385|") >= 0, "last id")
+    assert_true(id0.find("gi|1348912|gb|G26680|").or_else(-1) >= 0, "first id")
+    assert_true(id2.find("gi|1592936|gb|G29385|").or_else(-1) >= 0, "last id")
     var seq0 = String(records[0].sequence())
     assert_true(
-        seq0.find("CGGACCAGACGGACACAGGGAGAAGCTAGTTTCTTTCATGTGATTGA") >= 0,
+        seq0.find("CGGACCAGACGGACACAGGGAGAAGCTAGTTTCTTTCATGTGATTGA").or_else(-1) >= 0,
         "first sequence start",
     )
     assert_true(seq0.byte_length() > 100, "first sequence concatenated")
@@ -83,14 +83,14 @@ def test_biopython_fa01() raises:
     assert_equal(String(records[1].id()), "AKH_HAEIN/1-382", "second id")
     var seq0 = String(records[0].sequence())
     var seq1 = String(records[1].sequence())
-    assert_true(seq0.find("-") >= 0, "first sequence should contain gaps")
-    assert_true(seq1.find("-") >= 0, "second sequence should contain gaps")
+    assert_true(seq0.find("-").or_else(-1) >= 0, "first sequence should contain gaps")
+    assert_true(seq1.find("-").or_else(-1) >= 0, "second sequence should contain gaps")
     assert_true(
-        seq0.find("CPDSINAALICRGEKMSIAIMAGVLEARGH") >= 0,
+        seq0.find("CPDSINAALICRGEKMSIAIMAGVLEARGH").or_else(-1) >= 0,
         "first sequence content",
     )
     assert_true(
-        seq1.find("VEDAVKATIDCRGEKLSIAMMKAWFEARGY") >= 0,
+        seq1.find("VEDAVKATIDCRGEKLSIAMMKAWFEARGY").or_else(-1) >= 0,
         "second sequence content",
     )
 
@@ -108,7 +108,7 @@ def test_biopython_pro_aster() raises:
         "first sequence non-empty",
     )
     assert_true(
-        String(records[0].id()).find("gi|3298468|dbj|BAA31520.1|") >= 0,
+        String(records[0].id()).find("gi|3298468|dbj|BAA31520.1|").or_else(-1) >= 0,
         "id should contain gi|3298468|dbj|BAA31520.1|",
     )
 
@@ -130,7 +130,7 @@ def test_biopython_pro_loveliesbleeding() raises:
     assert_true(
         len(records) >= 1, "loveliesbleeding.pro should have at least 1 record"
     )
-    assert_true(String(records[0].id()).find("gi|2781234|pdb|1JLY|") >= 0, "id")
+    assert_true(String(records[0].id()).find("gi|2781234|pdb|1JLY|").or_else(-1) >= 0, "id")
 
 
 def test_biopython_pro_rose() raises:
@@ -138,13 +138,13 @@ def test_biopython_pro_rose() raises:
     var records = _parse_fasta_file(test_dir + "rose.pro")
     assert_true(len(records) >= 1, "rose.pro should have at least 1 record")
     assert_true(
-        String(records[0].id()).find("gi|4959044|gb|AAD34209.1|") >= 0,
+        String(records[0].id()).find("gi|4959044|gb|AAD34209.1|").or_else(-1) >= 0,
         "id should contain gi|4959044|gb|AAD34209.1|",
     )
     assert_true(
         String(records[0].sequence()).find(
             "MENSDSNDKGSDQSAAQRRSQMDRLDREEAFYQFVNNLSEEDYRLMRDNNLLGTPGESTEEELLRRLQQI"
-        )
+        ).or_else(-1)
         >= 0,
         "sequence start",
     )
@@ -155,12 +155,12 @@ def test_biopython_pro_rosemary() raises:
     var records = _parse_fasta_file(test_dir + "rosemary.pro")
     assert_true(len(records) >= 1, "rosemary.pro should have at least 1 record")
     assert_true(
-        String(records[0].id()).find("gi|671626|emb|CAA85685.1|") >= 0, "id"
+        String(records[0].id()).find("gi|671626|emb|CAA85685.1|").or_else(-1) >= 0, "id"
     )
     assert_true(
         String(records[0].sequence()).find(
             "MSPQTETKASVGFKAGVKEYKLTYYTPEYETKDTDILAAFRVTPQPGVPPEEAGAAVAAESSTGTWTTVW"
-        )
+        ).or_else(-1)
         >= 0,
         "sequence start",
     )
@@ -188,7 +188,7 @@ def test_biopython_nu_elderberry() raises:
     assert_true(
         String(records[0].sequence()).find(
             "ATGAAGTTAAGCACTCTTCTCATCTTATCTTTTCCTTTCCTGCTCGGTACTATTGTCTTTGCAGATGATG"
-        )
+        ).or_else(-1)
         >= 0,
         "sequence start",
     )
@@ -209,7 +209,7 @@ def test_biopython_nu_lupine() raises:
     var records = _parse_fasta_file(test_dir + "lupine.nu")
     assert_true(len(records) >= 1, "lupine.nu should have at least 1 record")
     assert_true(
-        String(records[0].sequence()).find("GAAAATTCATTTTCTTTGG") >= 0,
+        String(records[0].sequence()).find("GAAAATTCATTTTCTTTGG").or_else(-1) >= 0,
         "sequence should start with GAAAATTCATTTTCTTTGG...",
     )
 
@@ -221,7 +221,7 @@ def test_biopython_nu_phlox() raises:
     assert_true(
         String(records[0].sequence()).find(
             "TCGAAACCTGCCTAGCAGAACGACCCGCGAACTTGTATTCAAAACTTGGGTTGTGCGTGCTTCTGCTTCG"
-        )
+        ).or_else(-1)
         >= 0,
         "sequence start",
     )
@@ -243,7 +243,7 @@ def test_biopython_nu_wisteria() raises:
     assert_true(
         String(records[0].sequence()).find(
             "GCTCCATTTTTTACACATTTCTATGAACTAATTGGTTCATCCATACCATCGGTAGGGTTTGTAAGACCAC"
-        )
+        ).or_else(-1)
         >= 0,
         "sequence start",
     )

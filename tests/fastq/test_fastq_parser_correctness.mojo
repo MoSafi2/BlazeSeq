@@ -37,23 +37,23 @@ def invalid_file_test_fun(file: String, msg: String = "") raises:
         raised = True
         err_msg = String(e)
         if (
-            err_msg.find(msg) < 0
-            and err_msg.find("EOF") < 0
-            and err_msg.find(cor_len) < 0
-            and err_msg.find(cor_seq_hed) < 0
-            and err_msg.find(plus_line_start) < 0
-            and err_msg.find(sep_line_start) < 0
+            err_msg.find(msg).or_else(-1) < 0
+            and err_msg.find("EOF").or_else(-1) < 0
+            and err_msg.find(cor_len).or_else(-1) < 0
+            and err_msg.find(cor_seq_hed).or_else(-1) < 0
+            and err_msg.find(plus_line_start).or_else(-1) < 0
+            and err_msg.find(sep_line_start).or_else(-1) < 0
         ):
             print(err_msg)
             raise
     assert_true(raised, "invalid file should raise: " + file)
     assert_true(
-        err_msg.find(msg) >= 0
-        or err_msg.find("EOF") >= 0
-        or err_msg.find(cor_len) >= 0
-        or err_msg.find(cor_seq_hed) >= 0
-        or err_msg.find(plus_line_start) >= 0
-        or err_msg.find(sep_line_start) >= 0,
+        err_msg.find(msg).or_else(-1) >= 0
+        or err_msg.find("EOF").or_else(-1) >= 0
+        or err_msg.find(cor_len).or_else(-1) >= 0
+        or err_msg.find(cor_seq_hed).or_else(-1) >= 0
+        or err_msg.find(plus_line_start).or_else(-1) >= 0
+        or err_msg.find(sep_line_start).or_else(-1) >= 0,
         "expected error containing '"
         + msg
         + "', EOF, or length mismatch, got: "
@@ -98,18 +98,18 @@ def invalid_file_test_fun_ref(file: String, msg: String = "") raises:
     except e:
         raised = True
         err_msg = String(e)
-        if err_msg.find(msg) < 0:
+        if err_msg.find(msg).or_else(-1) < 0:
             print(err_msg)
     assert_true(raised, "invalid file should raise: " + file)
     assert_true(
-        err_msg.find(msg) >= 0
-        or err_msg.find("Line exceeds buffer") >= 0
-        or err_msg.find("Line iteration failed") >= 0
-        or err_msg.find("EOF") >= 0
-        or err_msg.find(cor_len) >= 0
-        or err_msg.find(cor_seq_hed) >= 0
-        or err_msg.find(plus_line_start) >= 0
-        or err_msg.find(sep_line_start) >= 0,
+        err_msg.find(msg).or_else(-1) >= 0
+        or err_msg.find("Line exceeds buffer").or_else(-1) >= 0
+        or err_msg.find("Line iteration failed").or_else(-1) >= 0
+        or err_msg.find("EOF").or_else(-1) >= 0
+        or err_msg.find(cor_len).or_else(-1) >= 0
+        or err_msg.find(cor_seq_hed).or_else(-1) >= 0
+        or err_msg.find(plus_line_start).or_else(-1) >= 0
+        or err_msg.find(sep_line_start).or_else(-1) >= 0,
         "expected error containing '"
         + msg
         + "' or parse/buffer error, got: "

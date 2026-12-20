@@ -29,7 +29,7 @@ def get_fastq_records() raises -> List[String]:
     var records = List[String]()
     var f = open("tests/test_data/fastq_parser/example.fastq", "r")
     var content = f.read()
-    f.close()
+    f^.close()
     var lines = content.split("\n")
     for i in range(min(4, len(lines))):
         records.append(String(lines[i]))

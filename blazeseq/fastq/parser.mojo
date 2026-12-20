@@ -364,8 +364,8 @@ struct _FastqViewIter[P: FastqParserLike, origin: Origin](Iterator):
         var mut_ptr = rebind[Pointer[Self.P, MutUntrackedOrigin]](self._src)
         try:
             return mut_ptr[].next_view()
-        except Error:
-            var err_str = String(Error)
+        except err:
+            var err_str = String(err)
             if err_str == EOF:
                 raise StopIteration()
             else:
@@ -391,8 +391,8 @@ struct _FastqRecordIter[P: FastqParserLike, origin: Origin](Iterator):
         var mut_ptr = rebind[Pointer[Self.P, MutUntrackedOrigin]](self._src)
         try:
             return mut_ptr[].next_record()
-        except Error:
-            var err_str = String(Error)
+        except err:
+            var err_str = String(err)
             if "Record number:" in err_str:
                 print(err_str)
             elif err_str == EOF:
@@ -425,8 +425,8 @@ struct _FastqBatchIter[P: FastqParserLike, origin: Origin](Iterator):
             if len(batch) == 0:
                 raise StopIteration()
             return batch^
-        except Error:
-            var err_str = String(Error)
+        except err:
+            var err_str = String(err)
             if "Record number:" in err_str:
                 print(err_str)
             raise StopIteration()
