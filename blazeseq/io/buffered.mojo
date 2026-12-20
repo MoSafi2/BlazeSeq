@@ -1,3 +1,4 @@
+from std.ffi import external_call
 from std.memory import MaybeUninit
 from std.memory.alloc import alloc, Layout, ManagedAllocation
 from std.memory.alloc import unsafe_alloc
@@ -6,7 +7,7 @@ from std.pathlib import Path
 from std.utils import StaticTuple
 from std.builtin.builtin_slice import ContiguousSlice
 from std.collections.string import StringSpan, String
-from blazeseq.io.readers import Reader
+from blazeseq.io.readers import Reader, Destination, _Tail
 from blazeseq.io.writers import (
     WriterBackend,
     FileWriter,
@@ -205,7 +206,9 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
         Use case: Parser encounters line longer than buffer, needs more space.
         """
         self._compact_from(self._head)
-        var new_capacity = self.capacity() + min(max(0, additional), max(0, max_capacity) - self.capacity())
+        var new_capacity = self.capacity() + min(
+            max(0, additional), max(0, max_capacity) - self.capacity()
+        )
         _ = self._resize_internal(new_capacity)
 
     @inline(.always)
@@ -214,29 +217,38 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
         Resize buffer by `additional` bytes, not exceeding max_capacity.
         Does nott compact the buffer before resizing.
         """
-        var new_capacity = self.capacity() + min(max(0, additional), max(0, max_capacity) - self.capacity())
+        var new_capacity = self.capacity() + min(
+            max(0, additional), max(0, max_capacity) - self.capacity()
+        )
         _ = self._resize_internal(new_capacity)
 
     @inline(.always)
     def _initialize_tail(mut self):
         # FileHandle.read requires initialized bytes. Growth preserves [0, end).
         comptime if Self.R.requires_init:
-            var raw = self._storage.unsafe_ptr().unsafe_bitcast[MaybeUninit[Byte]]()
-            var tail = Span(unsafe_ptr=raw.unsafe_offset(self._end), length=self._len-self._end)
+            var raw = self._storage.unsafe_ptr().unsafe_bitcast[
+                MaybeUninit[Byte]
+            ]()
+            var tail = Span(
+                unsafe_ptr=raw.unsafe_offset(self._end),
+                length=self._len - self._end,
+            )
             _ = tail.unsafe_init_with(lambda (i: Int) -> Byte: Byte(0))
 
     @inline(.always)
     def view(self) -> Span[Byte, type_of(self._storage.unsafe_span()).origin]:
         """Borrow only the initialized, unread prefix."""
         var raw = self._storage.unsafe_ptr().unsafe_bitcast[MaybeUninit[Byte]]()
-        return Span(unsafe_ptr=raw.unsafe_offset(self._head), length=len(self)).unsafe_assume_init()
+        return Span(
+            unsafe_ptr=raw.unsafe_offset(self._head), length=len(self)
+        ).unsafe_assume_init()
 
     def write_to[w: Writer](self, mut writer: w):
         writer.write_string(StringSpan(unsafe_from_utf8=self.view()))
 
     @inline(.always)
     def peek(self, amt: Int) -> type_of(self.view()):
-        return self.view()[:max(0, min(amt, len(self)))]
+        return self.view()[: max(0, min(amt, len(self)))]
 
     @inline(.always)
     def _compact_from(mut self, from_pos: Int = 0):
@@ -256,7 +268,7 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
         var remaining = self._end - from_pos
         var ptr = self._storage.unsafe_ptr()
         # Source and destination can overlap inside this single allocation.
-        llvm_intrinsic["llvm.memmove", NoneType](ptr, ptr.unsafe_offset(from_pos), remaining, False)
+        _ = external_call["memmove", Int](Int(ptr), Int(ptr.unsafe_offset(from_pos)), remaining)
         if self._head < from_pos:
             self._head = 0
         else:
@@ -274,15 +286,17 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
         if space == 0:
             return 0
 
-        var buf_span = Span[Byte, MutUntrackedOrigin](
-            unsafe_ptr=self._ptr.unsafe_offset(self._end), length=space
+        # The source can only publish progress through successful sink operations.
+        var raw = self._storage.unsafe_ptr().unsafe_offset(self._end)
+        var span = Span(
+            unsafe_ptr=raw.unsafe_bitcast[Destination[Self.R.requires_init]](),
+            length=space,
         )
-        var amt = self.source.read_to_buffer(buf_span, space, 0)
-        self._end += Int(amt)
-        if amt == 0:
-            self._is_eof = True
-
-        return amt
+        var sink = _Tail[Self.R.requires_init, span.origin](span, 0)
+        self.source.read_into(sink)
+        self._end += sink._written
+        self._is_eof = sink._written == 0
+        return UInt64(sink._written)
 
     def compact_and_fill(mut self) raises -> UInt64:
         """
@@ -299,7 +313,11 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
             return False
         var replacement = alloc(Layout[Byte](length=new_len)).into_managed()
         if self._end:
-            unsafe_memcpy(dest=replacement.unsafe_ptr(), src=self._storage.unsafe_ptr(), count=self._end)
+            unsafe_memcpy(
+                dest=replacement.unsafe_ptr(),
+                src=self._storage.unsafe_ptr(),
+                count=self._end,
+            )
         self._storage = replacement^
         self._len = new_len
         self._initialize_tail()

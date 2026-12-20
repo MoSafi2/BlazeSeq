@@ -16,7 +16,6 @@ from blazeseq.fasta.parser import ParserConfig
 from blazeseq.CONSTS import EOF
 from std.pathlib import Path
 from std.testing import assert_equal, assert_true, assert_raises, TestSuite
-from std.memory import unsafe_memcpy
 from blazeseq.io.readers import Reader
 
 
@@ -32,6 +31,8 @@ def _bytes(s: String) -> List[Byte]:
         out.append(b)
     return out^
 
+
+from blazeseq.io.readers import ByteSink
 
 struct ChunkedMemoryReader(Movable, Reader):
     """In-memory Reader that returns at most `chunk_size` bytes per call.
@@ -55,31 +56,12 @@ struct ChunkedMemoryReader(Movable, Reader):
         self.position = move.position
         self.chunk_size = move.chunk_size
 
-    def read_to_buffer(
-        mut self,
-        mut buf: Span[Byte, MutUntrackedOrigin],
-        amt: Int,
-        pos: Int,
-    ) raises -> UInt64:
-        if pos > len(buf):
-            raise Error("Position is outside the buffer")
-        if amt < 0:
-            raise Error("The amount to be read should be positive")
-        if self.position >= len(self.data):
-            return 0
-        var available = len(self.data) - self.position
-        var bytes_to_read = min(min(amt, available), self.chunk_size)
-        if bytes_to_read > 0:
-            var dest = Span[Byte, MutUntrackedOrigin](
-                unsafe_ptr=buf.unsafe_ptr().unsafe_offset(pos), length=len(buf) - pos
-            )
-            unsafe_memcpy(
-                dest=dest.unsafe_ptr(),
-                src=self.data.unsafe_ptr().unsafe_offset(self.position),
-                count=bytes_to_read,
-            )
-            self.position += bytes_to_read
-        return UInt64(bytes_to_read)
+    comptime requires_init = False
+
+    def read_into(mut self, mut dst: Some[ByteSink]) raises:
+        var n = min(min(dst.remaining(),self.chunk_size),len(self.data)-self.position)
+        dst.extend(self.data[self.position:self.position+n])
+        self.position += n
 
 
 # ──────────────────────────────────────────────────────────────────────────────

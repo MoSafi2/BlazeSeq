@@ -1,5 +1,7 @@
 from blazeseq.io.readers import (
     Reader,
+    ByteSink,
+    read_into_span,
     FileReader,
     MemoryReader,
     GZFile,

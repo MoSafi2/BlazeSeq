@@ -4,7 +4,7 @@ from std.testing import assert_equal, assert_raises, assert_true, TestSuite
 from std.pathlib import Path
 from std.os import remove
 from std.memory import unsafe_memcpy
-from blazeseq.io.readers import RapidgzipReader
+from blazeseq.io.readers import read_into_span, RapidgzipReader
 from blazeseq.io.writers import GZWriter
 from blazeseq.io.buffered import LineIterator, buffered_writer_for_gzip
 from blazeseq.fastq.parser import FastqParser
@@ -54,7 +54,7 @@ def test_rapidgzip_reader_init() raises:
     var reader = RapidgzipReader("tests/test_data/test_rapidgzip_init.gz")
     var buf = unsafe_alloc[Byte](5)
     var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=5)
-    var bytes_read = reader.read_to_buffer(span, 5, pos=0)
+    var bytes_read = read_into_span(reader, span, 5, pos=0)
 
     assert_equal(bytes_read, 5, "Should read 5 bytes")
     assert_equal(span[0], 72, "First byte should be 'H'")
@@ -75,7 +75,7 @@ def test_rapidgzip_reader_init_path() raises:
     var reader = RapidgzipReader(path)
     var buf = unsafe_alloc[Byte](2)
     var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=2)
-    var bytes_read = reader.read_to_buffer(span, 2, pos=0)
+    var bytes_read = read_into_span(reader, span, 2, pos=0)
 
     assert_equal(bytes_read, 2, "Should read 2 bytes")
     assert_equal(span[0], 65, "First byte should be 'A'")
@@ -95,7 +95,7 @@ def test_rapidgzip_reader_read_to_buffer() raises:
     var reader = RapidgzipReader("tests/test_data/test_rapidgzip_read.gz")
     var buf = unsafe_alloc[Byte](20)
     var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=20)
-    var bytes_read = reader.read_to_buffer(span, 20, pos=0)
+    var bytes_read = read_into_span(reader, span, 20, pos=0)
 
     assert_equal(bytes_read, 20, "Should read 20 bytes")
     for i in range(20):
@@ -116,15 +116,15 @@ def test_rapidgzip_reader_read_to_buffer_partial() raises:
     var buf = unsafe_alloc[Byte](5)
     var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=5)
 
-    var bytes_read1 = reader.read_to_buffer(span, 5, pos=0)
+    var bytes_read1 = read_into_span(reader, span, 5, pos=0)
     assert_equal(bytes_read1, 5, "First read should return 5 bytes")
     assert_equal(span[0], 65, "First byte should be 'A'")
 
-    var bytes_read2 = reader.read_to_buffer(span, 5, pos=0)
+    var bytes_read2 = read_into_span(reader, span, 5, pos=0)
     assert_equal(bytes_read2, 5, "Second read should return 5 bytes")
     assert_equal(span[0], 70, "First byte of second read should be 'F'")
 
-    var bytes_read3 = reader.read_to_buffer(span, 5, pos=0)
+    var bytes_read3 = read_into_span(reader, span, 5, pos=0)
     assert_equal(bytes_read3, 0, "Third read should return 0 (EOF)")
 
     buf.unsafe_free()
@@ -141,10 +141,10 @@ def test_rapidgzip_reader_eof() raises:
     var buf = unsafe_alloc[Byte](10)
     var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=10)
 
-    var bytes_read1 = reader.read_to_buffer(span, 10, pos=0)
+    var bytes_read1 = read_into_span(reader, span, 10, pos=0)
     assert_equal(bytes_read1, 1, "Should read 1 byte")
 
-    var bytes_read2 = reader.read_to_buffer(span, 10, pos=0)
+    var bytes_read2 = read_into_span(reader, span, 10, pos=0)
     assert_equal(bytes_read2, 0, "Should return 0 at EOF")
 
     buf.unsafe_free()
