@@ -65,6 +65,18 @@ struct BufferedSource[R: Reader, grow: Bool](Movable):
             if done:
                 if code != FastxErrorCode.OK:
                     raise self.error(code.message())
+                var data = self.reader.view()
+                var plus = data[offsets.sep_start + 1 : offsets.qual_start - 1]
+                if len(plus) and plus[len(plus) - 1] == 13:
+                    plus = plus[: len(plus) - 1]
+                if len(plus):
+                    var header = data[1 : offsets.seq_start - 1]
+                    if len(header) and header[len(header) - 1] == 13:
+                        header = header[: len(header) - 1]
+                    if header != plus:
+                        raise self.error(
+                            "Repeated description differs from header"
+                        )
                 self.failed = False
                 return offsets
             resume = size

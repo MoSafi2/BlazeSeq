@@ -13,7 +13,7 @@ This module bridges main.mojo and kernels.mojo. It handles:
 Kernels (nw_kernel, needleman_wunsch_cpu) and shared constants live in kernels.mojo.
 """
 
-from blazeseq.fastq.parser import FastqParser
+from blazeseq.fastq.reader import FastqReader
 from blazeseq.fastq.record_batch import FastqBatch
 from blazeseq import upload_batch_to_device
 from blazeseq.fastq.synthetic import generate_synthetic_fastq_buffer
@@ -42,19 +42,19 @@ def load_batches_synthetic(
     """Generate synthetic FASTQ (num_reads × read_len bp) and return list of batches.
 
     Uses BlazeSeq's generate_synthetic_fastq_buffer, then a MemoryReader and
-    FastqParser to produce FastqBatches of size BATCH_SIZE.
+    FastqReader to produce FastqBatches of size BATCH_SIZE.
     """
     var data = generate_synthetic_fastq_buffer(
         num_reads, read_len, read_len, 33, 73, "generic"
     )
     var reader = MemoryReader(data^)
-    var parser = FastqParser[MemoryReader](reader^)
+    var parser = FastqReader[MemoryReader](reader^)
     var batches = List[FastqBatch]()
     while True:
         var batch = parser.next_batch(max_records=BATCH_SIZE)
-        if batch.num_records() == 0:
+        if not batch:
             break
-        batches.append(batch^)
+        batches.append(batch.take())
     return batches^
 
 

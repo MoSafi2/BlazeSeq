@@ -39,10 +39,10 @@ def test_fastq_batch_write_to() raises:
     # Verify batch has correct structure (write_to content checked via to_records)
     var back = batch.to_records()
     assert_equal(len(back), 2, "Batch should have 2 records")
-    assert_equal(back[0]._id.to_string(), "r1", "First record id")
-    assert_equal(back[0]._sequence.to_string(), "ACGT", "First record seq")
-    assert_equal(back[1]._id.to_string(), "r2", "Second record id")
-    assert_equal(back[1]._sequence.to_string(), "TGCA", "Second record seq")
+    assert_equal(String(back[0].id()), "r1", "First record id")
+    assert_equal(String(back[0].sequence()), "ACGT", "First record seq")
+    assert_equal(String(back[1].id()), "r2", "Second record id")
+    assert_equal(String(back[1].sequence()), "TGCA", "Second record seq")
 
 
 def test_fastq_batch_from_records_and_to_records() raises:
@@ -58,16 +58,16 @@ def test_fastq_batch_from_records_and_to_records() raises:
     assert_equal(len(back), 3)
     for i in range(3):
         assert_equal(
-            back[i]._id.as_string_slice(),
-            records[i]._id.as_string_slice(),
+            back[i].id(),
+            records[i].id(),
         )
         assert_equal(
-            back[i]._sequence.as_string_slice(),
-            records[i]._sequence.as_string_slice(),
+            back[i].sequence(),
+            records[i].sequence(),
         )
         assert_equal(
-            back[i]._quality.as_string_slice(),
-            records[i]._quality.as_string_slice(),
+            back[i].quality(),
+            records[i].quality(),
         )
         assert_equal(back[i]._phred_offset, records[i]._phred_offset)
 
@@ -79,8 +79,8 @@ def test_fastq_batch_get_record_matches_to_records() raises:
     records.append(FastqRecord("@x", "AA", "!!"))
     records.append(FastqRecord("@y", "TT", "!!"))
     # Sanity: input quality strings are as expected (33 = '!')
-    assert_equal(records[0]._quality.as_string_slice(), String("!!"))
-    assert_equal(records[1]._quality.as_string_slice(), String("!!"))
+    assert_equal(records[0].quality(), String("!!"))
+    assert_equal(records[1].quality(), String("!!"))
     var batch = FastqBatch()
     for i in range(len(records)):
         batch.add(records[i])
@@ -95,29 +95,29 @@ def test_fastq_batch_get_record_matches_to_records() raises:
         var from_get = batch.get_record(i)
         # Compare to original record we added (stable expected value)
         assert_equal(
-            from_get._id.as_string_slice(),
-            records[i]._id.as_string_slice(),
+            from_get.id(),
+            records[i].id(),
         )
         assert_equal(
-            from_get._sequence.as_string_slice(),
-            records[i]._sequence.as_string_slice(),
+            from_get.sequence(),
+            records[i].sequence(),
         )
         assert_equal(
-            from_get._quality.as_string_slice(),
-            records[i]._quality.as_string_slice(),
+            from_get.quality(),
+            records[i].quality(),
         )
         # Also assert get_record(i) matches to_records()[i]
         assert_equal(
-            from_get._id.as_string_slice(),
-            as_list[i]._id.as_string_slice(),
+            from_get.id(),
+            as_list[i].id(),
         )
         assert_equal(
-            from_get._sequence.as_string_slice(),
-            as_list[i]._sequence.as_string_slice(),
+            from_get.sequence(),
+            as_list[i].sequence(),
         )
         assert_equal(
-            from_get._quality.as_string_slice(),
-            as_list[i]._quality.as_string_slice(),
+            from_get.quality(),
+            as_list[i].quality(),
         )
         _ = from_get
 

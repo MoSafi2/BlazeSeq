@@ -99,7 +99,7 @@ def test_fastq_record_from_file_data() raises:
     )
 
     assert_false(len(read) == 0)
-    assert_equal(len(read._sequence), len(read._quality))
+    assert_equal(read.sequence().byte_length(), read.quality().byte_length())
 
     _validator_structure_only().validate(read)
 
@@ -190,4 +190,6 @@ def test_validator_full_valid_passes() raises:
 
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()
+
+
 from std.memory.alloc import unsafe_alloc

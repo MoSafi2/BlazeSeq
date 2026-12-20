@@ -13,7 +13,7 @@ from std.os import remove
 from std.os.path import exists
 from std.testing import assert_equal, TestSuite
 from blazeseq.fastq.record import FastqRecord
-from blazeseq.fastq.parser import FastqParser
+from blazeseq.fastq.reader import FastqReader
 from blazeseq.io.readers import FileReader, GZFile
 from blazeseq.io.writers import WriterBackend
 from blazeseq.io.buffered import (
@@ -51,18 +51,18 @@ def assert_fastq_records_equal(
 ) raises:
     """Assert two FastqRecords are equal on all fields (not just sequence)."""
     assert_equal(
-        a._id.to_string(),
-        b._id.to_string(),
+        String(a.id()),
+        String(b.id()),
         "id mismatch" + (" " + msg) if msg.byte_length() else "",
     )
     assert_equal(
-        a._sequence.to_string(),
-        b._sequence.to_string(),
+        String(a.sequence()),
+        String(b.sequence()),
         "sequence mismatch" + (" " + msg) if msg.byte_length() else "",
     )
     assert_equal(
-        a._quality.to_string(),
-        b._quality.to_string(),
+        String(a.quality()),
+        String(b.quality()),
         "quality mismatch" + (" " + msg) if msg.byte_length() else "",
     )
     assert_equal(
@@ -96,7 +96,7 @@ def write_fastq_records[
 def parse_plain_fastq(path: String) raises -> List[FastqRecord]:
     """Parse a plain FASTQ file into a list of FastqRecords."""
     var records = List[FastqRecord]()
-    var parser = FastqParser[FileReader](FileReader(Path(path)), SCHEMA)
+    var parser = FastqReader[FileReader](FileReader(Path(path)), SCHEMA)
     for record in parser.records():
         records.append(record.copy())
     return records^
@@ -135,7 +135,7 @@ def generate_synthetic_fastq_fixtures() raises:
 def parse_gzip_fastq(path: String) raises -> List[FastqRecord]:
     """Parse a gzipped FASTQ file into a list of FastqRecords."""
     var records = List[FastqRecord]()
-    var parser = FastqParser[GZFile](GZFile(path, "rb"), SCHEMA)
+    var parser = FastqReader[GZFile](GZFile(path, "rb"), SCHEMA)
     for record in parser.records():
         records.append(record.copy())
     return records^

@@ -5,7 +5,7 @@ Truncated files were padded with 1, 2, or 3, extra line terminators to prevent `
 Multi-line FASTQ tests are removed as Blazeseq does not support multi-line FASTQ.
 """
 
-from blazeseq.fastq.parser import FastqParser, ParserConfig
+from blazeseq.fastq.reader import FastqReader
 from blazeseq.io.readers import FileReader, MemoryReader
 from blazeseq.io.buffered import buffered_writer_for_memory
 from blazeseq.fastq.synthetic import (
@@ -43,7 +43,7 @@ def test_record_parser_for_loop() raises:
     """Basic ``for record in parser.records()`` iteration."""
     var content = "@r1\nACGT\n+\n!!!!\n@r2\nTGCA\n+\n####\n"
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader](reader^, "generic")
+    var parser = FastqReader[MemoryReader](reader^, "generic")
 
     var records = List[FastqRecord]()
     for record in parser.records():
@@ -51,17 +51,17 @@ def test_record_parser_for_loop() raises:
 
     assert_equal(len(records), 2, "Should iterate over 2 records")
     assert_equal(
-        records[0]._id.to_string(),
+        String(records[0].id()),
         "r1",
         "First record header should match",
     )
     assert_equal(
-        records[0]._sequence.to_string(),
+        String(records[0].sequence()),
         "ACGT",
         "First record sequence should match",
     )
     assert_equal(
-        records[1]._id.to_string(),
+        String(records[1].id()),
         "r2",
         "Second record header should match",
     )
@@ -71,7 +71,7 @@ def test_record_parser_for_loop_stop_iteration() raises:
     """Iterator raises StopIteration at EOF; second loop yields no records."""
     var content = "@r1\nACGT\n+\n!!!!\n"
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader](reader^, "generic")
+    var parser = FastqReader[MemoryReader](reader^, "generic")
 
     var count = 0
     for _ in parser.records():
@@ -85,45 +85,44 @@ def test_record_parser_for_loop_stop_iteration() raises:
 
 
 def test_record_parser_ascii_validation_enabled() raises:
-    """Non-ASCII bytes should fail when ParserConfig(check_ascii=True)."""
+    """Non-ASCII bytes should fail when check_ascii=True."""
     var content = create_non_ascii_fastq_data()
     var reader = MemoryReader(content^)
 
     with assert_raises(contains="Non ASCII letters found"):
-        var parser = FastqParser[
-            MemoryReader,
-            ParserConfig(check_ascii=True, check_quality=False),
+        var parser = FastqReader[
+            MemoryReader, check_ascii=True, check_quality=False
         ](reader^)
         _ = parser.next_record()
 
 
 def test_record_parser_ascii_validation_disabled() raises:
-    """Non-ASCII bytes should parse when ParserConfig(check_ascii=False)."""
+    """Non-ASCII bytes should parse when check_ascii=False."""
     var content = create_non_ascii_fastq_data()
     var reader = MemoryReader(content^)
 
-    var parser = FastqParser[
-        MemoryReader,
-        ParserConfig(check_ascii=False, check_quality=False),
+    var parser = FastqReader[
+        MemoryReader, check_ascii=False, check_quality=False
     ](reader^)
-    var record = parser.next_record()
+    var opt_record = parser.next_record()
+    var record = opt_record.take()
     assert_equal(
-        record._id.to_string(),
+        String(record.id()),
         "r1",
         "Parser should yield record when ASCII validation is disabled",
     )
 
 
 # ---------------------------------------------------------------------------
-# FastqParser batches() / next_batch() tests (non-GPU: iteration, batch size, content, empty input)
+# FastqReader batches() / next_batch() tests (non-GPU: iteration, batch size, content, empty input)
 # ---------------------------------------------------------------------------
 
 
 def test_batched_parser_for_loop() raises:
-    """FastqParser.batches() yields FastqBatch with correct record count."""
+    """FastqReader.batches() yields FastqBatch with correct record count."""
     var content = "@r1\nACGT\n+\n!!!!\n@r2\nTGCA\n+\n####\n@r3\nNNNN\n+\n!!!!\n"
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader](
+    var parser = FastqReader[MemoryReader](
         reader^, schema="generic", batch_size=2
     )
 
@@ -144,13 +143,16 @@ def test_batched_parser_batch_size_respected() raises:
         "@a\nA\n+\n!\n@b\nB\n+\n!\n@c\nC\n+\n!\n@d\nD\n+\n!\n@e\nE\n+\n!\n"
     )
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader](
+    var parser = FastqReader[MemoryReader](
         reader^, schema="generic", batch_size=2
     )
 
-    var batch1 = parser.next_batch(2)
-    var batch2 = parser.next_batch(2)
-    var batch3 = parser.next_batch(2)
+    var opt_batch1 = parser.next_batch(2)
+    var batch1 = opt_batch1.take()
+    var opt_batch2 = parser.next_batch(2)
+    var batch2 = opt_batch2.take()
+    var opt_batch3 = parser.next_batch(2)
+    var batch3 = opt_batch3.take()
 
     assert_equal(len(batch1), 2, "First batch size 2")
     assert_equal(len(batch2), 2, "Second batch size 2")
@@ -165,23 +167,24 @@ def test_batched_parser_single_batch_content() raises:
     """
     var content = "@seq1\nACGT\n+\n!!!!\n"
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader](
+    var parser = FastqReader[MemoryReader](
         reader^, schema="generic", batch_size=4
     )
 
-    var batch = parser.next_batch(4)
+    var opt_batch = parser.next_batch(4)
+    var batch = opt_batch.take()
     assert_equal(len(batch), 1, "One record in batch")
     var rec = batch.get_record(0)
-    assert_equal(rec._id.to_string(), "seq1", "Id should match")
-    assert_equal(rec._sequence.to_string(), "ACGT", "Sequence should match")
-    assert_equal(rec._quality.to_string(), "!!!!", "Quality should match")
+    assert_equal(String(rec.id()), "seq1", "Id should match")
+    assert_equal(String(rec.sequence()), "ACGT", "Sequence should match")
+    assert_equal(String(rec.quality()), "!!!!", "Quality should match")
 
 
 def test_batched_parser_empty_input() raises:
     """Empty FASTQ input yields no batches (iterator produces nothing)."""
     var content = ""
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader](
+    var parser = FastqReader[MemoryReader](
         reader^, schema="generic", batch_size=4
     )
 
@@ -196,7 +199,7 @@ def test_batched_parser_has_more() raises:
     """
     var content = "@r1\nA\n+\n!\n"
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader](
+    var parser = FastqReader[MemoryReader](
         reader^, schema="generic", batch_size=4
     )
 
@@ -209,24 +212,23 @@ def test_batched_parser_has_more() raises:
 
 
 def test_batched_parser_schema() raises:
-    """FastqParser accepts quality schema string (e.g. sanger) and parses correctly.
+    """FastqReader accepts quality schema string (e.g. sanger) and parses correctly.
     """
     var content = "@id\nACGT\n+\n!!!!\n"
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader](
+    var parser = FastqReader[MemoryReader](
         reader^, schema="sanger", batch_size=4
     )
 
-    var batch = parser.next_batch(4)
+    var opt_batch = parser.next_batch(4)
+    var batch = opt_batch.take()
     assert_equal(len(batch), 1, "One record")
     var rec = batch.get_record(0)
-    assert_equal(
-        rec._sequence.to_string(), "ACGT", "Sequence unchanged by schema"
-    )
+    assert_equal(String(rec.sequence()), "ACGT", "Sequence unchanged by schema")
 
 
 def test_generate_synthetic_fastq_buffer() raises:
-    """Synthetic FASTQ buffer from utils produces valid FASTQ; MemoryReader + FastqParser.batches() yield expected counts and lengths.
+    """Synthetic FASTQ buffer from utils produces valid FASTQ; MemoryReader + FastqReader.batches() yield expected counts and lengths.
     """
     var num_reads = 20
     var min_len = 5
@@ -239,7 +241,7 @@ def test_generate_synthetic_fastq_buffer() raises:
     assert_true(len(buf) > 0, "Buffer non-empty")
 
     var reader = MemoryReader(buf^)
-    var parser = FastqParser[MemoryReader](
+    var parser = FastqReader[MemoryReader](
         reader^, schema="generic", batch_size=8
     )
     var total = 0
@@ -247,7 +249,7 @@ def test_generate_synthetic_fastq_buffer() raises:
         total += len(batch)
         for i in range(len(batch)):
             var rec = batch.get_record(i)
-            var seq_len = len(rec._sequence)
+            var seq_len = rec.sequence().byte_length()
             assert_true(
                 seq_len >= min_len and seq_len <= max_len,
                 "Record sequence length in [min_length, max_length]",
@@ -290,55 +292,42 @@ def test_generate_synthetic_fastq_writer_matches_buffer() raises:
     )
 
 
-comptime ref_parser_large_config = ParserConfig(buffer_capacity=256)
-
-
 def test_ref_parser_fast_path_all_lines_in_buffer() raises:
-    """FastqParser.next_view() parses records when all four lines fit in buffer (fast path).
+    """FastqReader.next_view() parses records when all four lines fit in buffer (fast path).
     """
     var content = "@r1\nACGT\n+\n!!!!\n@r2\nTGCA\n+\n!!!!\n"
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader, ref_parser_large_config](reader^)
+    var parser = FastqReader[MemoryReader](reader^, capacity=256)
 
-    var r1 = parser.next_view()
+    var r1 = parser.next_view().value()
     assert_equal(String(r1.id()), "r1", "First record id")
     assert_equal(String(r1.sequence()), "ACGT", "First record seq")
     assert_equal(String(r1.quality()), "!!!!", "First record quality")
-    var r2 = parser.next_view()
+    var r2 = parser.next_view().value()
     assert_equal(String(r2.id()), "r2", "Second record id")
     assert_equal(String(r2.sequence()), "TGCA", "Second record seq")
-    with assert_raises(contains="EOF"):
-        _ = parser.next_view()
+    assert_true(not parser.next_view())
 
     print("✓ test_ref_parser_fast_path_all_lines_in_buffer passed")
 
 
 # Buffer large enough that one record fits after one refill (fallback path).
-comptime ref_parser_small_config = ParserConfig(buffer_capacity=32)
 
 # Same small buffer for record path (next_record/records) so lines span chunks.
-comptime record_parser_small_config = ParserConfig(buffer_capacity=32)
-
-comptime ref_parser_growth_config = ParserConfig(
-    buffer_capacity=16,
-    buffer_growth_enabled=True,
-    buffer_max_capacity=256,
-)
 
 
 def test_ref_parser_fallback_record_span_chunks() raises:
-    """FastqParser.next_view() parses correctly when record spans two chunks (fallback path).
+    """FastqReader.next_view() parses correctly when record spans two chunks (fallback path).
     """
     var content = "@r1\nACGT\n+\n!!!!\n"
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader, ref_parser_small_config](reader^)
+    var parser = FastqReader[MemoryReader](reader^, capacity=32)
 
-    var r = parser.next_view()
+    var r = parser.next_view().value()
     assert_equal(String(r.id()), "r1", "Id should match")
     assert_equal(String(r.sequence()), "ACGT", "Sequence should match")
     assert_equal(String(r.quality()), "!!!!", "Quality should match")
-    with assert_raises(contains="EOF"):
-        _ = parser.next_view()
+    assert_true(not parser.next_view())
 
     print("✓ test_ref_parser_fallback_record_span_chunks passed")
 
@@ -349,87 +338,88 @@ def test_ref_parser_fallback_record_span_chunks() raises:
 
 
 def test_record_parser_fallback_record_span_chunks() raises:
-    """FastqParser.next_record() parses correctly when record spans two chunks.
+    """FastqReader.next_record() parses correctly when record spans two chunks.
     """
     var content = "@r1\nACGT\n+\n!!!!\n"
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader, record_parser_small_config](reader^)
+    var parser = FastqReader[MemoryReader](reader^, capacity=32)
 
-    var r = parser.next_record()
-    assert_equal(r._id.to_string(), "r1", "Id should match")
-    assert_equal(r._sequence.to_string(), "ACGT", "Sequence should match")
-    assert_equal(r._quality.to_string(), "!!!!", "Quality should match")
-    with assert_raises(contains="EOF"):
-        _ = parser.next_record()
+    var opt_r = parser.next_record()
+    var r = opt_r.take()
+    assert_equal(String(r.id()), "r1", "Id should match")
+    assert_equal(String(r.sequence()), "ACGT", "Sequence should match")
+    assert_equal(String(r.quality()), "!!!!", "Quality should match")
+    assert_true(not parser.next_record())
 
 
 def test_record_parser_multiple_records_span_chunks() raises:
-    """FastqParser.next_record(): multiple records with small buffer so lines span chunks.
+    """FastqReader.next_record(): multiple records with small buffer so lines span chunks.
     """
     var content = "@r1\nA\n+\n!\n@r2\nB\n+\n!\n@r3\nC\n+\n!\n"
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader, record_parser_small_config](reader^)
+    var parser = FastqReader[MemoryReader](reader^, capacity=32)
 
-    var r1 = parser.next_record()
-    assert_equal(r1._id.to_string(), "r1", "First record id")
-    assert_equal(r1._sequence.to_string(), "A", "First record seq")
-    assert_equal(r1._quality.to_string(), "!", "First record quality")
-    var r2 = parser.next_record()
-    assert_equal(r2._id.to_string(), "r2", "Second record id")
-    assert_equal(r2._sequence.to_string(), "B", "Second record seq")
-    var r3 = parser.next_record()
-    assert_equal(r3._id.to_string(), "r3", "Third record id")
-    assert_equal(r3._sequence.to_string(), "C", "Third record seq")
-    assert_equal(r3._quality.to_string(), "!", "Third record quality")
-    with assert_raises(contains="EOF"):
-        _ = parser.next_record()
+    var opt_r1 = parser.next_record()
+    var r1 = opt_r1.take()
+    assert_equal(String(r1.id()), "r1", "First record id")
+    assert_equal(String(r1.sequence()), "A", "First record seq")
+    assert_equal(String(r1.quality()), "!", "First record quality")
+    var opt_r2 = parser.next_record()
+    var r2 = opt_r2.take()
+    assert_equal(String(r2.id()), "r2", "Second record id")
+    assert_equal(String(r2.sequence()), "B", "Second record seq")
+    var opt_r3 = parser.next_record()
+    var r3 = opt_r3.take()
+    assert_equal(String(r3.id()), "r3", "Third record id")
+    assert_equal(String(r3.sequence()), "C", "Third record seq")
+    assert_equal(String(r3.quality()), "!", "Third record quality")
+    assert_true(not parser.next_record())
 
 
 def test_record_parser_records_iterator_span_chunks() raises:
-    """FastqParser.records() yields correct records when parsing across chunks.
+    """FastqReader.records() yields correct records when parsing across chunks.
     """
     var content = "@a\nAC\n+\n!!\n@b\nTG\n+\n##\n"
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader, record_parser_small_config](reader^)
+    var parser = FastqReader[MemoryReader](reader^, capacity=32)
 
     var records = List[FastqRecord]()
     for record in parser.records():
         records.append(record.copy())
 
     assert_equal(len(records), 2, "Should yield two records")
-    assert_equal(records[0]._id.to_string(), "a", "First record id")
-    assert_equal(records[0]._sequence.to_string(), "AC", "First record seq")
-    assert_equal(records[0]._quality.to_string(), "!!", "First record quality")
-    assert_equal(records[1]._id.to_string(), "b", "Second record id")
-    assert_equal(records[1]._sequence.to_string(), "TG", "Second record seq")
-    assert_equal(records[1]._quality.to_string(), "##", "Second record quality")
+    assert_equal(String(records[0].id()), "a", "First record id")
+    assert_equal(String(records[0].sequence()), "AC", "First record seq")
+    assert_equal(String(records[0].quality()), "!!", "First record quality")
+    assert_equal(String(records[1].id()), "b", "Second record id")
+    assert_equal(String(records[1].sequence()), "TG", "Second record seq")
+    assert_equal(String(records[1].quality()), "##", "Second record quality")
 
 
 def test_ref_parser_multiple_records_next_loop() raises:
-    """FastqParser: two records via next_view(), then EOF (mirror records() for-loop).
+    """FastqReader: two records via next_view(), then EOF (mirror records() for-loop).
     """
     var content = "@r1\nACGT\n+\n!!!!\n@r2\nTGCA\n+\n####\n"
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader, ref_parser_large_config](reader^)
+    var parser = FastqReader[MemoryReader](reader^, capacity=256)
 
-    var r1 = parser.next_view()
+    var r1 = parser.next_view().value()
     assert_equal(String(r1.id()), "r1", "First record id")
     assert_equal(String(r1.sequence()), "ACGT", "First record seq")
     assert_equal(String(r1.quality()), "!!!!", "First record quality")
-    var r2 = parser.next_view()
+    var r2 = parser.next_view().value()
     assert_equal(String(r2.id()), "r2", "Second record id")
     assert_equal(String(r2.sequence()), "TGCA", "Second record seq")
     assert_equal(String(r2.quality()), "####", "Second record quality")
-    with assert_raises(contains="EOF"):
-        _ = parser.next_view()
+    assert_true(not parser.next_view())
 
 
 def test_ref_parser_for_loop_iteration() raises:
-    """FastqParser: for view in parser.views() yields records; count and content match.
+    """FastqReader: for view in parser.views() yields records; count and content match.
     """
     var content = "@r1\nACGT\n+\n!!!!\n@r2\nTGCA\n+\n####\n"
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader, ref_parser_large_config](reader^)
+    var parser = FastqReader[MemoryReader](reader^, capacity=256)
 
     var count: Int = 0
     var first_id: String = ""
@@ -446,44 +436,42 @@ def test_ref_parser_for_loop_iteration() raises:
 
 
 def test_ref_parser_eof_after_one_record() raises:
-    """FastqParser: single record, second next_view() raises EOF."""
+    """FastqReader: single record, second next_view() returns None."""
     var content = "@r1\nACGT\n+\n!!!!\n"
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader, ref_parser_large_config](reader^)
+    var parser = FastqReader[MemoryReader](reader^, capacity=256)
 
-    var r = parser.next_view()
+    var r = parser.next_view().value()
     assert_equal(String(r.id()), "r1", "Id should match")
     assert_equal(String(r.sequence()), "ACGT", "Sequence should match")
     assert_equal(String(r.quality()), "!!!!", "Quality should match")
-    with assert_raises(contains="EOF"):
-        _ = parser.next_view()
+    assert_true(not parser.next_view())
 
 
 def test_ref_parser_empty_input() raises:
-    """FastqParser: empty input, first next_view() raises EOF."""
+    """FastqReader: empty input, first next_view() returns None."""
     var content = ""
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader, ref_parser_large_config](reader^)
+    var parser = FastqReader[MemoryReader](reader^, capacity=256)
 
-    with assert_raises(contains="EOF"):
-        _ = parser.next_view()
+    assert_true(not parser.next_view())
 
 
 def test_ref_parser_invalid_header() raises:
-    """FastqParser: first line not starting with @ raises."""
+    """FastqReader: first line not starting with @ raises."""
     var content = "r1\nACGT\n+\n!!!!\n"
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader, ref_parser_large_config](reader^)
+    var parser = FastqReader[MemoryReader](reader^, capacity=256)
 
     with assert_raises(contains="Sequence id line does not start with '@'"):
         _ = parser.next_view()
 
 
 def test_ref_parser_mismatched_seq_qual_length() raises:
-    """FastqParser: seq and qual line length mismatch raises in hot loop."""
+    """FastqReader: seq and qual line length mismatch raises in hot loop."""
     var content = "@r1\nACGT\n+\n!!!\n"
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader, ref_parser_large_config](reader^)
+    var parser = FastqReader[MemoryReader](reader^, capacity=256)
 
     with assert_raises(
         contains="Quality and sequence line do not match in length"
@@ -492,25 +480,24 @@ def test_ref_parser_mismatched_seq_qual_length() raises:
 
 
 def test_ref_parser_multiple_records_span_chunks() raises:
-    """FastqParser: three records with small buffer so at least one spans chunks.
+    """FastqReader: three records with small buffer so at least one spans chunks.
     """
     var content = "@r1\nA\n+\n!\n@r2\nB\n+\n!\n@r3\nC\n+\n!\n"
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader, ref_parser_small_config](reader^)
+    var parser = FastqReader[MemoryReader](reader^, capacity=32)
 
-    var r1 = parser.next_view()
+    var r1 = parser.next_view().value()
     assert_equal(String(r1.id()), "r1", "First record id")
     assert_equal(String(r1.sequence()), "A", "First record seq")
     assert_equal(String(r1.quality()), "!", "First record quality")
-    var r2 = parser.next_view()
+    var r2 = parser.next_view().value()
     assert_equal(String(r2.id()), "r2", "Second record id")
     assert_equal(String(r2.sequence()), "B", "Second record seq")
-    var r3 = parser.next_view()
+    var r3 = parser.next_view().value()
     assert_equal(String(r3.id()), "r3", "Third record header")
     assert_equal(String(r3.sequence()), "C", "Third record seq")
     assert_equal(String(r3.quality()), "!", "Third record quality")
-    with assert_raises(contains="EOF"):
-        _ = parser.next_view()
+    assert_true(not parser.next_view())
 
 
 def _ref_parser_long_record_content() -> String:
@@ -527,13 +514,13 @@ def _ref_parser_long_record_content() -> String:
 
 # Disabled for now
 def test_ref_parser_long_line_with_growth() raises:
-    """FastqParser: one record with line longer than buffer, buffer_growth_enabled=True.
+    """FastqReader: one record with line longer than buffer, buffer_growth_enabled=True.
     """
     var content = _ref_parser_long_record_content()
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqParser[MemoryReader, ref_parser_growth_config](reader^)
+    var parser = FastqReader[MemoryReader, grow=True](reader^, capacity=16)
 
-    var r = parser.next_view()
+    var r = parser.next_view().value()
     assert_equal(String(r.id()), "id", "Id should match")
     assert_equal(r.sequence().byte_length(), 20, "Sequence length 20")
     assert_equal(r.quality().byte_length(), 20, "Quality length 20")
@@ -541,46 +528,40 @@ def test_ref_parser_long_line_with_growth() raises:
         String(r.sequence()), "AAAAAAAAAAAAAAAAAAAA", "Sequence content"
     )
     assert_equal(String(r.quality()), "!!!!!!!!!!!!!!!!!!!!", "Quality content")
-    with assert_raises(contains="EOF"):
-        _ = parser.next_view()
+    assert_true(not parser.next_view())
 
 
 def test_ref_parser_long_line_without_growth() raises:
-    """FastqParser: line longer than buffer and buffer_growth_enabled=False raises.
+    """FastqReader: line longer than buffer and buffer_growth_enabled=False raises.
     """
     var content = _ref_parser_long_record_content()
     var reader = MemoryReader(content.as_bytes())
-    comptime no_growth_config = ParserConfig(
-        buffer_capacity=16,
-        buffer_growth_enabled=False,
-    )
-    var parser = FastqParser[MemoryReader, no_growth_config](reader^)
+    var parser = FastqReader[MemoryReader](reader^, capacity=16)
 
     with assert_raises(contains="record exceeds buffer capacity"):
         _ = parser.next_view()
 
 
 def test_ref_parser_ascii_validation_enabled() raises:
-    """FastqParser: non-ASCII bytes fail when ParserConfig(check_ascii=True)."""
+    """FastqReader: non-ASCII bytes fail when check_ascii=True."""
     var content = create_non_ascii_fastq_data()
     var reader = MemoryReader(content^)
 
     with assert_raises(contains="Non ASCII"):
-        var parser = FastqParser[
-            MemoryReader,
-            ParserConfig(check_ascii=True, check_quality=False),
+        var parser = FastqReader[
+            MemoryReader, check_ascii=True, check_quality=False
         ](reader^)
         _ = parser.next_view()
 
 
 # Failing Test, TODO: Fix
 # def test_ref_parser_ascii_validation_disabled() raises:
-#     """FastqParser: non-ASCII bytes parse when ParserConfig(check_ascii=False).
+#     """FastqReader: non-ASCII bytes parse when check_ascii=False.
 #     """
 #     var content = create_non_ascii_fastq_data()
 #     var reader = MemoryReader(content^)
 
-#     var parser = FastqParser[
+#     var parser = FastqReader[
 #         MemoryReader,
 #         ParserConfig(check_ascii=False, check_quality=False),
 #     ](reader^)
@@ -593,30 +574,16 @@ def test_ref_parser_ascii_validation_enabled() raises:
 #     )
 
 
-comptime ref_parser_file_config = ParserConfig(
-    quality_schema=Optional[String]("generic"),
-)
-
-
 def test_ref_parser_valid_file_parity() raises:
-    """FastqParser: parse valid test_data file, count records and spot-check first.
+    """FastqReader: parse valid test_data file, count records and spot-check first.
     """
-    var parser = FastqParser[FileReader, ref_parser_file_config](
-        FileReader(test_dir + "example.fastq")
-    )
-    var first = parser.next_view()
+    var parser = FastqReader[FileReader](FileReader(test_dir + "example.fastq"))
+    var first = parser.next_view().value()
     assert_true(String(first.id()).byte_length() > 0, "First record has id")
     assert_true(len(first) > 0, "First record has sequence")
     var count = 1
-    while True:
-        try:
-            _ = parser.next_view()
-            count += 1
-        except err:
-            var err_msg = String(err)
-            if err_msg.find("EOF").or_else(-1) >= 0:
-                break
-            raise
+    while parser.next_view():
+        count += 1
     assert_true(count >= 1, "At least one record from valid file")
 
 

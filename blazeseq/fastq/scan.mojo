@@ -211,7 +211,7 @@ def _validate_fastq_structure_fast[
         seq_len -= 1
     if qual_len and view[offsets.record_end - 1] == carriage_return:
         qual_len -= 1
-    if seq_len != qual_len:
+    if not seq_len or seq_len != qual_len:
         return FastxErrorCode.SEQ_QUAL_LEN_MISMATCH
     return FastxErrorCode.OK
 

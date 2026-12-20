@@ -7,7 +7,7 @@ from std.memory import unsafe_memcpy
 from blazeseq.io.readers import read_into_span, RapidgzipReader
 from blazeseq.io.writers import GZWriter
 from blazeseq.io.buffered import LineIterator, buffered_writer_for_gzip
-from blazeseq.fastq.parser import FastqParser
+from blazeseq.fastq.reader import FastqReader
 from blazeseq.fastq.record import FastqRecord
 
 
@@ -169,7 +169,7 @@ def test_rapidgzip_reader_with_buffered_reader() raises:
 
 
 def test_rapidgzip_reader_fastq_parser() raises:
-    """Test FastqParser with RapidgzipReader on .fastq.gz file."""
+    """Test FastqReader with RapidgzipReader on .fastq.gz file."""
     var fastq_content = "@r1\nACGT\n+\n!!!!\n@r2\nTGCA\n+\n####\n"
     create_fastq_gz_file(
         "tests/test_data/test_rapidgzip_fastq.fastq.gz", fastq_content
@@ -178,25 +178,21 @@ def test_rapidgzip_reader_fastq_parser() raises:
     var reader = RapidgzipReader(
         "tests/test_data/test_rapidgzip_fastq.fastq.gz"
     )
-    var parser = FastqParser[RapidgzipReader](reader^, "generic")
+    var parser = FastqReader[RapidgzipReader](reader^, "generic")
     var records = List[FastqRecord]()
     for record in parser.records():
         records.append(record.copy())
 
     assert_equal(len(records), 2, "Should parse 2 records")
+    assert_equal(String(records[0].id()), "r1", "First record id should match")
     assert_equal(
-        records[0]._id.to_string(), "r1", "First record id should match"
-    )
-    assert_equal(
-        records[0]._sequence.to_string(),
+        String(records[0].sequence()),
         "ACGT",
         "First record sequence should match",
     )
+    assert_equal(String(records[1].id()), "r2", "Second record id should match")
     assert_equal(
-        records[1]._id.to_string(), "r2", "Second record id should match"
-    )
-    assert_equal(
-        records[1]._sequence.to_string(),
+        String(records[1].sequence()),
         "TGCA",
         "Second record sequence should match",
     )
@@ -246,4 +242,6 @@ def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()
     cleanup_rapidgzip_test_files()
     print("\n✓ All RapidgzipReader tests passed!")
+
+
 from std.memory.alloc import unsafe_alloc

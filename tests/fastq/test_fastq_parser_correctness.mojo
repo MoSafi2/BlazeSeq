@@ -1,4 +1,4 @@
-"""Correctness tests for FastqParser.
+"""Correctness tests for FastqReader.
 
 Each valid or invalid file in `test_data/fastq_parser` is exercised
 individually. Test data comes from the BioJava, BioPerl, and Biopython FASTQ
@@ -6,7 +6,7 @@ test suites.
 URL: https://github.com/biopython/biopython/tree/master/Tests/Quality
 """
 
-from blazeseq.fastq.parser import FastqParser, ParserConfig
+from blazeseq.fastq.reader import FastqReader
 from blazeseq.io.readers import FileReader, RapidgzipReader
 from blazeseq.CONSTS import EOF
 from std.pathlib import Path
@@ -24,15 +24,14 @@ comptime sep_line_start = "Separator line does not start with '+'"
 def invalid_file_test_fun(file: String, msg: String = "") raises:
     """Invalid file must raise; accept msg, EOF, or length mismatch (plus-line checks removed).
     """
-    comptime config_ = ParserConfig(check_ascii=True, check_quality=True)
-    var raised: Bool
-    var err_msg: String
+    var raised = False
+    var err_msg = String("")
     try:
-        var parser = FastqParser[FileReader, config_](
-            FileReader(test_dir + file)
-        )
-        while True:
-            _ = parser.next_record()
+        var parser = FastqReader[
+            FileReader, check_ascii=True, check_quality=True, grow=True
+        ](FileReader(test_dir + file))
+        while parser.next_record():
+            pass
     except e:
         raised = True
         err_msg = String(e)
@@ -62,7 +61,7 @@ def invalid_file_test_fun(file: String, msg: String = "") raises:
 
 
 def valid_file_test_fun(file: String, schema: String = "generic") raises:
-    var parser = FastqParser[FileReader](FileReader(test_dir + file), schema)
+    var parser = FastqReader[FileReader](FileReader(test_dir + file), schema)
     for _ in parser.records():
         pass
 
@@ -70,7 +69,7 @@ def valid_file_test_fun(file: String, schema: String = "generic") raises:
 def valid_file_test_fun_ref(file: String, schema: String = "generic") raises:
     """Same valid files as valid_file_test_fun but iterate via views() (FastqView path).
     """
-    var parser = FastqParser[FileReader](FileReader(test_dir + file), schema)
+    var parser = FastqReader[FileReader](FileReader(test_dir + file), schema)
     for view in parser.views():
         _ = view.id()
         _ = view.sequence()
@@ -80,21 +79,14 @@ def valid_file_test_fun_ref(file: String, schema: String = "generic") raises:
 def invalid_file_test_fun_ref(file: String, msg: String = "") raises:
     """Same invalid files as invalid_file_test_fun but consume via next_view() (FastqView path).
     """
-    comptime config_ = ParserConfig(
-        check_ascii=True,
-        check_quality=True,
-        buffer_capacity=1024 * 1024,
-        buffer_growth_enabled=True,
-        buffer_max_capacity=1024 * 1024,
-    )
-    var raised: Bool
-    var err_msg: String
+    var raised = False
+    var err_msg = String("")
     try:
-        var parser = FastqParser[FileReader, config_](
-            FileReader(test_dir + file)
-        )
-        while True:
-            _ = parser.next_view()
+        var parser = FastqReader[
+            FileReader, check_ascii=True, check_quality=True, grow=True
+        ](FileReader(test_dir + file))
+        while parser.next_view():
+            pass
     except e:
         raised = True
         err_msg = String(e)
@@ -120,7 +112,7 @@ def invalid_file_test_fun_ref(file: String, msg: String = "") raises:
 def valid_file_test_fun_gz(file_gz: String, schema: String = "generic") raises:
     """Parse a gzip-compressed FASTQ file; expect valid records (RapidgzipReader).
     """
-    var parser = FastqParser[RapidgzipReader](
+    var parser = FastqReader[RapidgzipReader](
         RapidgzipReader(test_dir + file_gz), schema
     )
     for _ in parser.records():
@@ -131,7 +123,7 @@ def valid_file_test_fun_gz_ref(
     file_gz: String, schema: String = "generic"
 ) raises:
     """Same as valid_file_test_fun_gz but iterate via views()."""
-    var parser = FastqParser[RapidgzipReader](
+    var parser = FastqReader[RapidgzipReader](
         RapidgzipReader(test_dir + file_gz), schema
     )
     for view in parser.views():
@@ -514,20 +506,22 @@ def test_valid_example_dos_fastq_bgz_ref() raises:
 # ---------------------------------------------------------------------------
 
 
-def test_invalid_empty_fastq() raises:
-    invalid_file_test_fun("empty.fastq", EOF)
+def test_clean_empty_fastq() raises:
+    var reader = FastqReader("tests/test_data/fastq_parser/empty.fastq")
+    assert_true(not reader.next_record())
 
 
-def test_invalid_empty_fastq_ref() raises:
-    invalid_file_test_fun_ref("empty.fastq", EOF)
+def test_clean_empty_fastq_ref() raises:
+    var reader = FastqReader("tests/test_data/fastq_parser/empty.fastq")
+    assert_true(not reader.next_view())
 
 
 def test_invalid_error_diff_ids_fastq() raises:
-    invalid_file_test_fun("error_diff_ids.fastq", EOF)
+    invalid_file_test_fun("error_diff_ids.fastq", "Repeated description")
 
 
 def test_invalid_error_diff_ids_fastq_ref() raises:
-    invalid_file_test_fun_ref("error_diff_ids.fastq", EOF)
+    invalid_file_test_fun_ref("error_diff_ids.fastq", "Repeated description")
 
 
 def test_invalid_error_long_qual_fastq() raises:
@@ -683,11 +677,15 @@ def test_invalid_solexa_invalid_description_fastq_ref() raises:
 
 
 def test_invalid_solexa_invalid_repeat_description_fastq() raises:
-    invalid_file_test_fun("solexa-invalid-repeat-description.fastq", EOF)
+    invalid_file_test_fun(
+        "solexa-invalid-repeat-description.fastq", "Repeated description"
+    )
 
 
 def test_invalid_solexa_invalid_repeat_description_fastq_ref() raises:
-    invalid_file_test_fun_ref("solexa-invalid-repeat-description.fastq", EOF)
+    invalid_file_test_fun_ref(
+        "solexa-invalid-repeat-description.fastq", "Repeated description"
+    )
 
 
 def test_invalid_sanger_invalid_description_fastq() raises:
@@ -699,11 +697,15 @@ def test_invalid_sanger_invalid_description_fastq_ref() raises:
 
 
 def test_invalid_sanger_invalid_repeat_description_fastq() raises:
-    invalid_file_test_fun("sanger-invalid-repeat-description.fastq", EOF)
+    invalid_file_test_fun(
+        "sanger-invalid-repeat-description.fastq", "Repeated description"
+    )
 
 
 def test_invalid_sanger_invalid_repeat_description_fastq_ref() raises:
-    invalid_file_test_fun_ref("sanger-invalid-repeat-description.fastq", EOF)
+    invalid_file_test_fun_ref(
+        "sanger-invalid-repeat-description.fastq", "Repeated description"
+    )
 
 
 def test_invalid_illumina_invalid_description_fastq() raises:
@@ -715,11 +717,15 @@ def test_invalid_illumina_invalid_description_fastq_ref() raises:
 
 
 def test_invalid_illumina_invalid_repeat_description_fastq() raises:
-    invalid_file_test_fun("illumina-invalid-repeat-description.fastq", EOF)
+    invalid_file_test_fun(
+        "illumina-invalid-repeat-description.fastq", "Repeated description"
+    )
 
 
 def test_invalid_illumina_invalid_repeat_description_fastq_ref() raises:
-    invalid_file_test_fun_ref("illumina-invalid-repeat-description.fastq", EOF)
+    invalid_file_test_fun_ref(
+        "illumina-invalid-repeat-description.fastq", "Repeated description"
+    )
 
 
 def test_invalid_error_qual_unit_sep_fastq() raises:
