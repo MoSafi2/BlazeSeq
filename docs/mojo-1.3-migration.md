@@ -234,3 +234,29 @@ See [integration results](mojo-1.3-review.md#phase-9-integration).
 | 9C | Keep mate readers and completion state private by convention. Test supported paired iteration, early return, break, body errors, and resumption. Direct protocol calls are outside the supported interface. |
 | 9D | Preserve committed rows across failed reads. Check CRC and truncated trailers, batch boundaries, and a corrupt mate at the other mate's EOF. |
 | 9E | Recheck CPU tests, public API, fragmented scans, automatic thread routing and throughput against the original build. Record host limitations separately. |
+
+## Phase 10 — Checked writers
+
+This phase resumes the writer work deferred during reader migration.
+Throughput measurements and optimization are deferred to a separate phase.
+
+| Review unit | Implementation | Acceptance checks |
+|---|---|---|
+| 10A | Replace offset-based backend writes with a borrowed span and a count. Share one checked completion loop. Buffer whole spans, drain before overflow and bypass the buffer for oversized spans. | Check empty, exact-fit and oversized writes, every short-write boundary, invalid counts and exceptions after partial progress. Count only acknowledged source bytes. |
+| 10B | Scope output with a single-use generic buffer and a checked handle. Retain the first failure across formatting, flush and exit. Release storage without destructor I/O. | Check early return, body exceptions, failure during exit, stale handles, repeated entry, formatting after a failure and caller ownership of lists and files. |
+| 10C | Compose a public serial gzip encoder over any backend. Use private runtime selection for paths and borrowed destinations. Validate settings before truncating a path. | Decode empty and multiblock streams independently. Check both suffix overrides, levels 0 and 9, sync flush, trailer delivery, short writes and downstream failure. |
+| 10D | Migrate record serialization, synthetic generators, tests, examples and public documentation. | Compare consecutive FAI, FASTA and FASTQ output byte for byte. Run the package build, CPU suite and borrow checks. Compile an external consumer. |
+
+Use `with open_writer(destination) as writer` by default. A path is owned
+and truncated. Caller-owned files stay open and lists are appended to.
+Leave borrowed destinations untouched until exit. Select gzip for a
+`.gz` suffix, or request `.gzip` or `.plain` explicitly. Plain output
+ignores the optional compression level. Omission selects zlib's default.
+For custom destinations use `BufferedWriter(backend^)` or compose
+`BufferedWriter(GzipEncoder(backend^))`.
+
+Each record emits its own terminator. Raw bytes and strings receive no
+extra separators. Only an explicit flush synchronizes gzip. Healthy exit
+finishes the stream once, including on early return or a body exception.
+Preserve the body exception if completion also fails. Once output fails,
+stop immediately and never replay pending bytes or attempt a trailer.
