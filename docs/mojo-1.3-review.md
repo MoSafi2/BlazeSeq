@@ -115,3 +115,27 @@ retained 64-byte size and alignment. Rebuild consumers after private layout
 changes. Checks passed for 567 CPU tests, six GPU tests, five negative
 borrow checks and seven installed-wheel tests. Plain and gzip reconstruction
 digests matched, including four-thread gzip. Native ARM remains unverified.
+
+### Direct comparison with the pre-migration baseline
+
+The plain FASTQ hold is cleared on this host. Fresh builds compared
+af4c4e17 (Mojo 1.2.0) with 0a5c11a1 (Mojo 1.3.0). Both used -O3 on
+logical CPU 4 of the same i7-13700K. Each workload had ten launches per
+revision with alternating order, two warm-ups and eleven measured file
+opens and traversals per launch. Counts and corresponding digests agreed.
+Times are medians in milliseconds. Gains compare throughput, computed
+as baseline time divided by new time minus one.
+
+| Workload | Fixed 1.2 | Fixed 1.3 | Gain | Varied 1.2 | Varied 1.3 | Gain |
+|---|---:|---:|---:|---:|---:|---:|
+| Standalone views | 2.803 | 2.724 | 2.9% | 9.338 | 9.318 | 0.2% |
+| Mixed views | 3.220 | 3.071 | 4.9% | 9.474 | 9.301 | 1.9% |
+| Three field lengths | 2.940 | 2.724 | 7.9% | 9.822 | 9.319 | 5.4% |
+| Owned, sampling all fields | 9.587 | 5.733 | 67.2% | 26.512 | 16.908 | 56.8% |
+| Batch 4096 | 6.263 | 4.626 | 35.4% | 17.828 | 17.238 | 3.4% |
+| Batch 2 | 11.835 | 9.427 | 25.6% | 32.733 | 31.924 | 2.5% |
+
+Standalone views won eight of ten launch pairs on fixed and six of ten
+on varied input. Treat the varied result as parity. Owned reads sampled
+the first byte of ID, sequence and quality and won all ten pairs on both
+inputs. Native ARM verification remains open.
