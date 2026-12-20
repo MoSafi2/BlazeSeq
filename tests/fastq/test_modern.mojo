@@ -176,3 +176,33 @@ def test_batch_prefix() raises:
     for b in loops.batches(400):
         n += len(b)
     assert_equal(n, 500)
+
+
+def test_small_owned_reservation() raises:
+    var data = "@a\nC\n+\nI\n"
+    var reader = FastqReader(MemoryReader(data + data + data))
+    var result = reader.next_batch(2)
+    var batch = result.take()
+    assert_equal(len(batch._ends.a), 2)
+    assert_equal(len(batch._id_bytes.a), 128)
+    assert_equal(len(batch._sequence_bytes.a), 320)
+    assert_equal(len(batch), 2)
+    var reusable = FastqBatch(capacity=19)
+    assert_true(reader.read_into(reusable, 2))
+    assert_equal(len(reusable._ends.a), 19)
+    assert_equal(len(reusable), 1)
+
+
+def test_grouped_mask_edges() raises:
+    for size in range(1, 135):
+        var id = String("x") * size
+        var seq = String("A") * (136 - size)
+        var row = "@" + id + "\n" + seq + "\n+" + id + "\n" + seq + "\n"
+        var reader = FastqReader(MemoryReader(row + row), capacity=421)
+        var n = 0
+        while case .some(view) = reader.next_view():
+            assert_equal(String(view.id()), id)
+            assert_equal(String(view.sequence()), seq)
+            assert_equal(String(view.quality()), seq)
+            n += 1
+        assert_equal(n, 2)

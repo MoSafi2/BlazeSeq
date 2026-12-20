@@ -226,7 +226,7 @@ def _drain_newline_mask(
     found_in: Int,
     start_rel: Int,
     base_i: Int,
-    mut mask: UInt64,
+    var mask: UInt64,
 ) -> Int:
     """Drain a precomputed newline bitmask (1 bit per byte chunk) into offsets.
     """
@@ -285,23 +285,36 @@ def _scan_record_masks[
         var m3 = UInt64(pack_bits(v3.eq(nl_splat)))
 
         if (m0 | m1 | m2 | m3) != 0:
-            found = _drain_newline_mask(offsets, found, start_rel, i, m0)
-            if found == 4:
-                break
+            # Combine adjacent masks when two SIMD vectors fit in one word.
+            comptime if W <= 32:
+                found = _drain_newline_mask(
+                    offsets, found, start_rel, i, m0 | (m1 << UInt64(W))
+                )
+                if found == 4:
+                    break
+                found = _drain_newline_mask(
+                    offsets, found, start_rel, i + 2 * W, m2 | (m3 << UInt64(W))
+                )
+            else:
+                found = _drain_newline_mask(offsets, found, start_rel, i, m0)
+                if found == 4:
+                    break
 
-            found = _drain_newline_mask(offsets, found, start_rel, i + W, m1)
-            if found == 4:
-                break
+                found = _drain_newline_mask(
+                    offsets, found, start_rel, i + W, m1
+                )
+                if found == 4:
+                    break
 
-            found = _drain_newline_mask(
-                offsets, found, start_rel, i + 2 * W, m2
-            )
-            if found == 4:
-                break
+                found = _drain_newline_mask(
+                    offsets, found, start_rel, i + 2 * W, m2
+                )
+                if found == 4:
+                    break
 
-            found = _drain_newline_mask(
-                offsets, found, start_rel, i + 3 * W, m3
-            )
+                found = _drain_newline_mask(
+                    offsets, found, start_rel, i + 3 * W, m3
+                )
 
         i += GROUP_W
 

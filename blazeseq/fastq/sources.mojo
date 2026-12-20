@@ -44,15 +44,14 @@ struct BufferedSource[R: Reader, grow: Bool](Movable):
         self.failed = True
         var offsets = RecordOffsets()
         var phase = SearchPhase.HEADER
-        var resume = 0
-        while True:
-            var size = len(self.reader)
-            var done: Bool
-            var code: FastxErrorCode
-            done, offsets, phase, code = _scan_record_masks(
-                self.reader.view(), offsets, phase, resume
-            )
-            if not done and self.reader.is_eof():
+        var size = len(self.reader)
+        var (done, initial, state, code) = _scan_record_masks(
+            self.reader.view(), offsets, phase, 0
+        )
+        offsets = initial
+        phase = state
+        while not done:
+            if self.reader.is_eof():
                 if not size:
                     self.failed = False
                     return None
@@ -62,25 +61,8 @@ struct BufferedSource[R: Reader, grow: Bool](Movable):
                 code = _validate_fastq_structure_fast(
                     self.reader.view(), offsets
                 )
-                done = True
-            if done:
-                if code != FastxErrorCode.OK:
-                    raise self.error(code.message())
-                var data = self.reader.view()
-                var plus = data[offsets.sep_start + 1 : offsets.qual_start - 1]
-                if len(plus) and plus[len(plus) - 1] == 13:
-                    plus = plus[: len(plus) - 1]
-                if len(plus):
-                    var header = data[1 : offsets.seq_start - 1]
-                    if len(header) and header[len(header) - 1] == 13:
-                        header = header[: len(header) - 1]
-                    if header != plus:
-                        raise self.error(
-                            "Repeated description differs from header"
-                        )
-                self.failed = False
-                return offsets
-            resume = size
+                break
+            var resume = size
             try:
                 if size == self.reader.capacity():
                     comptime if Self.grow:
@@ -92,3 +74,23 @@ struct BufferedSource[R: Reader, grow: Bool](Movable):
                 _ = self.reader.compact_and_fill()
             except e:
                 raise self.error(String(e))
+            size = len(self.reader)
+            done, offsets, phase, code = _scan_record_masks(
+                self.reader.view(), offsets, phase, resume
+            )
+        if code != FastxErrorCode.OK:
+            raise self.error(code.message())
+        # A bare "+\n" has no repeated description to compare.
+        if offsets.qual_start - offsets.sep_start > 2:
+            var data = self.reader.view()
+            var plus = data[offsets.sep_start + 1 : offsets.qual_start - 1]
+            if len(plus) and plus[len(plus) - 1] == 13:
+                plus = plus[: len(plus) - 1]
+            if len(plus):
+                var header = data[1 : offsets.seq_start - 1]
+                if len(header) and header[len(header) - 1] == 13:
+                    header = header[: len(header) - 1]
+                if header != plus:
+                    raise self.error("Repeated description differs from header")
+        self.failed = False
+        return offsets
