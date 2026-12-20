@@ -37,6 +37,7 @@ struct BufferedSource[R: Reader, grow: Bool](Movable):
             Int64(self.reader.stream_position()),
         )
 
+    @inline(.always)
     def scan(mut self) raises ParseError -> Optional[RecordOffsets]:
         if self.failed:
             raise self.error("Reader stopped after an earlier failure")

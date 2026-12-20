@@ -1,6 +1,6 @@
 # BlazeSeq migration to Mojo 1.3
 
-**Status** · Plan for review. The 24 implementation commits below are proposed, not completed.
+**Status** · Implementation in progress. Review each phase on the migration branch.
 **Branch** · `codex/mojo-1.3-modernization` from `main` at `7cb7148b0a2fe5940cb8e611dda1077b4c003f32`.
 **Design record** · [BlazeSeq modernization for Mojo 1.3](https://chatgpt.com/space/page_cdfc4f5bc74081918a807be44216200f)
 
@@ -19,6 +19,7 @@ A commit can leave the package or downstream consumers broken. Record the comman
 | 5. Compression and pairs | 5A–5D | 2C for decoding, 3D for pairing | 5D joins both paths. 5B requires the separate rapidgzip-mojo release. |
 | 6. Consumers and distribution | 6A–6D | 2C for other formats, 4D and 5D for bindings | 6D restores public imports, CPU suite, docs and packages. |
 | 7. Release verification | 7A–7B | 6D | No unexplained build or test failures at the proposed merge tip. |
+| 8. Performance optimization | 8A–8B | 7B | Repeat plain FASTQ comparisons and resolve regressions before release. |
 
 The ranges are review units. If rapidgzip-mojo is pending, continue with 5C and 6A–6B. Keep 5B, 5D and downstream packaging checks explicitly pending. Do not substitute the existing serial compatibility reader for a passing parallel test.
 
@@ -206,6 +207,16 @@ Check both endpoint counts and final endpoints, all live byte lengths, row conte
 - Reuse the fixtures, machine settings and flags from 1A. Run `pixi run -e benchmark` with each of `benchmark-plain`, `benchmark-gzip-single`, `benchmark-gzip`, `benchmark-throughput-validation`, `benchmark-throughput-memory` and `benchmark-fasta` where supported. Record the real decoder and worker configuration.
 - Compare counts and content before timing. Report repeated runs, variation, throughput, peak memory, retained memory after destruction and reuse. Compare serial against serial and report parallel scaling separately. Investigate regressions against the agreed behavior changes.
 - **Accept when** the review report links each phase to its actual commits, test results and outstanding platform gaps. Recheck a clean install and both reader examples. No unresolved data loss, lifetime failures or unexplained native initialization failures may be signed off as passing. Merge and release are separate actions.
+
+## Phase 8 — Performance optimization
+
+### 8A — Optimize plain FASTQ advancement and batch allocation
+
+Profile both isolated views and a consumer compiling views, records and batches together. Compare direct FileReader and automatic path input on fixed and variable lengths. Inspect optimized assembly for per-row reader-state transfers. Keep forced inlining on scan, next_view and view advancement. Test separating the first scan from refill and bounding initial owned batch reservations. Preserve all validation, borrowing and independent reusable capacity hints.
+
+### 8B — Repeat comparisons and document release readiness
+
+Check counts and content, then time identical inputs with CPU affinity, warm-ups and repeated samples. Compare to the original and the 1.3 syntax port. Include two-row and 4096-row batches, allocation behavior and code size. Rerun CPU and negative controls. Report any remaining measurable regression before merge.
 
 ## Deferred work
 

@@ -66,6 +66,7 @@ struct FastqReader[
     def has_more(self) -> Bool:
         return self.src.has_more()
 
+    @inline(.always)
     def next_view(
         mut self,
     ) raises ParseError -> Optional[
@@ -186,6 +187,7 @@ struct _Views[R: Reader, a: Bool, q: Bool, g: Bool, o: MutOrigin](Movable):
     def __iter__(var self) -> Self:
         return self^
 
+    @inline(.always)
     def __next__(
         mut self,
     ) raises StopIteration -> FastqView[
