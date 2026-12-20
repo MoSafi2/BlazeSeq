@@ -33,3 +33,16 @@ long_sam = (b"@SQ\tSN:ref\tLN:100000\nlong\t0\tref\t1\t30\t"
             + b"1M1I" * 32768 + b"\t*\t0\t0\t" + b"A" * 65536 + b"\t*\n")
 (root / "long.bam").write_bytes(subprocess.check_output(
     ["samtools", "view", "--no-PG", "-b", "-"], input=long_sam))
+
+# Exercise the largest inline CIGAR alongside the CG encoding in long.bam.
+# The first row uses every BAM base code and every standard CIGAR opcode.
+edges = (
+    b"@SQ\tSN:ref\tLN:100000\n"
+    + b"q" * 254
+    + b"\t3153\tref\t1\t254\t1H2S3M1I2D3N1P4=6X1H\t=\t100000\t-2147483648"
+    + b"\t=ACMGRSVTWYHKDBN\t!~~~~~~~~~~~~~~!\tXA:A:a\tXb:H:ABCD\tX0:B:I,0,4294967295\n"
+    + b"inline\t256\tref\t2\t0\t"
+    + b"1M1I" * 32767 + b"1M\t*\t0\t2147483647\t" + b"C" * 65535 + b"\t*\n"
+)
+(root / "edges.bam").write_bytes(subprocess.check_output(
+    ["samtools", "view", "--no-PG", "-b", "-"], input=edges))

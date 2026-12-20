@@ -1,6 +1,6 @@
 """Checked BAM core and variable-field boundaries over a complete record."""
 
-from blazeseq.alignment.fields import _le32
+from blazeseq.alignment.fields import _le32, _valid_tag_name
 from blazeseq.alignment.record import _Slice, _Layout, AlignmentFlags
 from blazeseq.alignment import AlignmentHeader
 
@@ -26,6 +26,8 @@ def _check_aux(
     while i < len(d):
         if len(d) - i < 3:
             raise Error("Truncated BAM tag")
+        if not _valid_tag_name(d[i], d[i + 1]):
+            raise Error("Invalid BAM tag name")
         var cg = placeholder and d[i] == 67 and d[i + 1] == 71
         var kind = d[i + 2]
         i += 3
@@ -104,7 +106,15 @@ def decode(d: Span[Byte, _], header: AlignmentHeader) raises -> _Layout:
         raise Error("CIGAR and SEQ lengths differ")
     var scores = _Slice(qual, aux)
     if n and d[qual] == 255:
+        # SAM v1 section 4.2.3 requires the entire missing field to be 0xff.
+        for score in d[qual:aux]:
+            if score != 255:
+                raise Error("Inconsistent missing BAM quality")
         scores.end = qual
+    else:
+        for score in d[qual:aux]:
+            if score > 93:
+                raise Error("Invalid BAM quality score")
     return _Layout(
         name,
         _reference(header, ref_id),

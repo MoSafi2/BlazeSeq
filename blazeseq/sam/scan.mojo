@@ -1,4 +1,5 @@
 """SAM field boundaries and checked integer decoding."""
+from blazeseq.alignment.fields import _letter, _valid_tag_name
 from blazeseq.alignment.header import AlignmentHeader
 from blazeseq.alignment.record import _Slice, _Layout, AlignmentFlags
 
@@ -26,10 +27,6 @@ def _optional(d: Span[Byte, _], field: _Slice) -> _Slice:
     if field.end == field.start + 1 and d[field.start] == 42:
         return _Slice(field.start, field.start)
     return field
-
-
-def _letter(c: Byte) -> Bool:
-    return (65 <= c and c <= 90) or (97 <= c and c <= 122)
 
 
 def _check_cigar(data: Span[Byte, _], bases: Int) raises:
@@ -61,9 +58,7 @@ def _check_tags(data: Span[Byte, _]) raises:
     while i < len(data):
         if len(data) - i < 5 or data[i + 2] != 58 or data[i + 4] != 58:
             raise Error("Expected TAG:TYPE:VALUE")
-        if not _letter(data[i]) or not (
-            _letter(data[i + 1]) or (48 <= data[i + 1] and data[i + 1] <= 57)
-        ):
+        if not _valid_tag_name(data[i], data[i + 1]):
             raise Error("Invalid SAM tag name")
         var kind = data[i + 3]
         if (

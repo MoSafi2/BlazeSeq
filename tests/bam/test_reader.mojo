@@ -1,3 +1,4 @@
+from compare import compare
 from blazeseq import SamReader, BamReader, AlignmentRecord, MemoryReader
 from std.testing import TestSuite, assert_equal, assert_true, assert_raises
 
@@ -6,38 +7,9 @@ comptime ROOT = "tests/test_data/alignment/"
 
 def test_parity() raises:
     for size in [1, 3, 4, 11, 23, 32, 100, 4096]:
-        var bam = BamReader(ROOT + "reads.bam", capacity=size)
-        var sam = SamReader(ROOT + "reads.sam.gz", capacity=size)
-        assert_equal(bam.header().lengths[1], 2000)
-        var count = 0
-        while case .some(b) = bam.next_view():
-            var s = sam.next_view().value()
-            assert_equal(String(b.qname()), String(s.qname()))
-            assert_equal(b.flags().bits, s.flags().bits)
-            assert_equal(String(b.reference_name()), String(s.reference_name()))
-            assert_equal(b.position().or_else(-1), s.position().or_else(-1))
-            assert_equal(
-                String(b.mate_reference_name()), String(s.mate_reference_name())
-            )
-            assert_equal(
-                b.mate_position().or_else(-1), s.mate_position().or_else(-1)
-            )
-            assert_equal(
-                b.mapping_quality().or_else(255),
-                s.mapping_quality().or_else(255),
-            )
-            assert_equal(b.template_length(), s.template_length())
-            assert_equal(String(b.cigar()), String(s.cigar()))
-            assert_equal(String(b.sequence()), String(s.sequence()))
-            assert_equal(String(b.quality()), String(s.quality()))
-            assert_equal(b.sequence_length(), s.sequence_length())
-            for i in range(b.sequence_length()):
-                assert_equal(b.sequence()[i], s.sequence()[i])
-            for i in range(len(b.quality())):
-                assert_equal(b.phred(i), s.phred(i))
-            count += 1
-        assert_equal(count, 3)
-        assert_true(not sam.next_view())
+        assert_equal(
+            compare(ROOT + "reads.bam", ROOT + "reads.sam.gz", size), 3
+        )
 
 
 def retained() raises -> AlignmentRecord:
@@ -91,15 +63,57 @@ def test_errors() raises:
     raise Error("Missing truncation error")
 
 
-def main() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()
+def check_alternating(cigar: String, count: Int) raises:
+    var data = cigar.as_bytes()
+    assert_equal(len(data), 2 * count)
+    for i in range(count):
+        assert_equal(data[2 * i], Byte(49))  # length 1
+        assert_equal(data[2 * i + 1], Byte(77 if i % 2 == 0 else 73))  # M/I
+
+
+def test_samtools_limits_and_retention() raises:
+    var r = BamReader(ROOT + "edges.bam", capacity=1)
+    var first = r.next_view().value().to_record()
+    var second = AlignmentRecord()
+    assert_true(r.read_into(second))
+    assert_true(not r.read_into(second))
+    # The first owner must survive growth for the second record and EOF.
+    var row = first.view()
+    assert_equal(String(row.qname()).byte_length(), 254)
+    assert_equal(row.flags().bits, UInt16(3153))
+    assert_true(row.flags().is_paired())
+    assert_true(row.flags().is_reverse())
+    assert_true(row.flags().is_duplicate())
+    assert_true(row.flags().is_supplementary())
+    assert_true(not row.flags().is_primary())
+    assert_true(not row.flags().is_secondary())
+    assert_equal(String(row.reference_name()), "ref")
+    assert_equal(String(row.mate_reference_name()), "ref")
+    assert_equal(row.position().value(), 0)
+    assert_equal(row.mate_position().value(), 99999)
+    assert_equal(row.mapping_quality().value(), Byte(254))
+    assert_equal(row.template_length(), -2147483648)
+    assert_equal(String(row.cigar()), "1H2S3M1I2D3N1P4=6X1H")
+    assert_equal(String(row.sequence()), "=ACMGRSVTWYHKDBN")
+    assert_equal(String(row.quality()), "!~~~~~~~~~~~~~~!")
+    assert_equal(len(row.raw_tags()), 28)
+    var inline_row = second.view()
+    assert_true(inline_row.flags().is_secondary())
+    assert_true(not inline_row.flags().is_primary())
+    assert_equal(inline_row.mapping_quality().value(), Byte(0))
+    assert_equal(inline_row.template_length(), 2147483647)
+    assert_equal(inline_row.sequence_length(), 65535)
+    assert_equal(inline_row.sequence()[65534], Byte(67))
+    assert_equal(len(inline_row.quality()), 0)
+    assert_equal(len(inline_row.raw_tags()), 0)
+    check_alternating(String(inline_row.cigar()), 65535)
 
 
 def test_long_cigar() raises:
     var r = BamReader(ROOT + "long.bam", capacity=32)
     var row = r.next_view().value()
     assert_equal(row.sequence_length(), 65536)
-    assert_equal(String(row.cigar()).byte_length(), 131072)
+    check_alternating(String(row.cigar()), 65536)
     assert_true(not r.next_view())
     var limited = BamReader(ROOT + "long.bam", capacity=32, max_capacity=65536)
     try:
@@ -108,3 +122,7 @@ def test_long_cigar() raises:
         assert_equal(e.record_number, 1)
         return
     raise Error("Record size limit ignored")
+
+
+def main() raises:
+    TestSuite.discover_tests[__functions_in_module()]().run()

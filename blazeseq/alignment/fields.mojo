@@ -5,6 +5,14 @@ comptime BAM = 1
 comptime OWNED = 2
 
 
+def _letter(c: Byte) -> Bool:
+    return (65 <= c and c <= 90) or (97 <= c and c <= 122)
+
+
+def _valid_tag_name(first: Byte, second: Byte) -> Bool:
+    return _letter(first) and (_letter(second) or 48 <= second <= 57)
+
+
 def _le32(data: Span[Byte, _], p: Int) -> Int:
     return (
         Int(data[p])
