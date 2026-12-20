@@ -65,12 +65,16 @@ struct BufferedSource[R: Reader, grow: Bool](Movable):
             var resume = size
             try:
                 if size == self.reader.capacity():
-                    comptime if Self.grow:
-                        if size >= self.maximum:
-                            raise Error(FastxErrorCode.BUFFER_AT_MAX.message())
+                    if Self.grow and size < self.maximum:
                         self.reader.grow_buffer(size, self.maximum)
-                    else:
-                        raise Error(FastxErrorCode.BUFFER_EXCEEDED.message())
+                    elif (
+                        phase != SearchPhase.QUAL
+                        or not self.reader._probe_terminal_eof()
+                    ):
+                        comptime if Self.grow:
+                            raise Error(FastxErrorCode.BUFFER_AT_MAX.message())
+                        else:
+                            raise Error(FastxErrorCode.BUFFER_EXCEEDED.message())
                 _ = self.reader.compact_and_fill()
             except e:
                 raise self.error(String(e))

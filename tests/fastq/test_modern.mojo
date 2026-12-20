@@ -1,5 +1,5 @@
 from blazeseq.fastq import FastqReader
-from blazeseq.io import MemoryReader
+from blazeseq.io import ByteSink, MemoryReader, Reader
 from std.testing import assert_equal, assert_true, TestSuite
 
 
@@ -257,3 +257,59 @@ def test_independent_view_fields() raises:
     with assert_raises(contains="length"):
         batch.add(row)
     assert_equal(len(batch), 0)
+
+
+def test_exact_capacity_eof() raises:
+    var row = "@a\nTT\n+\n##"
+    var fixed = FastqReader(MemoryReader(row), capacity=10)
+    assert_equal(String(fixed.next_view().value().quality()), "##")
+    assert_true(not fixed.next_view())
+    var growing = FastqReader[MemoryReader, grow=True](
+        MemoryReader(row), capacity=5, max_capacity=10
+    )
+    assert_equal(len(growing.next_view().value()), 2)
+    assert_true(not growing.next_view())
+    var file = FastqReader(
+        "tests/test_data/fastq_parser/exact_eof.fastq", capacity=10
+    )
+    assert_equal(String(file.next_view().value().sequence()), "TT")
+    assert_true(not file.next_view())
+    var compacted = FastqReader(MemoryReader("@b\nA\n+\nI\n" + row), capacity=10)
+    assert_equal(len(compacted.next_view().value()), 1)
+    assert_equal(String(compacted.next_view().value().quality()), "##")
+    assert_true(not compacted.next_view())
+
+
+def test_over_capacity_is_terminal() raises:
+    var reader = FastqReader(MemoryReader("@a\nTT\n+\n###"), capacity=10)
+    with assert_raises(contains="exceeds buffer capacity"):
+        _ = reader.next_view()
+    with assert_raises(contains="earlier failure"):
+        _ = reader.next_view()
+    var capped = FastqReader[MemoryReader, grow=True](
+        MemoryReader("@a\nTT\n+\n##\n"), capacity=5, max_capacity=10
+    )
+    with assert_raises(contains="exceeds maximum buffer capacity"):
+        _ = capped.next_view()
+    var short = FastqReader(MemoryReader("@a\nTT\n+\n#"), capacity=9)
+    with assert_raises(contains="do not match in length"):
+        _ = short.next_view()
+
+
+@fieldwise_init
+struct _FailAtLimit(Reader):
+    comptime requires_init = False
+    var started: Bool
+
+    def read_into(mut self, mut dst: Some[ByteSink]) raises:
+        if self.started:
+            raise Error("probe failed")
+        dst.extend(String("@a\nTT\n+\n##").as_bytes())
+        self.started = True
+
+
+def test_exact_capacity_io_failure() raises:
+    var reader = FastqReader(_FailAtLimit(False), capacity=10)
+    with assert_raises(contains="probe failed"):
+        _ = reader.next_record()
+    assert_true(not reader.has_more())

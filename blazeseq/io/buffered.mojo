@@ -7,7 +7,7 @@ from std.pathlib import Path
 from std.utils import StaticTuple
 from std.builtin.builtin_slice import ContiguousSlice
 from std.collections.string import StringSpan, String
-from blazeseq.io.readers import Reader, Destination, _Tail
+from blazeseq.io.readers import Reader, Destination, _Tail, read_into_span
 from blazeseq.io.writers import (
     WriterBackend,
     FileWriter,
@@ -306,6 +306,17 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
         self._end += sink._written
         self._is_eof = sink._written == 0
         return UInt64(sink._written)
+
+    @inline(.never)
+    def _probe_terminal_eof(mut self) raises -> Bool:
+        """Only for a hard limit where any further byte is a terminal error."""
+        if self._is_eof or self.source.exhausted():
+            self._is_eof = True
+        else:
+            # The full buffer must stay intact for the final borrowed view.
+            var scratch = Array[Byte, 1](fill=0)
+            self._is_eof = read_into_span(self.source, Span(scratch), 1) == 0
+        return self._is_eof
 
     def compact_and_fill(mut self) raises -> UInt64:
         """
