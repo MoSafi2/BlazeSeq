@@ -104,9 +104,8 @@ struct LineIteratorError(
 struct EOFError(TrivialRegisterPassable, Writable):
     """Raised when no more input is available (end of file or stream).
 
-    Legacy line and row accessors raise `EOFError` when they
-    or `next_line()` is called and there is no more data. Iterators catch it
-    and raise StopIteration instead.
+    Line and row accessors such as `next_line()` use this signal.
+    Checked FASTQ reads and `read_line()` return None at exhaustion.
     """
 
     def write_to(self, mut writer: Some[Writer]):

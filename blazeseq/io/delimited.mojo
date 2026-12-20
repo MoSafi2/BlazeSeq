@@ -421,7 +421,7 @@ struct DelimitedReader[
         """Return the next row as an owned `DelimitedRecord`.
 
         Convenience wrapper around `next_view().to_record()`.
-        Returns None at end of input.
+        Raises EOFError at end of input.
         """
         return self.next_view().to_record()
 
