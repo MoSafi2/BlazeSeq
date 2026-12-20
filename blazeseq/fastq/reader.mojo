@@ -97,6 +97,24 @@ struct FastqReader[
             return row
         return None
 
+    def next_record(mut self) raises ParseError -> Optional[FastqRecord]:
+        if case .some(row) = self.next_view():
+            return FastqRecord(row)
+        return None
+
+    def read_into(mut self, mut record: FastqRecord) raises ParseError -> Bool:
+        if case .some(row) = self.next_view():
+            record.replace(row)
+            return True
+        return False
+
+    def records(
+        mut self,
+    ) -> _Records[
+        Self.R, Self.check_ascii, Self.check_quality, Self.grow, origin_of(self)
+    ]:
+        return _Records(self.views())
+
     def views(
         mut self,
     ) -> _Views[
@@ -192,3 +210,18 @@ struct _Zip[
         type_of(self.left.__next__()), type_of(self.right.__next__())
     ]:
         return self.left.__next__(), self.right.__next__()
+
+
+@fieldwise_init
+struct _Records[R: Reader, a: Bool, q: Bool, g: Bool, o: MutOrigin](
+    IterableOwned, Iterator
+):
+    comptime Element = FastqRecord
+    comptime IteratorOwnedType = Self
+    var cursor: _Views[Self.R, Self.a, Self.q, Self.g, Self.o]
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(mut self) raises StopIteration -> FastqRecord:
+        return FastqRecord(self.cursor.__next__())

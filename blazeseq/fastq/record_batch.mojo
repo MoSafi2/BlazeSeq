@@ -53,23 +53,9 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
             self.add(records[i])
 
     def add(mut self, record: FastqRecord):
-        self._quality_bytes.extend(record._quality.as_span())
-        self._sequence_bytes.extend(record._sequence.as_span())
-        self._id_bytes.extend(record._id.as_span())
+        self.add(record.view())
 
-        if self.num_records() == 0:
-            self._id_ends.append(Int64(len(record._id)))
-            self._ends.append(Int64(len(record._quality)))
-        else:
-            var last_idx = len(self._id_ends) - 1
-            self._id_ends.append(
-                Int64(len(record._id)) + self._id_ends[last_idx]
-            )
-            self._ends.append(
-                Int64(len(record._quality)) + self._ends[len(self._ends) - 1]
-            )
-
-    def add[origin: Origin[mut=True]](mut self, record: FastqView[origin]):
+    def add(mut self, record: FastqView):
         self._quality_bytes.extend(record._quality)
         self._sequence_bytes.extend(record._sequence)
         self._id_bytes.extend(record._id)

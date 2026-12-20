@@ -94,3 +94,24 @@ def test_inclusive_quality() raises:
                 except e:
                     assert_equal(e.record_number, 1)
                 assert_equal(success, valid)
+
+
+def test_packed() raises:
+    var s = "@x\nAT\n+\nII\n"
+    var reader = FastqReader(MemoryReader(s + s + s + s))
+    var opt = reader.next_record()
+    var owned = opt.take()
+    var other = owned.copy()
+    var addr = Int(owned.id().as_bytes().unsafe_ptr())
+    assert_true(addr != Int(other.id().as_bytes().unsafe_ptr()))
+    assert_true(reader.read_into(owned))
+    assert_equal(addr, Int(owned.id().as_bytes().unsafe_ptr()))
+    var moved = owned^
+    assert_equal(addr, Int(moved.id().as_bytes().unsafe_ptr()))
+    var count = 0
+    for row in reader.records():
+        assert_equal(row, other)
+        count += 1
+    assert_equal(count, 2)
+    assert_true(not reader.read_into(moved))
+    assert_equal(String(moved.sequence()), "AT")
