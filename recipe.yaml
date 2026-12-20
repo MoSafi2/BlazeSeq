@@ -19,14 +19,14 @@ build:
 requirements:
   build:
     - ${{ compiler('cxx') }} # Needed if any shim logic is triggered
-    - mojo ==1.2.0
-    - max ==26.7.0
+    - mojo ==1.3.0
+    - max ==26.8.0
   host:
-    - mojo ==1.2.0
-    - max ==26.7.0
+    - mojo ==1.3.0
+    - max ==26.8.0
   run:
-    - mojo ==1.2.0
-    - max ==26.7.0
+    - mojo ==1.3.0
+    - max ==26.8.0
 
 tests:
   - script:
