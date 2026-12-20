@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 
 EXPECTED = {
+    "unscoped_writer": "has no attribute 'write'",
     "batch_clear": "use of invalidated interior reference",
     "record_replace": "use of invalidated interior reference",
     "buffer_grow": "use of invalidated interior reference",

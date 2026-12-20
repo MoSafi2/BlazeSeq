@@ -11,8 +11,7 @@ from blazeseq.io.writers import (
     Writer,
     WriterBackend,
     FileWriter,
-    MemoryWriter,
-    GZWriter,
+    WriterHandle,
 )
 from blazeseq.io.buffered import (
     EOFError,

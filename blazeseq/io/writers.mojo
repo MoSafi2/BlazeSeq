@@ -1,239 +1,213 @@
-"""Writer trait and implementations for various output backends.
+"""Checked byte output and scoped buffering for all record formats."""
 
-Provides a unified abstraction for writing bytes to files, memory buffers,
-or compressed files. Similar to the Reader trait but for writing operations.
-"""
-
-from std.memory import Pointer
+from std.memory import ArcPointer
 from std.pathlib import Path
-from std.collections.string import String
-from blazeseq.io.readers import ZLib, c_void_ptr, c_uint
+from blazeseq.CONSTS import DEFAULT_CAPACITY
 
 
 trait WriterBackend(Deinitable, Movable):
-    """Trait for writing bytes to various backends.
+    """A synchronous destination. Never retain the input span."""
 
-    Similar to `Reader` trait but for writing operations.
-    Implementations provide `write_from_buffer()` to write bytes
-    from a buffer to the underlying storage.
-    """
-
-    def write_from_buffer(
-        mut self,
-        mut buf: Span[Byte, MutUntrackedOrigin],
-        amt: Int,
-        pos: Int = 0,
-    ) raises -> UInt64:
-        """Write bytes from a buffer to the underlying storage.
-
-        Args:
-            buf: Source buffer containing bytes to write.
-            amt: Number of bytes to write (must be <= len(buf) - pos).
-            pos: Starting position in buf (default 0).
-
-        Returns:
-            Number of bytes actually written.
-
-        Raises:
-            Error: If writing fails or parameters are invalid.
-        """
+    def write_once(mut self, data: Span[Byte, _]) raises -> Int:
+        """Accept a positive prefix of nonempty input, or raise."""
         ...
 
-    def __init__(out self, *, deinit move: Self):
-        """Move constructor for Movable trait compliance."""
-        ...
+    def flush(mut self) raises:
+        """Make pending output available without ending the stream."""
+        pass
+
+    def close(mut self) raises:
+        """Finish a healthy stream. Release resources separately on failure."""
+        pass
 
 
-struct FileWriter(Movable, WriterBackend):
-    """Writer that writes to plain files.
+def _complete(
+    mut dst: Some[WriterBackend], data: Span[Byte, _], mut acknowledged: Int
+) raises:
+    var offset = 0
+    while offset < len(data):
+        var n = dst.write_once(data[offset:])
+        if n <= 0 or n > len(data) - offset:
+            raise Error("Invalid write_once count ", n)
+        offset += n
+        acknowledged += n
 
-    Example:
-        ```mojo
-        from blazeseq.io.buffered import buffered_writer_for_file
-        from std.pathlib import Path
-        from std.collections.string import String
-        var writer = buffered_writer_for_file(Path("out.fastq"))
-        var data = List(String("@read1\nACGT\n+\nIIII\n").as_bytes())
-        writer.write_bytes(data)
-        writer.flush()
-        ```
-    """
 
-    var handle: FileHandle
+struct FileWriter(WriterBackend):
+    """Owned file backend. Opening a path truncates its contents."""
+
+    var _file: Optional[FileHandle]
+
+    def __init__(out self, path: String) raises:
+        self._file = open(path, "w")
 
     def __init__(out self, path: Path) raises:
-        """Initialize FileWriter with a file path.
+        self = Self(String(path))
 
-        Args:
-            path: Path to the output file.
+    def write_once(mut self, data: Span[Byte, _]) raises -> Int:
+        if not self._file:
+            raise Error("File already closed")
+        return self._file.value().write_once(data)
 
-        Raises:
-            Error: If the file cannot be opened for writing.
-        """
-        self.handle = open(path, "w")
-
-    @inline(.always)
-    def write_from_buffer(
-        mut self,
-        mut buf: Span[Byte, MutUntrackedOrigin],
-        amt: Int,
-        pos: Int = 0,
-    ) raises -> UInt64:
-        """Write bytes from buffer to file."""
-        if pos > len(buf):
-            raise Error("Position is outside the buffer")
-        var s = Span[Byte, MutUntrackedOrigin](
-            unsafe_ptr=buf.unsafe_ptr().unsafe_offset(pos),
-            length=len(buf) - pos,
-        )
-        if amt > len(s):
-            raise Error(
-                "Number of elements to write is bigger than the available space"
-                " in the buffer"
-            )
-        if amt < 0:
-            raise Error("The amount to be written should be positive")
-
-        var write_span = Span[Byte, MutUntrackedOrigin](
-            unsafe_ptr=s.unsafe_ptr(), length=amt
-        )
-        var bytes_list = List[Byte](capacity=amt)
-        bytes_list.extend(write_span)
-        self.handle.write_bytes(bytes_list)
-        return UInt64(amt)
-
-    def __init__(out self, *, deinit move: Self):
-        """Move constructor."""
-        self.handle = move.handle^
+    def close(mut self) raises:
+        if self._file:
+            var file = self._file.take()
+            file^.close()
 
 
-struct MemoryWriter(Movable, WriterBackend):
-    """Writer that writes to an in-memory buffer.
+@fieldwise_init
+struct _BorrowedFile[o: MutOrigin](WriterBackend):
+    var file: Pointer[FileHandle, Self.o]
 
-    Useful for testing, string building, or when you need to
-    collect output in memory before writing to a file.
-    """
-
-    var data: List[Byte]
-
-    def __init__(out self):
-        """Initialize MemoryWriter with an empty buffer."""
-        self.data = List[Byte]()
-
-    @inline(.always)
-    def write_from_buffer(
-        mut self,
-        mut buf: Span[Byte, MutUntrackedOrigin],
-        amt: Int,
-        pos: Int = 0,
-    ) raises -> UInt64:
-        """Write bytes from buffer to memory."""
-        if pos > len(buf):
-            raise Error("Position is outside the buffer")
-        var s = Span[Byte, MutUntrackedOrigin](
-            unsafe_ptr=buf.unsafe_ptr().unsafe_offset(pos),
-            length=len(buf) - pos,
-        )
-        if amt > len(s):
-            raise Error(
-                "Number of elements to write is bigger than the available space"
-                " in the buffer"
-            )
-        if amt < 0:
-            raise Error("The amount to be written should be positive")
-
-        var write_span = Span[Byte, MutUntrackedOrigin](
-            unsafe_ptr=s.unsafe_ptr(), length=amt
-        )
-        self.data.extend(write_span)
-        return UInt64(amt)
-
-    def get_data(self) -> List[Byte]:
-        """Get a copy of the written data."""
-        return self.data.copy()
-
-    def get_data_ref(self) -> type_of(Span(self.data)):
-        """Get owned reference to the written data."""
-        return Span(self.data)
-
-    def clear(mut self):
-        """Clear the buffer."""
-        self.data.clear()
-
-    def __init__(out self, *, deinit move: Self):
-        """Move constructor."""
-        self.data = move.data^
+    def write_once(mut self, data: Span[Byte, _]) raises -> Int:
+        return self.file[].write_once(data)
 
 
-struct GZWriter(Movable, WriterBackend):
-    """Writer for gzip-compressed files."""
+@fieldwise_init
+struct _Memory[o: MutOrigin](WriterBackend):
+    var data: Pointer[List[Byte], Self.o]
 
-    var handle: Optional[c_void_ptr]
-    var lib: ZLib
-    var filename: String
-    var mode: String
+    def write_once(mut self, data: Span[Byte, _]) raises -> Int:
+        self.data[].extend(data)
+        return len(data)
 
-    def __init__(out self, filename: String, mode: String = "wb") raises:
-        """Initialize GZWriter with a file path.
 
-        Args:
-            filename: Path to the output .gz file.
-            mode: File mode (default "wb" for write binary).
+struct _State[S: WriterBackend](Movable):
+    var backend: Optional[Self.S]
+    var pending: List[Byte]
+    var limit: Int
+    var acknowledged: Int
+    var failure: Optional[Error]
+    var active: Bool
 
-        Raises:
-            Error: If the file cannot be opened for writing.
-        """
-        self.lib = ZLib()
-        self.filename = filename
-        self.mode = mode
-        var handle = self.lib.gzopen(self.filename, self.mode)
-        if not handle:
-            raise Error("Failed to open gzip file for writing: " + filename)
-        self.handle = handle
+    def __init__(out self, var backend: Self.S, capacity: Int):
+        self.backend = backend^
+        self.pending = List[Byte](capacity=capacity)
+        self.limit = capacity
+        self.acknowledged = 0
+        self.failure = None
+        self.active = False
 
-    @inline(.always)
-    def write_from_buffer(
-        mut self,
-        mut buf: Span[Byte, MutUntrackedOrigin],
-        amt: Int,
-        pos: Int = 0,
-    ) raises -> UInt64:
-        """Write bytes from buffer to compressed file."""
-        if pos > len(buf):
-            raise Error("Position is outside the buffer")
-        var s = Span[Byte, MutUntrackedOrigin](
-            unsafe_ptr=buf.unsafe_ptr().unsafe_offset(pos),
-            length=len(buf) - pos,
-        )
-        if amt > len(s):
-            raise Error(
-                "Number of elements to write is bigger than the available space"
-                " in the buffer"
-            )
-        if amt < 0:
-            raise Error("The amount to be written should be positive")
+    def check(self) raises:
+        if self.failure:
+            raise self.failure.value().copy()
+        if not self.active:
+            raise Error("Writer scope is closed")
 
-        var write_span = Span[Byte, MutUntrackedOrigin](
-            unsafe_ptr=s.unsafe_ptr(), length=amt
-        )
-        var bytes_written = self.lib.gzwrite(
-            self.handle.value(), write_span.unsafe_ptr(), c_uint(amt)
-        )
+    def drain(mut self) raises:
+        _complete(self.backend.value(), self.pending[:], self.acknowledged)
+        self.pending.clear()
 
-        if bytes_written < 0:
-            raise Error("Error writing to gzip file: " + String(bytes_written))
+    def accept(mut self, data: Span[Byte, _]) raises:
+        self.check()
+        try:
+            if len(data) > self.limit - len(self.pending):
+                self.drain()
+            if len(data) > self.limit:
+                _complete(self.backend.value(), data, self.acknowledged)
+            else:
+                self.pending.extend(data)
+        except err:
+            self.failure = err^
+            raise self.failure.value().copy()
 
-        return UInt64(bytes_written)
+    def flush(mut self) raises:
+        self.check()
+        try:
+            self.drain()
+            self.backend.value().flush()
+        except err:
+            self.failure = err^
+            raise self.failure.value().copy()
 
-    def __deinit__(deinit self):
-        """Close the file when the object is destroyed."""
-        if self.handle:
-            _ = self.lib.gzclose(self.handle.value())
+    def finish(mut self) raises:
+        self.active = False
+        # Drop even a failed backend on exit. Never replay a partial write.
+        var dst = self.backend.take()
+        if self.failure:
+            raise self.failure.value().copy()
+        _complete(dst, self.pending[:], self.acknowledged)
+        self.pending.clear()
+        dst.close()
 
-    # Move constructor using unified init naming in Mojo 26.2.
-    def __init__(out self, *, deinit move: Self):
-        """Move constructor."""
-        self.handle = move.handle
-        self.lib = move.lib^
-        self.filename = move.filename^
-        self.mode = move.mode^
+
+@fieldwise_init
+struct _Formatter[S: WriterBackend, o: MutOrigin](Writer):
+    """Bridge the nonraising std Writer protocol for a single checked call."""
+
+    var state: Pointer[_State[Self.S], Self.o]
+
+    def write_string(mut self, text: StringSpan):
+        if not self.state[].failure:
+            try:
+                self.state[].accept(text.as_bytes())
+            except err:
+                # accept stored the first error. The enclosing write reports it.
+                pass
+
+
+struct WriterHandle[S: WriterBackend](Movable):
+    """Checked output available inside a BufferedWriter scope."""
+
+    var _state: ArcPointer[_State[Self.S]]
+
+    def __init__(out self, var state: ArcPointer[_State[Self.S]]):
+        self._state = state^
+
+    def write[*Ts: Writable](mut self, *items: *Ts) raises:
+        """Serialize values exactly as supplied, without separators."""
+        self._state[].check()
+        var fmt = _Formatter(Pointer(to=self._state[]))
+        comptime for i in range(items.__len__()):
+            items[i].write_to(fmt)
+            self._state[].check()
+
+    def write_bytes(mut self, data: Span[Byte, _]) raises:
+        self._state[].accept(data)
+
+    def write_bytes(mut self, data: List[Byte]) raises:
+        self.write_bytes(data[:])
+
+    def flush(mut self) raises:
+        self._state[].flush()
+
+    def bytes_written(self) -> Int:
+        """Source bytes acknowledged by the backend, excluding pending bytes."""
+        return self._state[].acknowledged
+
+    def capacity(self) -> Int:
+        return self._state[].limit
+
+    def available_space(self) -> Int:
+        return self.capacity() - len(self._state[].pending)
+
+
+struct BufferedWriter[S: WriterBackend](Movable):
+    """Single-use output scope. Use with BufferedWriter(backend^) as writer."""
+
+    # A moved-out handle must observe closure without dereferencing a dead scope.
+    var _state: ArcPointer[_State[Self.S]]
+
+    def __init__(
+        out self, var backend: Self.S, *, capacity: Int = DEFAULT_CAPACITY
+    ) raises:
+        if capacity <= 0:
+            raise Error("Writer capacity must be positive")
+        self._state = ArcPointer(_State(backend^, capacity))
+
+    def __enter__(mut self) raises -> WriterHandle[Self.S]:
+        if self._state[].active or not self._state[].backend:
+            raise Error("Writer scope already used")
+        self._state[].active = True
+        return WriterHandle(self._state.copy())
+
+    def __exit__(mut self) raises:
+        self._state[].finish()
+
+    def __exit__[E: Movable](mut self, error: E) -> Bool:
+        try:
+            self._state[].finish()
+        except:
+            # Preserve the exception already unwinding the body.
+            pass
+        return False

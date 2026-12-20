@@ -6,8 +6,7 @@ positional decay), and GC content.
 """
 
 from blazeseq.fastq.quality_schema import _parse_schema
-from blazeseq.io.writers import WriterBackend
-from blazeseq.io.buffered import BufferedWriter
+from blazeseq.io.writers import WriterBackend, WriterHandle
 
 
 def compute_num_reads_for_size(
@@ -291,7 +290,7 @@ def generate_synthetic_fastq_buffer(
 def generate_synthetic_fastq_to_writer[
     W: WriterBackend
 ](
-    mut writer: BufferedWriter[W],
+    mut writer: WriterHandle[W],
     num_reads: Int,
     min_length: Int,
     max_length: Int,
