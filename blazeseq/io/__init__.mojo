@@ -20,7 +20,11 @@ from blazeseq.io.buffered import (
     BufferedWriter,
     LineIterator,
 )
-from blazeseq.io.delimited import DelimitedRecord, DelimitedReader
+from blazeseq.io.delimited import (
+    DelimitedRecord,
+    DelimitedReader,
+    DelimitedView,
+)
 
 from blazeseq.io.output import Compression, open_writer
 from blazeseq.io.encode import GzipEncoder

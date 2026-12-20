@@ -401,4 +401,12 @@ struct GZFile(Movable, Reader):
         )
         if n < 0:
             raise Error("Gzip read failed")
+        if Int(n) < len(dst):
+            # A truncated gzip member can return a positive short read with Z_BUF_ERROR.
+            var code: Int32 = 0
+            _ = self.lib.lib_handle.call[
+                "gzerror", c_char_ptr, c_void_ptr, Int
+            ](self.handle.value(), Int(Pointer(to=code)))
+            if code != 0:
+                raise Error("Incomplete or corrupt gzip input")
         return Int(n)

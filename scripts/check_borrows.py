@@ -4,6 +4,11 @@ import subprocess
 import tempfile
 
 EXPECTED = {
+    "bare_reader": "does not implement the '__iter__' method",
+    "attribute_stale": "use of invalidated interior reference",
+    "fasta_stale": "use of invalidated interior reference",
+    "delimited_stale": "use of invalidated interior reference",
+    "delimited_record_stale": "use of invalidated interior reference",
     "device_download": "has no attribute 'copy_to_host'",
     "device_records": "has no attribute 'to_records'",
     "device_element": "invalid call to 'bytes'",

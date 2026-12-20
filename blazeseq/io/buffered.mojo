@@ -434,6 +434,14 @@ struct LineIterator[R: Reader](Movable):
             return line
         raise EOFError()
 
+    @inline(.always)
+    def _take_buffered_line(mut self, at: Int) -> type_of(self.buffer.view()):
+        """Consume through a known LF in the current buffer."""
+        self._file_position = Int64(self.buffer.stream_position())
+        var end = _trim_trailing_cr(self.buffer.view(), at)
+        self._current_line_number += 1
+        return self.buffer.take(at + 1)[:end]
+
     def read_line(mut self) raises -> Optional[type_of(self.buffer.view())]:
         self._file_position = Int64(self.buffer.stream_position())
         var scanned = 0
@@ -441,10 +449,7 @@ struct LineIterator[R: Reader](Movable):
             var view = self.buffer.view()
             var at = memchr(haystack=view[scanned:], chr=new_line)
             if at >= 0:
-                at += scanned
-                var end = _trim_trailing_cr(view, at)
-                self._current_line_number += 1
-                return self.buffer.take(at + 1)[:end]
+                return self._take_buffered_line(at + scanned)
             if self.buffer.is_eof():
                 if not len(view):
                     return None

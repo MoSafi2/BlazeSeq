@@ -10,7 +10,7 @@ from std.collections.string import String, StringSpan
 from blazeseq.byte_string import BString
 from blazeseq.io.writers import Writer
 from blazeseq.features import Position, Interval
-from blazeseq.gtf.attributes import GtfAttributes, parse_gtf_attributes
+from blazeseq.gtf.attributes import GtfAttributes
 
 
 # ---------------------------------------------------------------------------
@@ -56,94 +56,161 @@ struct GtfStrand(Copyable, Equatable, TrivialRegisterPassable, Writable):
 # ---------------------------------------------------------------------------
 
 
-struct GtfView[O: Origin](Movable):
-    """Zero-copy view over one GTF data line.
+from blazeseq.io.fields import unsigned, field_error, feature_score
+from blazeseq.errors import ParseError
+from blazeseq.io.delimited import DelimitedView
+from blazeseq.gtf.attributes import GtfAttributeView
 
-    Lifetime: Valid only until the next parser read. Do not store;
-    call `.to_record()` when the record must outlive the current iteration.
-    Coordinates are 1-based inclusive.
-    """
 
-    var _seqid: Span[UInt8, Self.O]
-    var _source: Span[UInt8, Self.O]
-    var _type: Span[UInt8, Self.O]
-    var start: UInt64
-    var end: UInt64
-    var score: Optional[Float64]
-    var strand: Optional[GtfStrand]
-    var phase: Optional[UInt8]
-    var _attributes: Span[UInt8, Self.O]
+@fieldwise_init
+struct GtfView[O: ImmOrigin](Copyable, Movable):
+    """Borrowed nine-column feature with checked field access."""
 
-    def __init__(
-        out self,
-        _seqid: Span[UInt8, Self.O],
-        _source: Span[UInt8, Self.O],
-        _type: Span[UInt8, Self.O],
-        start: UInt64,
-        end: UInt64,
-        score: Optional[Float64],
-        strand: Optional[GtfStrand],
-        phase: Optional[UInt8],
-        _attributes: Span[UInt8, Self.O],
-    ):
-        self._seqid = _seqid
-        self._source = _source
-        self._type = _type
-        self.start = start
-        self.end = end
-        self.score = score
-        self.strand = strand
-        self.phase = phase
-        self._attributes = _attributes
+    var row: DelimitedView[Self.O, 9]
+    var strict: Bool
 
-    @inline(.always)
     def seqid(self) -> StringSpan[origin=Self.O]:
-        return StringSpan[origin=Self.O](unsafe_from_utf8=self._seqid)
+        return StringSpan[origin=Self.O](unsafe_from_utf8=self.row.get_span(0))
 
-    @inline(.always)
     def source(self) -> StringSpan[origin=Self.O]:
-        return StringSpan[origin=Self.O](unsafe_from_utf8=self._source)
+        return StringSpan[origin=Self.O](unsafe_from_utf8=self.row.get_span(1))
 
-    @inline(.always)
     def feature_type(self) -> StringSpan[origin=Self.O]:
-        return StringSpan[origin=Self.O](unsafe_from_utf8=self._type)
+        return StringSpan[origin=Self.O](unsafe_from_utf8=self.row.get_span(2))
 
-    @inline(.always)
-    def attributes_span(self) -> Span[UInt8, Self.O]:
-        return self._attributes
+    def attributes_span(self) -> Span[Byte, Self.O]:
+        return self.row.get_span(8)
 
-    def start_position(self) -> Position:
-        return Position(self.start, True)
+    def attributes(self) -> GtfAttributeView[Self.O]:
+        return {self.attributes_span(), self.row.ctx}
 
-    def end_position(self) -> Position:
-        return Position(self.end, True)
+    def _coord(self, i: Int) raises ParseError -> UInt64:
+        var value = unsigned(self.row.get_span(i), self.row.ctx)
+        if value == 0:
+            raise field_error(self.row.ctx, "Coordinates must be >= 1")
+        return value
 
-    def interval(self) -> Interval:
-        return Interval(
-            Position(self.start, True),
-            Position(self.end, True),
-            True,
-        )
+    def start(self) raises ParseError -> UInt64:
+        return self._coord(3)
 
-    def to_record(self) raises -> GtfRecord:
-        """Materialize an owned GtfRecord by parsing attributes from column 9.
-        """
+    def end(self) raises ParseError -> UInt64:
+        return self._coord(4)
+
+    def score(self) raises ParseError -> Optional[Float64]:
+        return feature_score(self.row.get_span(5), self.row.ctx)
+
+    def strand(self) raises ParseError -> Optional[GtfStrand]:
+        var data = self.row.get_span(6)
+        if len(data) == 1:
+            if data[0] == 43:
+                return GtfStrand.Plus
+            if data[0] == 45:
+                return GtfStrand.Minus
+            if data[0] == 46:
+                return GtfStrand.Unstranded
+
+        raise field_error(self.row.ctx, "Invalid strand")
+
+    def phase(self) raises ParseError -> Optional[Byte]:
+        var data = self.row.get_span(7)
+        if len(data) == 1:
+            if data[0] == 46:
+                return None
+            if 48 <= data[0] <= 50:
+                return data[0] - 48
+        raise field_error(self.row.ctx, "Invalid phase")
+
+    def start_position(self) raises ParseError -> Position:
+        return Position(self.start(), True)
+
+    def end_position(self) raises ParseError -> Position:
+        return Position(self.end(), True)
+
+    def interval(self) raises ParseError -> Interval:
+        var lo = self.start()
+        var hi = self.end()
+        if lo > hi:
+            raise field_error(self.row.ctx, "Start exceeds end")
+        return Interval(Position(lo, True), Position(hi, True), True)
+
+    def _required(self) raises ParseError:
+        if self.strict and (
+            not len(self.row.get_span(0))
+            or not len(self.row.get_span(1))
+            or not len(self.row.get_span(2))
+            or not len(self.row.get_span(8))
+        ):
+            raise field_error(self.row.ctx, "Missing required feature field")
+
+    def _checked_attributes(self) raises ParseError -> GtfAttributes:
+        self._required()
+        var attrs = self.attributes()._materialize()
+        if self.strict:
+            if not len(attrs.gene_id):
+                raise field_error(self.row.ctx, "gene_id missing")
+            if not len(attrs.transcript_id):
+                raise field_error(self.row.ctx, "transcript_id missing")
+        return attrs^
+
+    def validate(self) raises ParseError:
+        _ = self.interval()
+        _ = self.score()
+        _ = self.strand()
+        _ = self.phase()
+        self._required()
+        var cursor = self.attributes().items()
+        var gene = False
+        var transcript = False
+        var seen_gene = False
+        var seen_transcript = False
+        while case .some(pair) = cursor.next_item():
+            if self.strict:
+                if not seen_gene and pair[0].as_string_slice() == "gene_id":
+                    seen_gene = True
+                    gene = len(pair[1]) > 0
+                if (
+                    not seen_transcript
+                    and pair[0].as_string_slice() == "transcript_id"
+                ):
+                    seen_transcript = True
+                    transcript = len(pair[1]) > 0
+        if self.strict and not gene:
+            raise field_error(self.row.ctx, "gene_id missing")
+        if self.strict and not transcript:
+            raise field_error(self.row.ctx, "transcript_id missing")
+
+    def replace(self, mut record: GtfRecord) raises ParseError:
+        var bounds = self.interval()
+        var score = self.score()
+        var strand = self.strand()
+        var phase = self.phase()
+        var attrs = self._checked_attributes()
+        record.Seqid.clear()
+        record.Seqid.extend(self.row.get_span(0))
+        record.Source.clear()
+        record.Source.extend(self.row.get_span(1))
+        record.Type.clear()
+        record.Type.extend(self.row.get_span(2))
+        record.Start = bounds.start().get()
+        record.End = bounds.end().get()
+        record.Score = score
+        record.Strand = strand
+        record.Phase = phase
+        record.Attributes = attrs^
+
+    def to_record(self) raises ParseError -> GtfRecord:
+        var bounds = self.interval()
         return GtfRecord(
-            Seqid=BString(self._seqid),
-            Source=BString(self._source),
-            Type=BString(self._type),
-            Start=self.start,
-            End=self.end,
-            Score=self.score,
-            Strand=self.strand,
-            Phase=self.phase,
-            Attributes=parse_gtf_attributes(self._attributes),
+            BString(self.row.get_span(0)),
+            BString(self.row.get_span(1)),
+            BString(self.row.get_span(2)),
+            bounds.start().get(),
+            bounds.end().get(),
+            self.score(),
+            self.strand(),
+            self.phase(),
+            self._checked_attributes(),
         )
-
-
-# ---------------------------------------------------------------------------
-# GtfRecord — owned, storeable
-# ---------------------------------------------------------------------------
 
 
 @fieldwise_init
@@ -159,6 +226,19 @@ struct GtfRecord(Copyable, Movable, Writable):
     var Strand: Optional[GtfStrand]
     var Phase: Optional[UInt8]
     var Attributes: GtfAttributes
+
+    def __init__(out self):
+        self = Self(
+            BString(),
+            BString(),
+            BString(),
+            0,
+            0,
+            None,
+            None,
+            None,
+            GtfAttributes(BString(), BString()),
+        )
 
     @inline(.always)
     def seqid(ref self) -> String:

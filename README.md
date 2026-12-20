@@ -41,6 +41,22 @@ The reader detects gzip from the input bytes. The writer selects gzip for a `.gz
 
 Use checked reads for conversions. A malformed record raises an error and a healthy writer finishes the records already supplied. A readable gzip file can therefore contain only part of the input. Report success after the `with` block.
 
+## Read FASTA, FAI, BED, GFF3, GTF and delimited files
+
+Use `next_view()` to inspect selected fields and `view.validate()` to check the whole row. For independent records use `next_record()` or reuse storage with `read_into(record)`. Checked reads return an empty optional or false at clean EOF. Ordinary `.views()` and `.records()` loops stop after reporting a read error to stderr.
+
+```mojo
+from blazeseq import BedReader
+
+def main() raises:
+    var reader = BedReader[6]("peaks.bed.gz")
+    while case .some(row) = reader.next_view():
+        row.validate()
+        print(row.chrom(), row.chrom_start(), row.chrom_end())
+```
+
+BED defaults to three standard columns and preserves the rest as extras. For long FASTA sequences, use `next_header()` and `next_chunk()`. See the [migration guide](docs/site/src/content/docs/reading.md#other-readers), [runnable examples](examples/checked_readers.mojo) and [reader benchmarks](benchmark/readers/README.md).
+
 ## Choose a FASTQ access mode
 
 | Goal | Checked call | Ordinary iteration |

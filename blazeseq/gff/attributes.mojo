@@ -33,11 +33,7 @@ struct Gff3Attributes(Copyable, Movable, Sized, Writable):
     @inline(.always)
     def add_multi(mut self, var key: BString, var values: List[BString]):
         """Append a key with multiple values (GFF3 comma-separated)."""
-        var vals = List[BString]()
-        for i in range(len(values)):
-            vals.append(values[i].copy())
-        var t = (key.copy(), vals^)
-        self._pairs.append(t^)
+        self._pairs.append((key^, values^))
 
     def get(ref self, key: String) -> Optional[BString]:
         """Return first value for key, if any."""
@@ -104,19 +100,45 @@ struct Gff3Attributes(Copyable, Movable, Sized, Writable):
 
     def write_to[w: Writer](self, mut writer: w):
         """Emit attributes in GFF3 format: key=value;key=val1,val2."""
+        if not len(self._pairs):
+            writer.write(".")
         for i in range(len(self._pairs)):
             if i > 0:
                 writer.write(";")
-            var k = self._pairs[i][0].to_string()
-            writer.write(k)
+            _write_encoded(self._pairs[i][0], writer)
             writer.write("=")
             for j in range(len(self._pairs[i][1])):
                 if j > 0:
                     writer.write(",")
-                writer.write(self._pairs[i][1][j].to_string())
+                _write_encoded(self._pairs[i][1][j], writer)
 
 
 # ---------------------------------------------------------------------------
+def _write_encoded[w: Writer](value: BString, mut writer: w):
+    """Protect field and value delimiters when writing decoded bytes."""
+    var raw = value.as_span()
+    var start = 0
+    var digits = "0123456789ABCDEF"
+    for i in range(len(raw)):
+        var b = raw[i]
+        if (
+            b <= 32
+            or b == 37
+            or b == 38
+            or b == 44
+            or b == 59
+            or b == 61
+            or b == 127
+        ):
+            writer.write(StringSpan(unsafe_from_utf8=raw[start:i]))
+            var code = Array[Byte, 3](fill=37)
+            code[1] = digits.as_bytes()[Int(b) // 16]
+            code[2] = digits.as_bytes()[Int(b) % 16]
+            writer.write(StringSpan(unsafe_from_utf8=Span(code)))
+            start = i + 1
+    writer.write(StringSpan(unsafe_from_utf8=raw[start:]))
+
+
 # RFC 3986 percent-decode (GFF3)
 # ---------------------------------------------------------------------------
 
@@ -173,60 +195,54 @@ def percent_decode_to_bstring(span: Span[UInt8, _]) -> BString:
 # ---------------------------------------------------------------------------
 
 
-def parse_gff3_attributes(span: Span[UInt8, _]) raises -> Gff3Attributes:
-    """Parse GFF3 column 9: semicolon-separated key=value; multi-value: key=val1,val2.
+from blazeseq.features.attributes import (
+    AttributeIndex,
+    AttributeItems,
+    AttributeValues,
+    decode,
+)
+from blazeseq.errors import ParseContext, ParseError
+from blazeseq.io.fields import field_error
 
-    A literal '.' column means no attributes (GFF3 spec §2.2) and is treated as
-    an empty attribute set (Issue 7).
-    """
-    var attrs = Gff3Attributes()
-    if len(span) == 0:
-        return attrs^
-    # A single '.' byte (possibly with trailing whitespace) means no attributes
-    var dot_end = len(span)
-    while dot_end > 0 and (
-        span[dot_end - 1] == UInt8(10)
-        or span[dot_end - 1] == UInt8(13)
-        or span[dot_end - 1] == UInt8(ord(" "))
-    ):
-        dot_end -= 1
-    if dot_end == 1 and span[0] == UInt8(ord(".")):
-        return attrs^
-    var start: Int = 0
-    var n = len(span)
-    while start < n:
-        while start < n and (
-            span[start] == UInt8(ord(" ")) or span[start] == UInt8(ord(";"))
-        ):
-            start += 1
-        if start >= n:
-            break
-        var end = start
-        while end < n and span[end] != UInt8(ord(";")):
-            end += 1
-        var part = span[start:end]
-        start = end + 1
-        # part is "key=value" or "key=val1,val2"
-        var eq: Int = 0
-        while eq < len(part) and part[eq] != UInt8(ord("=")):
-            eq += 1
-        if eq >= len(part):
-            continue
-        var key_span = part[0:eq]
-        var value_span = part[eq + 1 : len(part)]
-        var key = percent_decode_to_bstring(key_span)
-        # Multi-value: split value on comma (each part percent-decoded)
-        var values = List[BString]()
-        var v_start: Int = 0
-        var v_n = len(value_span)
-        while v_start < v_n:
-            var v_end = v_start
-            while v_end < v_n and value_span[v_end] != UInt8(ord(",")):
-                v_end += 1
-            var one = value_span[v_start:v_end]
-            if len(one) > 0:
-                values.append(percent_decode_to_bstring(one))
-            v_start = v_end + 1
-        if len(values) > 0:
-            attrs.add_multi(key^, values^)
-    return attrs^
+
+@fieldwise_init
+struct Gff3AttributeView[O: ImmOrigin](Copyable, Movable):
+    """Attribute lookup only scans as far as the first matching value."""
+
+    var raw: Span[Byte, Self.O]
+    var ctx: ParseContext
+
+    def items(self) -> AttributeItems[Self.O, False]:
+        return {self.raw, self.ctx, 0}
+
+    def get_all(self, var key: String) -> AttributeValues[Self.O, False]:
+        return {self.items(), key^, self.raw[:0], 1}
+
+    def get(self, var key: String) raises ParseError -> Optional[BString]:
+        var values = self.get_all(key^)
+        return values.next_value()
+
+    def to_owned(self) raises ParseError -> AttributeIndex:
+        return AttributeIndex(self.items())
+
+    def _materialize(self) raises ParseError -> Gff3Attributes:
+        var cursor = self.items()
+
+        var result = Gff3Attributes()
+        while True:
+            var item = cursor._next_raw()
+            if not item:
+                return result^
+            var pair = item.take()
+            var raw = pair[1]
+            var values = List[BString]()
+            var start = 0
+            for i in range(len(raw) + 1):
+                if i == len(raw) or raw[i] == 44:
+                    values.append(decode[False](raw[start:i], self.ctx))
+                    start = i + 1
+            result.add_multi(decode[False](pair[0], self.ctx), values^)
+
+
+def parse_gff3_attributes(span: Span[Byte, _]) raises -> Gff3Attributes:
+    return Gff3AttributeView(span, ParseContext(0, 0, 0))._materialize()

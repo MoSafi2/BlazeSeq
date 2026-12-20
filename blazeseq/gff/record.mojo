@@ -12,8 +12,7 @@ from blazeseq.io.writers import Writer
 from blazeseq.features import Position, Interval
 from blazeseq.gff.attributes import (
     Gff3Attributes,
-    parse_gff3_attributes,
-    percent_decode_to_bstring,
+    _write_encoded,
 )
 
 
@@ -82,94 +81,145 @@ struct SequenceRegion(Copyable, Movable):
 # ---------------------------------------------------------------------------
 
 
-struct Gff3View[O: Origin](Movable):
-    """Zero-copy view over one GFF3 data line.
+from blazeseq.errors import ParseContext
+from blazeseq.io.fields import unsigned, field_error, feature_score
+from blazeseq.errors import ParseError
+from blazeseq.io.delimited import DelimitedView
+from blazeseq.gff.attributes import Gff3AttributeView
+from blazeseq.features.attributes import decode
 
-    Lifetime: valid only until the next parser read. Call `.to_record()` to own.
-    Coordinates are 1-based inclusive.
-    """
 
-    var _seqid: Span[UInt8, Self.O]
-    var _source: Span[UInt8, Self.O]
-    var _type: Span[UInt8, Self.O]
-    var start: UInt64
-    var end: UInt64
-    var score: Optional[Float64]
-    var strand: Optional[Gff3Strand]
-    var phase: Optional[UInt8]
-    var _attributes: Span[UInt8, Self.O]
+@fieldwise_init
+struct Gff3View[O: ImmOrigin](Copyable, Movable):
+    """Borrowed nine-column feature with checked field access."""
 
-    def __init__(
-        out self,
-        _seqid: Span[UInt8, Self.O],
-        _source: Span[UInt8, Self.O],
-        _type: Span[UInt8, Self.O],
-        start: UInt64,
-        end: UInt64,
-        score: Optional[Float64],
-        strand: Optional[Gff3Strand],
-        phase: Optional[UInt8],
-        _attributes: Span[UInt8, Self.O],
-    ):
-        self._seqid = _seqid
-        self._source = _source
-        self._type = _type
-        self.start = start
-        self.end = end
-        self.score = score
-        self.strand = strand
-        self.phase = phase
-        self._attributes = _attributes
+    var row: DelimitedView[Self.O, 9]
+    var strict: Bool
 
-    @inline(.always)
     def seqid(self) -> StringSpan[origin=Self.O]:
-        return StringSpan[origin=Self.O](unsafe_from_utf8=self._seqid)
+        return StringSpan[origin=Self.O](unsafe_from_utf8=self.row.get_span(0))
 
-    @inline(.always)
     def source(self) -> StringSpan[origin=Self.O]:
-        return StringSpan[origin=Self.O](unsafe_from_utf8=self._source)
+        return StringSpan[origin=Self.O](unsafe_from_utf8=self.row.get_span(1))
 
-    @inline(.always)
     def feature_type(self) -> StringSpan[origin=Self.O]:
-        return StringSpan[origin=Self.O](unsafe_from_utf8=self._type)
+        return StringSpan[origin=Self.O](unsafe_from_utf8=self.row.get_span(2))
 
-    @inline(.always)
-    def attributes_span(self) -> Span[UInt8, Self.O]:
-        return self._attributes
+    def attributes_span(self) -> Span[Byte, Self.O]:
+        return self.row.get_span(8)
 
-    def start_position(self) -> Position:
-        return Position(self.start, True)
+    def attributes(self) -> Gff3AttributeView[Self.O]:
+        return {self.attributes_span(), self.row.ctx}
 
-    def end_position(self) -> Position:
-        return Position(self.end, True)
+    def _coord(self, i: Int) raises ParseError -> UInt64:
+        var value = unsigned(self.row.get_span(i), self.row.ctx)
+        if value == 0:
+            raise field_error(self.row.ctx, "Coordinates must be >= 1")
+        return value
 
-    def interval(self) -> Interval:
-        return Interval(
-            Position(self.start, True),
-            Position(self.end, True),
-            True,
-        )
+    def start(self) raises ParseError -> UInt64:
+        return self._coord(3)
 
-    def to_record(self) raises -> Gff3Record:
-        """Materialize an owned Gff3Record by parsing attributes from column 9.
-        """
-        var attrs = parse_gff3_attributes(self._attributes)
+    def end(self) raises ParseError -> UInt64:
+        return self._coord(4)
+
+    def score(self) raises ParseError -> Optional[Float64]:
+        return feature_score(self.row.get_span(5), self.row.ctx)
+
+    def strand(self) raises ParseError -> Optional[Gff3Strand]:
+        var data = self.row.get_span(6)
+        if len(data) == 1:
+            if data[0] == 43:
+                return Gff3Strand.Plus
+            if data[0] == 45:
+                return Gff3Strand.Minus
+            if data[0] == 46:
+                return Gff3Strand.Unstranded
+            if data[0] == 63:
+                return Gff3Strand.Unknown
+        raise field_error(self.row.ctx, "Invalid strand")
+
+    def phase(self) raises ParseError -> Optional[Byte]:
+        var data = self.row.get_span(7)
+        if len(data) == 1:
+            if data[0] == 46:
+                if self.feature_type() == "CDS":
+                    raise field_error(self.row.ctx, "CDS requires phase")
+                return None
+            if 48 <= data[0] <= 50:
+                return data[0] - 48
+        raise field_error(self.row.ctx, "Invalid phase")
+
+    def start_position(self) raises ParseError -> Position:
+        return Position(self.start(), True)
+
+    def end_position(self) raises ParseError -> Position:
+        return Position(self.end(), True)
+
+    def interval(self) raises ParseError -> Interval:
+        var lo = self.start()
+        var hi = self.end()
+        if lo > hi:
+            raise field_error(self.row.ctx, "Start exceeds end")
+        return Interval(Position(lo, True), Position(hi, True), True)
+
+    def _required(self) raises ParseError:
+        if self.strict and (
+            not len(self.row.get_span(0))
+            or not len(self.row.get_span(1))
+            or not len(self.row.get_span(2))
+            or not len(self.row.get_span(8))
+        ):
+            raise field_error(self.row.ctx, "Missing required feature field")
+
+    def _checked_attributes(self) raises ParseError -> Gff3Attributes:
+        self._required()
+        var attrs = self.attributes()._materialize()
+
+        return attrs^
+
+    def validate(self) raises ParseError:
+        _ = self.interval()
+        _ = self.score()
+        _ = self.strand()
+        _ = self.phase()
+        self._required()
+        var cursor = self.attributes().items()
+        while cursor.next_item():
+            pass
+        _ = decode[False](self.row.get_span(0), self.row.ctx)
+
+    def replace(self, mut record: Gff3Record) raises ParseError:
+        var bounds = self.interval()
+        var score = self.score()
+        var strand = self.strand()
+        var phase = self.phase()
+        var attrs = self._checked_attributes()
+        record.Seqid = decode[False](self.row.get_span(0), self.row.ctx)
+        record.Source.clear()
+        record.Source.extend(self.row.get_span(1))
+        record.Type.clear()
+        record.Type.extend(self.row.get_span(2))
+        record.Start = bounds.start().get()
+        record.End = bounds.end().get()
+        record.Score = score
+        record.Strand = strand
+        record.Phase = phase
+        record.Attributes = attrs^
+
+    def to_record(self) raises ParseError -> Gff3Record:
+        var bounds = self.interval()
         return Gff3Record(
-            Seqid=percent_decode_to_bstring(self._seqid),
-            Source=BString(self._source),
-            Type=BString(self._type),
-            Start=self.start,
-            End=self.end,
-            Score=self.score,
-            Strand=self.strand,
-            Phase=self.phase,
-            Attributes=attrs^,
+            decode[False](self.row.get_span(0), self.row.ctx),
+            BString(self.row.get_span(1)),
+            BString(self.row.get_span(2)),
+            bounds.start().get(),
+            bounds.end().get(),
+            self.score(),
+            self.strand(),
+            self.phase(),
+            self._checked_attributes(),
         )
-
-
-# ---------------------------------------------------------------------------
-# Gff3Record — owned, storeable
-# ---------------------------------------------------------------------------
 
 
 @fieldwise_init
@@ -185,6 +235,19 @@ struct Gff3Record(Copyable, Movable, Writable):
     var Strand: Optional[Gff3Strand]
     var Phase: Optional[UInt8]
     var Attributes: Gff3Attributes
+
+    def __init__(out self):
+        self = Self(
+            BString(),
+            BString(),
+            BString(),
+            0,
+            0,
+            None,
+            None,
+            None,
+            Gff3Attributes(),
+        )
 
     @inline(.always)
     def seqid(ref self) -> String:
@@ -221,7 +284,7 @@ struct Gff3Record(Copyable, Movable, Writable):
 
     def write_to[w: Writer](self, mut writer: w):
         """Write one tab-delimited GFF3 line."""
-        writer.write(self.Seqid.to_string())
+        _write_encoded(self.Seqid, writer)
         writer.write("\t")
         writer.write(self.Source.to_string())
         writer.write("\t")
@@ -290,15 +353,7 @@ struct TargetAttribute(Copyable, Movable):
 def _parse_uint64_span(span: Span[UInt8, _]) raises -> UInt64:
     """Parse a span of ASCII decimal digits as UInt64. Raises on empty or invalid.
     """
-    if len(span) == 0:
-        raise Error("Target: empty integer field")
-    var result: UInt64 = 0
-    for i in range(len(span)):
-        var digit = span[i] - 48
-        if digit > 9:
-            raise Error("Target: invalid integer digit")
-        result = result * 10 + digit.cast[.uint64]()
-    return result
+    return unsigned(span, ParseContext(0, 0, 0))
 
 
 def parse_target_attribute(value: BString) raises -> TargetAttribute:

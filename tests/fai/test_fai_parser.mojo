@@ -20,7 +20,7 @@ def test_fasta_fai_unix() raises:
     var reader = MemoryReader(_bytes(data))
     var parser = FaiReader[MemoryReader](reader^)
 
-    var rec1 = parser.next_record()
+    var rec1 = parser.next_record().value().copy()
     assert_equal(rec1.name(), "one")
     assert_equal(rec1.length(), 66)
     assert_equal(rec1.offset(), 5)
@@ -28,7 +28,7 @@ def test_fasta_fai_unix() raises:
     assert_equal(rec1.line_width(), 31)
     assert_true(not rec1.qual_offset(), "FASTA FAI should have no qual offset")
 
-    var rec2 = parser.next_record()
+    var rec2 = parser.next_record().value().copy()
     assert_equal(rec2.name(), "two")
     assert_equal(rec2.length(), 28)
     assert_equal(rec2.offset(), 98)
@@ -43,14 +43,14 @@ def test_fasta_fai_windows() raises:
     var reader = MemoryReader(_bytes(data))
     var parser = FaiReader[MemoryReader](reader^)
 
-    var rec1 = parser.next_record()
+    var rec1 = parser.next_record().value().copy()
     assert_equal(rec1.name(), "one")
     assert_equal(rec1.length(), 66)
     assert_equal(rec1.offset(), 6)
     assert_equal(rec1.line_bases(), 30)
     assert_equal(rec1.line_width(), 32)
 
-    var rec2 = parser.next_record()
+    var rec2 = parser.next_record().value().copy()
     assert_equal(rec2.name(), "two")
     assert_equal(rec2.length(), 28)
     assert_equal(rec2.offset(), 103)
@@ -64,7 +64,7 @@ def test_fastq_fai_example() raises:
     var reader = MemoryReader(_bytes(data))
     var parser = FaiReader[MemoryReader](reader^)
 
-    var rec1 = parser.next_record()
+    var rec1 = parser.next_record().value().copy()
     assert_equal(rec1.name(), "fastq1")
     assert_equal(rec1.length(), 66)
     assert_equal(rec1.offset(), 8)
@@ -73,7 +73,7 @@ def test_fastq_fai_example() raises:
     assert_true(rec1.qual_offset().value())
     assert_equal(rec1.qual_offset().value(), 79)
 
-    var rec2 = parser.next_record()
+    var rec2 = parser.next_record().value().copy()
     assert_equal(rec2.name(), "fastq2")
     assert_equal(rec2.length(), 28)
     assert_equal(rec2.offset(), 156)
@@ -120,7 +120,7 @@ def test_iterator_over_records() raises:
     var reader = MemoryReader(_bytes(data))
     var parser = FaiReader[MemoryReader](reader^)
     var names = List[String]()
-    for rec in parser:
+    for rec in parser.records():
         names.append(rec.name())
     assert_equal(len(names), 3)
     assert_equal(names[0], "one")
@@ -135,7 +135,7 @@ def test_next_record_view_and_to_record() raises:
     var reader = MemoryReader(_bytes(data))
     var parser = FaiReader[MemoryReader](reader^)
 
-    var view1 = parser.next_view()
+    var view1 = parser.next_view().value().copy()
     assert_equal(String(view1.name()), "seq1")
     assert_equal(view1.length(), 100)
     assert_equal(view1.offset(), 0)
@@ -146,7 +146,7 @@ def test_next_record_view_and_to_record() raises:
     assert_equal(rec1.name(), "seq1")
     assert_equal(rec1.length(), 100)
 
-    var view2 = parser.next_view()
+    var view2 = parser.next_view().value().copy()
     assert_equal(String(view2.name()), "seq2")
     assert_equal(view2.length(), 200)
     assert_equal(view2.qual_offset().value(), 600)

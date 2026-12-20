@@ -32,7 +32,7 @@ def test_gtf_parse_one_record() raises:
     var reader = MemoryReader(data)
     var parser = GtfReader[MemoryReader](reader^)
     assert_true(parser.has_more())
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "1")
     assert_equal(rec.source(), "Ensembl")
     assert_equal(rec.feature_type(), "gene")
@@ -56,7 +56,7 @@ def test_gtf_skip_comment_lines() raises:
     var data = '# comment\n1\tx\tgene\t1\t100\t.\t-\t.\tgene_id "g1";\n'
     var reader = MemoryReader(data)
     var parser = GtfReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "1")
     assert_equal(rec.Start, 1)
     assert_equal(rec.End, 100)
@@ -72,14 +72,14 @@ def test_gtf_view_to_record() raises:
     )
     var reader = MemoryReader(data)
     var parser = GtfReader[MemoryReader](reader^)
-    var view = parser.next_view()
+    var view = parser.next_view().value().copy()
     assert_equal(String(view.seqid()), "chr1")
-    assert_equal(view.start, 100)
-    assert_equal(view.end, 200)
-    assert_true(view.score)
-    assert_equal(view.score.value(), 0.95)
-    assert_true(view.phase)
-    assert_equal(view.phase.value(), 0)
+    assert_equal(view.start(), 100)
+    assert_equal(view.end(), 200)
+    assert_true(view.score())
+    assert_equal(view.score().value(), 0.95)
+    assert_true(view.phase())
+    assert_equal(view.phase().value(), 0)
     var rec = view.to_record()
     assert_equal(rec.seqid(), "chr1")
     assert_equal(rec.get_attribute("gene_id").value().to_string(), "g1")
@@ -94,7 +94,7 @@ def test_gtf_mandatory_gene_transcript_id() raises:
     )
     var reader = MemoryReader(data)
     var parser = GtfReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.Attributes.gene_id.to_string(), "ENSG001")
     assert_equal(rec.Attributes.transcript_id.to_string(), "ENST001")
 
@@ -113,7 +113,7 @@ def test_gff3_parse_one_record() raises:
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
     assert_true(parser.has_more())
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "chr1")
     assert_equal(rec.source(), "source")
     assert_equal(rec.feature_type(), "gene")
@@ -136,7 +136,7 @@ def test_gff3_multi_value_attribute() raises:
     )
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     var parents = rec.Attributes.get_all("Parent")
     assert_equal(len(parents), 2)
     assert_equal(parents[0].to_string(), "tr1")
@@ -152,15 +152,10 @@ def test_gff3_stops_at_fasta() raises:
     )
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.get_attribute("ID").value().to_string(), "g1")
-    var count: Int = 1
-    try:
-        _ = parser.next_record()
-        count += 1
-    except:
-        pass
-    assert_equal(count, 1, "exactly one record before ##FASTA")
+    assert_true(not parser.next_record())
+    assert_true(not parser.next_view())
 
 
 def test_gff3_typed_attribute_accessors() raises:
@@ -171,7 +166,7 @@ def test_gff3_typed_attribute_accessors() raises:
     )
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.Attributes.id().value().to_string(), "ex1")
     assert_equal(rec.Attributes.name().value().to_string(), "MyExon")
     var parents = rec.Attributes.parent()
@@ -195,7 +190,7 @@ def test_parse_gtf_attributes() raises:
     )
     var reader = MemoryReader(data)
     var parser = GtfReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(len(rec.Attributes), 2)
     var gid = rec.get_attribute("gene_id")
     assert_true(gid)
@@ -213,7 +208,7 @@ def test_parse_gff3_attributes() raises:
     )
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(len(rec.Attributes), 3)
     assert_equal(rec.get_attribute("ID").value().to_string(), "ex1")
     assert_equal(rec.get_attribute("Name").value().to_string(), "Exon1")
@@ -230,7 +225,7 @@ def test_percent_decode() raises:
     )
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     var name_attr = rec.get_attribute("Name")
     assert_true(name_attr)
     assert_equal(name_attr.value().to_string(), "foo bar;")
@@ -246,7 +241,7 @@ def test_gff_interval() raises:
     var data = "chr1\t.\tgene\t10\t20\t.\t+\t.\tID=g1;\n"
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     var iv = rec.interval()
     assert_equal(iv.start().get(), 10)
     assert_equal(iv.end().get(), 20)
@@ -258,28 +253,26 @@ def test_gff_interval() raises:
 # ---------------------------------------------------------------------------
 
 
-def test_gff3_iter_propagates_parse_error() raises:
-    """A for-loop over records with a bad field count raises, not silently stops.
+def test_gff3_checked_parse_error() raises:
+    """A checked read with a bad field count raises, not silently stops.
     """
     var data = (  # 8 fields, not 9
         "##gff-version 3\nchr1\tsource\tgene\t1\t100\t.\t+\t.\n"
     )
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
-    var records = parser.records()
     with assert_raises(contains="field"):
-        _ = records.__next__()
+        _ = parser.next_record()
 
 
-def test_gtf_iter_propagates_parse_error() raises:
-    """A for-loop over GTF records with a bad field count raises, not silently stops.
+def test_gtf_checked_parse_error() raises:
+    """A checked GTF read with a bad field count raises, not silently stops.
     """
     var data = "chr1\tsource\tgene\t1\t100\t.\t+\n"  # 7 fields, not 9
     var reader = MemoryReader(data)
     var parser = GtfReader[MemoryReader](reader^)
-    var records = parser.records()
     with assert_raises(contains="field"):
-        _ = records.__next__()
+        _ = parser.next_record()
 
 
 def test_gff3_iter_stops_cleanly_at_eof() raises:
@@ -288,7 +281,7 @@ def test_gff3_iter_stops_cleanly_at_eof() raises:
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
     var count = 0
-    for _ in parser:
+    for _ in parser.records():
         count += 1
     assert_equal(count, 1)
 
@@ -331,7 +324,7 @@ def test_gff3_accepts_start_one() raises:
     var data = "##gff-version 3\nchr1\t.\tgene\t1\t100\t.\t.\t.\tID=g1;\n"
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.Start, 1)
 
 
@@ -373,7 +366,7 @@ def test_gtf_unquoted_attribute_value() raises:
     var data = 'chr1\t.\texon\t1\t100\t.\t+\t.\tgene_id "g1"; exon_number 3;\n'
     var reader = MemoryReader(data)
     var parser = GtfReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     var v = rec.get_attribute("exon_number")
     assert_true(v)
     assert_equal(v.value().to_string(), "3")
@@ -384,7 +377,7 @@ def test_gtf_unquoted_gene_id() raises:
     var data = "chr1\t.\tgene\t1\t100\t.\t+\t.\tgene_id ENSG001;\n"
     var reader = MemoryReader(data)
     var parser = GtfReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.Attributes.gene_id.to_string(), "ENSG001")
 
 
@@ -396,7 +389,7 @@ def test_gtf_mixed_quoted_and_unquoted() raises:
     )
     var reader = MemoryReader(data)
     var parser = GtfReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.Attributes.gene_id.to_string(), "ENSG001")
     assert_equal(rec.Attributes.transcript_id.to_string(), "ENST001")
     assert_equal(rec.get_attribute("exon_number").value().to_string(), "5")
@@ -414,7 +407,7 @@ def test_gtf_duplicate_key_get_all() raises:
     )
     var reader = MemoryReader(data)
     var parser = GtfReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     var tags = rec.get_all_attributes("tag")
     assert_equal(len(tags), 2)
     assert_equal(tags[0].to_string(), "v1")
@@ -428,7 +421,7 @@ def test_gtf_get_returns_first_value() raises:
     )
     var reader = MemoryReader(data)
     var parser = GtfReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.get_attribute("tag").value().to_string(), "v1")
 
 
@@ -440,7 +433,7 @@ def test_gtf_get_all_mandatory_ids() raises:
     )
     var reader = MemoryReader(data)
     var parser = GtfReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     var ids = rec.get_all_attributes("gene_id")
     assert_equal(len(ids), 1)
     assert_equal(ids[0].to_string(), "ENSG001")
@@ -458,7 +451,7 @@ def test_gtf_backslash_quote_in_value() raises:
     )
     var reader = MemoryReader(data)
     var parser = GtfReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.get_attribute("note").value().to_string(), 'it"s a test')
 
 
@@ -470,7 +463,7 @@ def test_gtf_no_backslash_unaffected() raises:
     )
     var reader = MemoryReader(data)
     var parser = GtfReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.Attributes.gene_id.to_string(), "ENSG001")
 
 
@@ -484,7 +477,7 @@ def test_gff3_version_3_accepted() raises:
     var data = "##gff-version 3\nchr1\t.\tgene\t1\t100\t.\t.\t.\tID=g1;\n"
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "chr1")
 
 
@@ -493,7 +486,7 @@ def test_gff3_version_3_1_accepted() raises:
     var data = "##gff-version 3.1\nchr1\t.\tgene\t1\t100\t.\t.\t.\tID=g1;\n"
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "chr1")
 
 
@@ -502,7 +495,7 @@ def test_gff3_version_3_1_26_accepted() raises:
     var data = "##gff-version 3.1.26\nchr1\t.\tgene\t1\t100\t.\t.\t.\tID=g1;\n"
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "chr1")
 
 
@@ -525,7 +518,7 @@ def test_gff3_version_trailing_whitespace() raises:
     var data = "##gff-version 3   \nchr1\t.\tgene\t1\t100\t.\t.\t.\tID=g1;\n"
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "chr1")
 
 
@@ -539,7 +532,7 @@ def test_gff3_dot_attributes_column() raises:
     var data = "chr1\t.\tgene\t1\t100\t.\t.\t.\t.\n"
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(len(rec.Attributes), 0)
     assert_true(not rec.get_attribute("ID"))
 
@@ -556,7 +549,7 @@ def test_gff3_seqid_percent_decoded() raises:
     )
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "chr1/patch")
 
 
@@ -565,7 +558,7 @@ def test_gff3_seqid_no_percent_unchanged() raises:
     var data = "##gff-version 3\nchr1\t.\tgene\t1\t100\t.\t.\t.\tID=g1;\n"
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "chr1")
 
 
@@ -593,7 +586,7 @@ def test_gtf_missing_gene_id_lenient() raises:
     var data = 'chr1\t.\tgene\t1\t100\t.\t+\t.\ttranscript_id "ENST001";\n'
     var reader = MemoryReader(data)
     var parser = GtfReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.Attributes.gene_id.to_string(), "")
 
 
@@ -641,7 +634,7 @@ def test_gff3_triple_hash_is_skipped() raises:
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
     var count = 0
-    for _ in parser:
+    for _ in parser.records():
         count += 1
     assert_equal(count, 2)
 
@@ -654,8 +647,8 @@ def test_gff3_triple_hash_between_records() raises:
     )
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
-    var r1 = parser.next_record()
-    var r2 = parser.next_record()
+    var r1 = parser.next_record().value().copy()
+    var r2 = parser.next_record().value().copy()
     assert_equal(r1.get_attribute("ID").value().to_string(), "g1")
     assert_equal(r2.get_attribute("ID").value().to_string(), "g2")
     assert_true(not parser.has_more())
@@ -672,5 +665,5 @@ def test_checked_annotation_records() raises:
     var b = Gff3Reader[MemoryReader](MemoryReader(gff))
     var output = List[Byte]()
     with open_writer(output) as writer:
-        writer.write(a.next_record(), b.next_record())
+        writer.write(a.next_record().value(), b.next_record().value())
     assert_equal(output, List((gtf + gff).as_bytes()))

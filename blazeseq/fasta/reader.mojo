@@ -1,230 +1,289 @@
-from blazeseq.errors import _report_diagnostic
-from blazeseq.fasta.record import FastaRecord
-from blazeseq.io.buffered import EOFError, LineIterator
-from blazeseq.io.readers import Reader
-from blazeseq.CONSTS import EOF
-from blazeseq.utils import _strip_spaces, _check_ascii
-from blazeseq.errors import (
-    FastxErrorCode,
-    ParseContext,
-    format_validation_error_from_code,
-    raise_parse_error,
-    raise_validation_error,
-)
-from blazeseq.byte_string import BString
-from std.collections import List
-from std.collections.string import StringSpan, String
+from blazeseq.errors import ParseContext, ParseError, _report_diagnostic
+from blazeseq.io.fields import field_error
+from blazeseq.io.readers import Reader, FileReader
+from blazeseq.io.compression import GzipReader
+from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
+
+from blazeseq.errors import FastxErrorCode
+from blazeseq.utils import _check_ascii, _strip_spaces, memchr
+from blazeseq.fasta.record import FastaRecord, FastaView
+from blazeseq.io.buffered import LineIterator
+from std.collections.string import StringSpan
 
 
-# Fix #8: Named constant with explicit value documented for clarity.
-comptime FASTA_HEADER_BYTE: Byte = 62  # ord('>')
-
-
-struct Validator(Copyable):
-    """Validator for FASTA records; enforces 7-bit ASCII on id and sequence."""
-
-    def __init__(out self):
-        pass
-
-    @inline(.always)
-    def _validate(
-        self, id_bytes: BString, seq_bytes: BString
-    ) -> FastxErrorCode:
-        var code = _check_ascii(id_bytes.as_span())
-        if code != FastxErrorCode.OK:
-            return code
-        return _check_ascii(seq_bytes.as_span())
-
-    def validate(
-        self,
-        id_bytes: BString,
-        seq_bytes: BString,
-        ctx: ParseContext,
-    ) raises:
-        var code = self._validate(id_bytes, seq_bytes)
-        if code != FastxErrorCode.OK:
-            raise_validation_error(ctx, code.message(), "", "")
-
-
-struct FastaReader[R: Reader, check_ascii: Bool = False](Movable):
-    """Streaming FASTA parser over a `Reader`.
-
-    Multi-line FASTA sequences are normalised so that all line breaks within
-    the sequence body are stripped, producing a single contiguous sequence
-    string per record.
-
-    API:
-        - `next_record()` → `FastaRecord`   (raises EOFError when exhausted)
-        - `for rec in parser:`              (standard iteration, propagates
-                                             parse errors — see note on
-                                             _FastaReaderRecordIter)
+struct FastaReader[
+    R: Reader = GzipReader[FileReader],
+    check_ascii: Bool = False,
+    strict: Bool = False,
+](Movable):
+    """Read contiguous sequences or consume the current sequence one chunk at a time.
     """
-
-    # Iterator type alias for `for rec in parser` loops.
-    # Only the origin is relevant here; avoid parameter inference
-    # where one parameter depends on another to satisfy 26.2 rules.
-    comptime IteratorType[origin: MutOrigin] = _FastaReaderRecordIter[
-        Self.R, Self.check_ascii, origin
-    ]
 
     var lines: LineIterator[Self.R]
-    var _record_number: Int  # 1-based record count
-    var _pending_ids: List[BString]
-    var _last_seq_size: UInt32  # tracks previous sequence size for optimistic pre-allocation
-    var validator: Validator
-
-    def __init__(out self, var reader: Self.R) raises:
-        self.lines = LineIterator(reader^)
-        self._record_number = 0
-        self._pending_ids = List[BString]()
-        self._last_seq_size = 0
-        self.validator = Validator()
-
-    # ------------------------------------------------------------------ #
-    # Public accessors                                                     #
-    # ------------------------------------------------------------------ #
-
-    @inline(.always)
-    def has_more(self) -> Bool:
-        """Return True if there may be more records to read."""
-        return len(self._pending_ids) > 0 or self.lines.has_more()
-
-    @inline(.always)
-    def _parse_context(ref self) -> ParseContext:
-        return ParseContext(
-            self._record_number,
-            self.lines.get_line_number(),
-            self.lines.get_file_position(),
-        )
-
-    @inline(.always)
-    def get_buffer_position(ref self) -> Int:
-        """Return the current buffer position."""
-        return self.lines.buffer_position()
-
-    # ------------------------------------------------------------------ #
-    # Public record API                                                    #
-    # ------------------------------------------------------------------ #
-
-    def next_record(mut self) raises -> FastaRecord:
-        """Return the next FASTA record as an owned FastaRecord.
-
-        Raises EOFError when no more records are available.
-        Raises Error   on malformed input (empty sequence, missing '>').
-        """
-        if not self.has_more():
-            raise EOFError()
-
-        var id_str = self._read_header_line()
-        var seq_buf = BString()
-        if self._last_seq_size > 0:
-            seq_buf.reserve(self._last_seq_size)
-        var seq_start_line = self.lines.get_line_number() + 1
-
-        while True:
-            try:
-                var line = _strip_spaces(self.lines.next_line())
-                if len(line) > 0 and line[0] == FASTA_HEADER_BYTE:
-                    # Next record's header; store for next next_record().
-                    var id_span = _strip_spaces(line[1:])
-                    self._pending_ids.append(BString(id_span))
-                    break
-                # Sequence line: append (line has no newline from LineIterator).
-                seq_buf.extend(line)
-            except e:
-                if String(e) == String(EOFError()) or String(e).startswith(EOF):
-                    break
-                raise e^
-
-        self._last_seq_size = seq_buf.size
-        if len(seq_buf) == 0:
-            raise_parse_error(
-                ParseContext(
-                    self._record_number + 1,
-                    seq_start_line,
-                    self.lines.get_file_position(),
-                ),
-                "FASTA record has empty sequence",
-            )
-
-        comptime if Self.check_ascii:
-            self.validator.validate(id_str, seq_buf, self._parse_context())
-
-        self._record_number += 1
-        return FastaRecord(id_str^, seq_buf^)
-
-    def records(mut self) -> Self.IteratorType[origin_of(self)]:
-        return {Pointer(to=self)}
-
-    # ------------------------------------------------------------------ #
-    # Internal helpers                                                     #
-    # ------------------------------------------------------------------ #
-
-    def _read_header_line(mut self) raises -> BString:
-        """Return the next header id (after '>'), or raise EOFError/ParseError.
-
-        Uses _pending_ids if non-empty; otherwise reads lines until a non-blank
-        line starting with '>' and returns its trimmed id. The returned id is owned.
-        """
-        if len(self._pending_ids) > 0:
-            return self._pending_ids.pop()
-
-        while True:
-            var line = self.lines.next_line()
-            var trimmed = _strip_spaces(line)
-            if len(trimmed) == 0:
-                continue
-            if trimmed[0] != FASTA_HEADER_BYTE:
-                raise_parse_error(
-                    self._parse_context(),
-                    "FASTA: sequence id line does not start with '>'",
-                )
-            # Id is text after '>', trimmed of leading/trailing whitespace.
-            var id_span = _strip_spaces(trimmed[1:])
-            return BString(id_span)
-
-    def __iter__(mut self) -> Self.IteratorType[origin_of(self)]:
-        return self.records()
-
-
-struct _FastaReaderRecordIter[R: Reader, cfg: Bool, origin: MutOrigin](
-    Iterator
-):
-    """Iterator returned by `for rec in parser`.
-
-    Fix #5: Parse errors are now re-raised rather than printed-and-swallowed,
-    so callers can distinguish a clean EOF from a malformed record.
-
-    Fix #11: __has_next__ delegates to parser.has_more() rather than
-    unconditionally returning True.
-    """
-
-    comptime Element = FastaRecord
-
-    var _src: Pointer[FastaReader[Self.R, Self.cfg], Self.origin]
+    var scratch: List[Byte]
+    var number: Int
+    var active: Bool
+    var at_start: Bool
+    var pending_cr: Bool
+    var seen: Bool
+    var failed: Bool
+    var limit: Int
 
     def __init__(
         out self,
-        src: Pointer[FastaReader[Self.R, Self.cfg], Self.origin],
-    ):
-        self._src = src
+        var reader: Self.R,
+        *,
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = MAX_CAPACITY,
+    ) raises:
+        if (
+            capacity <= 0
+            or max_capacity < capacity
+            or max_capacity > MAX_CAPACITY
+        ):
+            raise Error("Invalid FASTA buffer capacity")
+        self.lines = LineIterator(reader^, capacity, True, max_capacity)
+        self.scratch = List[Byte]()
+        self.pending_cr = False
+        self.number = 0
+        self.active = False
+        self.at_start = True
+        self.seen = False
+        self.failed = False
+        self.limit = max_capacity
 
-    def __iter__(ref self) -> Self:
-        return Self(self._src)
+    def __init__(
+        out self: FastaReader[
+            GzipReader[FileReader], Self.check_ascii, Self.strict
+        ],
+        path: String,
+        *,
+        threads: Int = 1,
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = MAX_CAPACITY,
+    ) raises:
+        self = type_of(self)(
+            GzipReader[FileReader](path, threads=threads),
+            capacity=capacity,
+            max_capacity=max_capacity,
+        )
 
-    # Fix #11: Reflect actual parser state.
+    def has_more(self) -> Bool:
+        return not self.failed and (self.active or self.lines.has_more())
+
+    def _error(self, message: String) -> ParseError:
+        return ParseError(
+            message,
+            self.number if self.active else self.number + 1,
+            self.lines.get_line_number() + 1,
+            Int64(self.lines.stream_position()),
+        )
+
+    def next_header(
+        mut self,
+    ) raises ParseError -> Optional[
+        StringSpan[origin=ImmOrigin(type_of(Span(self.scratch)).origin)]
+    ]:
+        """Begin a record. Consume chunks through None or call skip_sequence."""
+        if self.failed:
+            raise self._error("Input previously failed")
+        if self.active:
+            raise self._error(
+                "Finish the current sequence or call skip_sequence()"
+            )
+        self.failed = True
+        while True:
+            var ctx = ParseContext(
+                self.number + 1,
+                self.lines.get_line_number() + 1,
+                Int64(self.lines.stream_position()),
+            )
+            try:
+                var data = self.lines.read_line()
+                if not data:
+                    self.failed = False
+                    return None
+                var line = _strip_spaces(data.take())
+                if not len(line):
+                    continue
+                if line[0] != 62:
+                    raise Error(
+                        "FASTA: sequence id line does not start with '>'"
+                    )
+                var header = _strip_spaces(line[1:])
+                comptime if Self.strict:
+                    if not len(header) or line[1] <= 32:
+                        raise Error("Missing FASTA identifier")
+                comptime if Self.check_ascii or Self.strict:
+                    if _check_ascii(header) != FastxErrorCode.OK:
+                        raise Error("Non ASCII letters found")
+                self.scratch.clear()
+                self.scratch.extend(header)
+                self.active = True
+                self.at_start = True
+                self.seen = False
+                self.number += 1
+                self.failed = False
+                return StringSpan(unsafe_from_utf8=Span(self.scratch))
+            except err:
+                raise field_error(ctx, String(err))
+
+    def next_chunk(
+        mut self,
+    ) raises ParseError -> Optional[type_of(self.lines.buffer.view())]:
+        """Borrow sequence bytes up to the next line ending or buffer boundary.
+        """
+        if self.failed:
+            raise self._error("Input previously failed")
+        if not self.active:
+            raise self._error(
+                "Call next_header() before reading sequence chunks"
+            )
+        self.failed = True
+        while True:
+            if not len(self.lines.buffer) and not self.lines.buffer.is_eof():
+                try:
+                    _ = self.lines.buffer.compact_and_fill()
+                except err:
+                    raise self._error(String(err))
+            var raw = self.lines.buffer.view()
+            if self.pending_cr:
+                self.pending_cr = False
+                if not len(raw) or raw[0] != 10:
+                    comptime if Self.strict:
+                        raise self._error(
+                            "Unexpected carriage return in FASTA sequence"
+                        )
+                    else:
+                        self.seen = True
+                        self.failed = False
+                        # The literal outlives every possible buffer borrow.
+                        comptime O = type_of(self.lines.buffer.view()).origin
+                        return Span[Byte, O](
+                            unsafe_ptr="\r".as_bytes()
+                            .unsafe_ptr()
+                            .unsafe_origin_cast[O](),
+                            length=1,
+                        )
+            if not len(raw) or (self.at_start and raw[0] == 62):
+                if not self.seen:
+                    raise self._error("FASTA record has empty sequence")
+                self.active = False
+                self.failed = False
+                return None
+            var lf = memchr(haystack=raw, chr=10)
+            var n = lf if lf >= 0 else len(raw)
+            var end = n
+            if end and raw[end - 1] == 13:
+                self.pending_cr = lf < 0
+                end -= 1
+            comptime if Self.check_ascii or Self.strict:
+                if _check_ascii(raw[:end]) != FastxErrorCode.OK:
+                    raise self._error("Non ASCII letters found")
+            comptime if Self.strict:
+                for b in raw[:end]:
+                    if b <= 32 or b == 127:
+                        raise self._error(
+                            "Invalid whitespace or control byte in FASTA"
+                            " sequence"
+                        )
+            self.at_start = lf >= 0
+            if self.at_start:
+                self.lines._current_line_number += 1
+            var chunk = self.lines.buffer.take(n + Int(self.at_start))[:end]
+            if len(chunk):
+                self.seen = True
+                self.failed = False
+                return chunk
+
+    def skip_sequence(mut self) raises ParseError:
+        """Consume unread sequence bytes without storing them."""
+        while self.next_chunk():
+            pass
+
+    def next_view(
+        mut self,
+    ) raises ParseError -> Optional[
+        FastaView[ImmOrigin(type_of(Span(self.scratch)).origin)]
+    ]:
+        if not self.next_header():
+            return None
+        var split = len(self.scratch)
+        while case .some(chunk) = self.next_chunk():
+            if len(chunk) > self.limit - (len(self.scratch) - split):
+                self.failed = True
+                raise self._error(
+                    "FASTA sequence exceeds max_capacity. Use next_chunk() for"
+                    " streaming"
+                )
+            self.scratch.extend(chunk)
+        var raw = Span(self.scratch)
+        return FastaView(
+            StringSpan(unsafe_from_utf8=raw[:split]),
+            StringSpan(unsafe_from_utf8=raw[split:]),
+        )
+
+    def next_record(mut self) raises ParseError -> Optional[FastaRecord]:
+        if case .some(row) = self.next_view():
+            return row.to_record()
+        return None
+
+    def read_into(mut self, mut record: FastaRecord) raises ParseError -> Bool:
+        if case .some(row) = self.next_view():
+            row.replace(record)
+            return True
+        return False
+
+    def views(
+        mut self,
+    ) -> _FastaViews[Self.R, Self.check_ascii, Self.strict, origin_of(self)]:
+        return _FastaViews(Pointer(to=self))
+
+    def records(
+        mut self,
+    ) -> _FastaRecords[Self.R, Self.check_ascii, Self.strict, origin_of(self)]:
+        return _FastaRecords(Pointer(to=self))
+
+
+@fieldwise_init
+struct _FastaViews[R: Reader, check_ascii: Bool, strict: Bool, o: MutOrigin](
+    Movable
+):
+    var src: Pointer[FastaReader[Self.R, Self.check_ascii, Self.strict], Self.o]
+
+    def __iter__(var self) -> Self:
+        return self^
+
     @inline(.always)
-    def __has_next__(self) -> Bool:
-        return self._src[].has_more()
-
-    @inline(.always)
-    def __next__(mut self) raises StopIteration -> Self.Element:
+    def __next__(
+        mut self,
+    ) raises StopIteration -> FastaView[
+        ImmOrigin(type_of(Span(self.src[].scratch)).origin)
+    ]:
         try:
-            return self._src[].next_record()
-        except e:
-            var msg = String(e)
-            if msg == EOF or msg.startswith(EOF):
-                raise StopIteration()
-            else:
-                _report_diagnostic(msg)
-                raise StopIteration()
+            var data = self.src[].next_view()
+            if data:
+                return data.take()
+        except err:
+            _report_diagnostic(err)
+        raise StopIteration()
+
+
+@fieldwise_init
+struct _FastaRecords[R: Reader, check_ascii: Bool, strict: Bool, o: MutOrigin](
+    Movable
+):
+    var src: Pointer[FastaReader[Self.R, Self.check_ascii, Self.strict], Self.o]
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    @inline(.always)
+    def __next__(mut self) raises StopIteration -> FastaRecord:
+        try:
+            var data = self.src[].next_record()
+            if data:
+                return data.take()
+        except err:
+            _report_diagnostic(err)
+        raise StopIteration()

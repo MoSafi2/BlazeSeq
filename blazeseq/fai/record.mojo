@@ -3,89 +3,84 @@ from blazeseq.byte_string import BString
 from blazeseq.io.writers import Writer
 
 
-# ---------------------------------------------------------------------------
-# FaiView — zero-unsafe_alloc, NOT to be stored
-# ---------------------------------------------------------------------------
+from blazeseq.io.delimited import DelimitedView
+from blazeseq.io.fields import field_error, unsigned
+from blazeseq.errors import ParseError
 
 
-# TODO: Add TrivialRegisterPassable when Optional has conditional conformance
-struct FaiView[O: Origin](Movable, Sized):
-    """Zero-copy view over one FAI index row in the parser's buffer.
+@fieldwise_init
+struct FaiView[O: ImmOrigin](Copyable, Movable):
+    """Borrowed index entry. Numeric access checks the signed 64-bit range."""
 
-    Lifetime: Valid only until the next parser read. Do not store in
-    collections; call `.to_record()` to get an owned `FaiRecord` when the
-    record must outlive the current iteration step.
-    """
+    var row: DelimitedView[Self.O, 6]
+    var strict: Bool
 
-    var _name: Span[UInt8, Self.O]
-    var _length: Int64
-    var _offset: Int64
-    var _line_bases: Int64
-    var _line_width: Int64
-    var _qual_offset: Optional[Int64]
-
-    def __init__(
-        out self,
-        _name: Span[UInt8, Self.O],
-        _length: Int64,
-        _offset: Int64,
-        _line_bases: Int64,
-        _line_width: Int64,
-        _qual_offset: Optional[Int64],
-    ):
-        self._name = _name
-        self._length = _length
-        self._offset = _offset
-        self._line_bases = _line_bases
-        self._line_width = _line_width
-        self._qual_offset = _qual_offset
+    def name(self) raises ParseError -> StringSpan[origin=Self.O]:
+        var raw = self.row.get_span(0)
+        if not len(raw):
+            raise field_error(self.row.ctx, "Missing FAI name")
+        if self.strict:
+            for b in raw:
+                if b <= 32:
+                    raise field_error(self.row.ctx, "Whitespace in FAI name")
+        return StringSpan[origin=Self.O](unsafe_from_utf8=raw)
 
     @inline(.always)
-    def name(self) -> StringSpan[origin=Self.O]:
-        """Return the sequence name (valid only while view is valid)."""
-        return StringSpan[origin=Self.O](unsafe_from_utf8=self._name)
-
-    @inline(.always)
-    def length(self) -> Int64:
-        return self._length
-
-    @inline(.always)
-    def offset(self) -> Int64:
-        return self._offset
-
-    @inline(.always)
-    def line_bases(self) -> Int64:
-        return self._line_bases
-
-    @inline(.always)
-    def line_width(self) -> Int64:
-        return self._line_width
-
-    @inline(.always)
-    def qual_offset(self) -> Optional[Int64]:
-        return self._qual_offset
-
-    @inline(.always)
-    def __len__(self) -> Int:
-        """Return the reference length as an Int."""
-        return Int(self._length)
-
-    def to_record(self) -> FaiRecord:
-        """Materialize an owned `FaiRecord`. Call when the record must outlive the view.
-        """
-        return FaiRecord(
-            Name=BString(self._name),
-            Length=self._length,
-            Offset=self._offset,
-            LineBases=self._line_bases,
-            LineWidth=self._line_width,
-            QualOffset=self._qual_offset,
+    def _number(self, i: Int) raises ParseError -> Int64:
+        return Int64(
+            unsigned[9223372036854775807](self.row.get_span(i), self.row.ctx)
         )
 
+    def length(self) raises ParseError -> Int64:
+        return self._number(1)
 
-# ---------------------------------------------------------------------------
-# FaiRecord — owned, storeable
-# ---------------------------------------------------------------------------
+    def offset(self) raises ParseError -> Int64:
+        return self._number(2)
+
+    def line_bases(self) raises ParseError -> Int64:
+        return self._number(3)
+
+    def line_width(self) raises ParseError -> Int64:
+        return self._number(4)
+
+    def qual_offset(self) raises ParseError -> Optional[Int64]:
+        if len(self.row) == 6:
+            return self._number(5)
+        return None
+
+    def _values(
+        self,
+    ) raises ParseError -> Tuple[Int64, Int64, Int64, Int64, Optional[Int64]]:
+        _ = self.name()
+        var n = self.length()
+        var bases = self.line_bases()
+        var width = self.line_width()
+        if (
+            (n > 0 and not bases)
+            or width < bases
+            or (self.strict and (not bases or not width))
+        ):
+            raise field_error(self.row.ctx, "Invalid FAI line geometry")
+        return n, self.offset(), bases, width, self.qual_offset()
+
+    def validate(self) raises ParseError:
+        _ = self._values()
+
+    def replace(self, mut record: FaiRecord) raises ParseError:
+        var (n, offset, bases, width, qual) = self._values()
+        record.Name.clear()
+        record.Name.extend(self.row.get_span(0))
+        record.Length = n
+        record.Offset = offset
+        record.LineBases = bases
+        record.LineWidth = width
+        record.QualOffset = qual
+
+    def to_record(self) raises ParseError -> FaiRecord:
+        var (n, offset, bases, width, qual) = self._values()
+        return FaiRecord(
+            BString(self.row.get_span(0)), n, offset, bases, width, qual
+        )
 
 
 @fieldwise_init
@@ -108,6 +103,9 @@ struct FaiRecord(Copyable, Movable, Sized, Writable):
     var LineBases: Int64
     var LineWidth: Int64
     var QualOffset: Optional[Int64]
+
+    def __init__(out self):
+        self = Self(BString(), 0, 0, 0, 0, None)
 
     @inline(.always)
     def name(ref[_] self) -> String:

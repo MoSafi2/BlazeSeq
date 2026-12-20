@@ -17,7 +17,7 @@ def _parse_fasta_file(path: String) raises -> List[FastaRecord]:
     var reader = FileReader(Path(path))
     var parser = FastaReader[FileReader](reader^)
     var records = List[FastaRecord]()
-    for rec in parser:
+    for rec in parser.records():
         records.append(rec.copy())
     return records^
 

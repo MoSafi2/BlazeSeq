@@ -1,5 +1,5 @@
 ---
-title: Read FASTQ
+title: Read sequencing files
 description: Choose a record lifetime and handle parsing failures.
 ---
 
@@ -7,7 +7,7 @@ description: Choose a record lifetime and handle parsing failures.
 | --- | --- | --- |
 | Inspect fields before advancing | `reader.next_view()` | `reader.views()` |
 | Keep an independent record | `reader.next_record()` | `reader.records()` |
-| Process a group of reads | `reader.next_batch(4096)` | `reader.batches()` |
+| Process a group of FASTQ reads | `reader.next_batch(4096)` | `reader.batches()` |
 | Reuse an existing record or batch | `reader.read_into(value)` | Use a `while` loop |
 
 Checked calls raise on failure. Ordinary single-reader loops write a diagnostic to standard error and stop.
@@ -121,3 +121,88 @@ mate uses one share when the other mate can run in parallel.
 
 Python exposes the same single-reader setting through
 `blazeseq.reader(path, threads=1)` and raises exceptions on malformed records.
+
+## Other readers
+
+FASTA, FAI, BED, GFF3, GTF and delimited files share the checked single-record
+API. Replace bare iteration with `.views()` or `.records()`. Replace
+`read_view()`, direct `__next__()` calls and EOF exceptions with a checked loop.
+
+```mojo
+from blazeseq import BedReader
+
+def main() raises:
+    var reader = BedReader[6]("peaks.bed.gz")
+    while case .some(row) = reader.next_view():
+        print(row.chrom(), row.chrom_end())
+        row.validate()
+```
+
+Paths detect gzip from bytes and accept `threads`, `capacity` and
+`max_capacity`. Injected readers supply the bytes as given. Wrap compressed
+sources in `GzipReader`. Opening can fail before the first read.
+
+- `next_view()` checks row structure. Numeric conversions and annotation parsing happen when requested. A scan that reads only chromosome names can succeed even when a score is invalid.
+- `validate()` checks every standard field and cross-field constraint. `to_record()` validates and copies a view into independent storage. Use the view and all derived spans before advancing. Calling `.copy()` on a view copies the borrow.
+- `next_record()` validates and returns an owned record. Both checked reads return `None` at clean EOF. `read_into(record)` returns true on replacement and false at EOF. The previous record survives EOF or failure. Nested attributes and block lists can still allocate.
+- A checked read failure raises `ParseError` and ends normal reading. An accessor error belongs to the current view. An ordinary loop prints a diagnostic to stderr and stops on a fetch failure. It can leave partial results. Errors inside the loop body propagate to the caller. Use checked reads for conversions and integrity checks.
+
+### Choose the format
+
+| Input | Migration | Behavior |
+| --- | --- | --- |
+| Delimited | `DelimitedReader("table.csv", delimiter=44, has_header=True)` | Use `header()` for the owned header. This is unquoted single-byte splitting. Blank lines are skipped. Empty fields, trailing separators and columns beyond inline capacity survive conversion. |
+| FAI | `var index = FaiReader("ref.fa.fai")` then `var entries = index.collect()` | Five columns for FASTA or six with a quality offset. Accessors such as `length()` check signed 64-bit bounds. Full checks include nonempty names and line geometry. |
+| BED | `BedReader("sites.bed")` or `BedReader[12]("genes.bed")` | Select 3–9 or 12 standard columns at compile time. The default reads BED3. Use `extra(0)` for the first opaque extra. BED6+4 uses `BedReader[6]`. Coordinates are zero-based and half-open. Empty intervals have no closed extent. |
+| GFF3 | `Gff3Reader("genes.gff3")` then `row.attributes().get("ID")` | Nine columns. Version and sequence-region directives are consumed as metadata. `sequence_regions()` exposes regions seen so far. A standalone `##FASTA` or a sequence header ends feature reads permanently. CDS requires phase 0, 1 or 2. |
+| GTF | `GtfReader("genes.gtf")` then `row.attributes().get_all("tag")` | Nine columns. Gene records can omit transcript IDs. Repeated tags, quoted semicolons, escaped characters and unquoted values are supported. |
+| FASTA | `FastaReader("ref.fa")` then `row.definition()` | `id()` includes the description. `definition()` splits at whitespace. Contiguous sequences use reusable storage and omit line endings. Ambiguous bases and protein symbols are accepted. |
+
+BED and delimited inputs require the same total width as the header or first
+data row. Use `BedReader[6, flexible=True]` or `DelimitedReader[flexible=True]`
+for varying widths. A BED6 row still needs six columns. Tabs preserve spaces
+inside a BED name. Rows without tabs can use spaces as separators.
+
+Both annotation formats use one-based inclusive coordinates. Attribute
+`get()` stops at the first matching value. A malformed suffix can remain
+unread. Use `get_all(key).next_value()` or `items().next_item()` on a mutable
+cursor for checked traversal. Ordinary cursor loops have the same diagnostic
+behavior as reader loops. GFF3 splits lists before decoding percent escapes.
+`items()` yields each key and its decoded field value. Use `get_all()` for
+individual list values. `attributes().to_owned()` checks the whole column and builds an
+independent `AttributeIndex` for repeated `get()` and `get_all()` calls.
+
+### Strict profiles
+
+Use the compile-time `strict=True` option for additional local checks.
+GFF3 requires an initial version 3 directive and rejects repeated versions.
+GTF requires nonempty gene and transcript IDs on every feature, including
+genes. Both reject empty required text fields. FAI rejects whitespace in names
+and zero line geometry. BED checks printable chromosome names. FASTA checks
+identifiers, ASCII and sequence whitespace. `check_ascii=True` selects just
+the FASTA ASCII check. These profiles do not check reference consistency,
+feature graphs or biological alphabets.
+
+### Stream FASTA sequences
+
+```mojo
+from blazeseq import FastaReader
+
+def main() raises:
+    var reader = FastaReader("genome.fa.gz", capacity=65536, max_capacity=65536)
+    while case .some(header) = reader.next_header():
+        if header == "skip":
+            reader.skip_sequence()
+            continue
+        print(header)
+        var size = 0
+        while case .some(chunk) = reader.next_chunk():
+            size += len(chunk)
+        print(size)
+```
+
+Consume chunks through `None` or call `skip_sequence()` before advancing.
+A premature advance raises and leaves the unread sequence available.
+Skipping still checks input errors. The header must fit the configured line
+limit. Streaming handles unwrapped sequences longer than that limit.
+Contiguous reads require the entire sequence to fit `max_capacity`.
