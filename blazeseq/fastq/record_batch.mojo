@@ -16,6 +16,7 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
     var _id_ends: Store[Int64]
     var _ends: Store[Int64]
     var _quality_offset: Byte
+    var _is_solexa: Bool
 
     def __init__(
         out self,
@@ -37,6 +38,7 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         self._id_ends = Store[Int64](capacity)
         self._ends = Store[Int64](capacity)
         self._quality_offset = quality_offset
+        self._is_solexa = False
 
     def __init__(out self, records: List[FastqRecord]) raises:
         if not len(records):
@@ -72,6 +74,9 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
             or len(record) > Int.max - len(self._sequence_bytes)
         ):
             raise Error("Batch size overflow")
+        if len(self) and self._is_solexa != record._is_solexa:
+            raise Error("Quality encoding mismatch")
+        self._is_solexa = record._is_solexa
         self._id_bytes.extend(id)
         self._sequence_bytes.extend(seq)
         self._quality_bytes.extend(qual)
@@ -139,7 +144,7 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         var b = 0 if index == 0 else Int(self._ends[index - 1])
         var c = Int(self._id_ends[index])
         var d = Int(self._ends[index])
-        return FastqView[
+        var row = FastqView[
             origin=origin_of(
                 self._id_bytes.span()[0],
                 self._sequence_bytes.span()[0],
@@ -151,6 +156,8 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
             self._quality_bytes.span()[b:d],
             self._quality_offset,
         )
+        row._is_solexa = self._is_solexa
+        return row
 
     def to_records(self) raises -> List[FastqRecord]:
         var n = self.num_records()
@@ -172,6 +179,7 @@ struct DeviceFastqBatch(Deinitable, Movable):
     var num_records: Int
     var seq_len: Int64
     var quality_offset: UInt8
+    var is_solexa: Bool
     var total_id_bytes: Int64
     var qual_buffer: DeviceBuffer[.uint8]
     var sequence_buffer: DeviceBuffer[.uint8]
@@ -182,6 +190,7 @@ struct DeviceFastqBatch(Deinitable, Movable):
     def copy_to_host(self, ctx: DeviceContext) raises -> FastqBatch:
         var staged = download_device_batch_to_staged(self, ctx)
         var batch = FastqBatch(quality_offset=self.quality_offset, capacity=0)
+        batch._is_solexa = self.is_solexa
         batch._quality_bytes.extend(staged.quality_data.as_span())
         batch._ends.extend(staged.ends.as_span())
         batch._sequence_bytes.extend(staged.sequence_data.as_span())
@@ -201,6 +210,7 @@ struct StagedFastqBatch:
     var total_seq_bytes: Int64
     var total_id_bytes: Int64
     var quality_offset: UInt8
+    var is_solexa: Bool
     var quality_data: HostBuffer[.uint8]
     var sequence_data: HostBuffer[.uint8]
     var id_data: HostBuffer[.uint8]
@@ -237,6 +247,7 @@ def download_device_batch_to_staged(
         total_seq_bytes=total_seq,
         total_id_bytes=total_id,
         quality_offset=device_batch.quality_offset,
+        is_solexa=device_batch.is_solexa,
         quality_data=quality_data,
         sequence_data=sequence_data,
         id_data=id_data,
@@ -291,6 +302,7 @@ def stage_batch_to_host(
         total_seq_bytes=Int64(total_bytes),
         total_id_bytes=Int64(total_id_bytes),
         quality_offset=batch.quality_offset(),
+        is_solexa=batch._is_solexa,
         quality_data=quality_data,
         sequence_data=sequence_data,
         id_data=id_data,
@@ -324,6 +336,7 @@ def move_staged_to_device(
         num_records=staged.num_records,
         seq_len=staged.total_seq_bytes,
         quality_offset=staged.quality_offset,
+        is_solexa=staged.is_solexa,
         total_id_bytes=staged.total_id_bytes,
         qual_buffer=quality_buffer,
         sequence_buffer=sequence_buffer,

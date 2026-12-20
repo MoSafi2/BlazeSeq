@@ -9,6 +9,13 @@ Public API:
 - buffer_capacity_error: build buffer-capacity message for callers that raise Error(...)
 """
 
+from std.sys import stderr
+
+
+def _report_diagnostic(message: Some[Writable]):
+    print(message, file=stderr)
+
+
 # ---------------------------------------------------------------------------
 # ParseContext: parser position passed to error helpers
 # ---------------------------------------------------------------------------

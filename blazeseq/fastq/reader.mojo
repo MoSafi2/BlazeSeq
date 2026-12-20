@@ -1,11 +1,12 @@
 """Streaming FASTQ with a single reusable input buffer."""
 
+from blazeseq.errors import _report_diagnostic
 from std.pathlib import Path
 from max.gpu.host import DeviceContext
 from blazeseq.fastq.device import _Layout, Full
 from blazeseq.fastq.packed import Encoding
 from blazeseq.fastq.device_reader import DeviceBatches
-from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
+from blazeseq.CONSTS import DEFAULT_CAPACITY, FASTQ_MAX_CAPACITY
 from blazeseq.errors import ParseError, FastxErrorCode
 from blazeseq.fastq.quality_schema import QualitySchema, _parse_schema
 from blazeseq.fastq.record import (
@@ -20,17 +21,23 @@ from blazeseq.io.compression import GzipReader
 from blazeseq.io.readers import Reader, FileReader
 
 
+def _validate_limits(
+    capacity: Int, max_capacity: Int, batch_size: Int = DEFAULT_BATCH_SIZE
+) raises:
+    if capacity <= 0 or max_capacity < capacity or batch_size <= 0:
+        raise Error("Invalid FASTQ capacity, maximum or batch size")
+
+
 struct FastqReader[
     R: Reader = GzipReader[FileReader],
     *,
     check_ascii: Bool = False,
     check_quality: Bool = False,
-    grow: Bool = False,
 ](Movable):
     """Use FastqReader(path) or inject a Reader. Validation flags specialize code.
     """
 
-    var src: BufferedSource[Self.R, Self.grow]
+    var src: BufferedSource[Self.R]
     var quality_schema: QualitySchema
     var _batch_size: Int
 
@@ -40,14 +47,11 @@ struct FastqReader[
         schema: String = "generic",
         *,
         capacity: Int = DEFAULT_CAPACITY,
-        max_capacity: Int = MAX_CAPACITY,
+        max_capacity: Int = FASTQ_MAX_CAPACITY,
         batch_size: Int = DEFAULT_BATCH_SIZE,
     ) raises:
-        if capacity <= 0 or max_capacity < capacity or batch_size <= 0:
-            raise Error("Invalid FASTQ capacity, maximum or batch size")
-        self.src = BufferedSource[Self.R, Self.grow](
-            reader^, capacity, max_capacity
-        )
+        _validate_limits(capacity, max_capacity, batch_size)
+        self.src = BufferedSource[Self.R](reader^, capacity, max_capacity)
         self.quality_schema = _parse_schema(schema)
         self._batch_size = batch_size
 
@@ -56,16 +60,16 @@ struct FastqReader[
             GzipReader[FileReader],
             check_ascii=Self.check_ascii,
             check_quality=Self.check_quality,
-            grow=Self.grow,
         ],
         path: String,
         *,
         threads: Int = 1,
         schema: String = "generic",
         capacity: Int = DEFAULT_CAPACITY,
-        max_capacity: Int = MAX_CAPACITY,
+        max_capacity: Int = FASTQ_MAX_CAPACITY,
         batch_size: Int = DEFAULT_BATCH_SIZE,
     ) raises:
+        _validate_limits(capacity, max_capacity, batch_size)
         self = type_of(self)(
             GzipReader[FileReader](path, threads=threads),
             schema,
@@ -85,7 +89,6 @@ struct FastqReader[
     ) raises -> DeviceBatches[
         B,
         Self.R,
-        Self.grow,
         type_of(self.src.reader._storage.unsafe_span()).origin,
     ]:
         """Borrow this reader for two-slot pinned staging on the context stream.
@@ -97,7 +100,7 @@ struct FastqReader[
         comptime storage = type_of(
             self.src.reader._storage.unsafe_span()
         ).origin
-        return DeviceBatches[B, Self.R, Self.grow, storage](
+        return DeviceBatches[B, Self.R, storage](
             Pointer(to=self.src).unsafe_origin_cast[storage](),
             ctx,
             pinned_bytes,
@@ -106,9 +109,6 @@ struct FastqReader[
             Self.check_ascii,
             Self.check_quality,
         )
-
-    def has_more(self) -> Bool:
-        return self.src.has_more()
 
     @inline(.always)
     def next_view(
@@ -125,6 +125,7 @@ struct FastqReader[
                 offsets.qual_start,
                 offsets._bases,
                 self.quality_schema.OFFSET,
+                self.quality_schema.is_solexa,
             )
             comptime if Self.check_ascii or Self.check_quality:
                 var validator = Validator(
@@ -194,31 +195,27 @@ struct FastqReader[
     def batches(
         mut self, max_records: Optional[Int] = None
     ) -> _Batches[
-        Self.R, Self.check_ascii, Self.check_quality, Self.grow, origin_of(self)
+        Self.R, Self.check_ascii, Self.check_quality, origin_of(self)
     ]:
         return _Batches(self.views(), max_records)
 
     def records(
         mut self,
     ) -> _Records[
-        Self.R, Self.check_ascii, Self.check_quality, Self.grow, origin_of(self)
+        Self.R, Self.check_ascii, Self.check_quality, origin_of(self)
     ]:
         return _Records(self.views())
 
     def views(
         mut self,
-    ) -> _Views[
-        Self.R, Self.check_ascii, Self.check_quality, Self.grow, origin_of(self)
-    ]:
+    ) -> _Views[Self.R, Self.check_ascii, Self.check_quality, origin_of(self)]:
         return _Views(Pointer(to=self))
 
 
 @fieldwise_init
-struct _Views[R: Reader, a: Bool, q: Bool, g: Bool, o: MutOrigin](Movable):
+struct _Views[R: Reader, a: Bool, q: Bool, o: MutOrigin](Movable):
     var src: Pointer[
-        FastqReader[
-            Self.R, check_ascii=Self.a, check_quality=Self.q, grow=Self.g
-        ],
+        FastqReader[Self.R, check_ascii=Self.a, check_quality=Self.q],
         Self.o,
     ]
 
@@ -235,25 +232,25 @@ struct _Views[R: Reader, a: Bool, q: Bool, g: Bool, o: MutOrigin](Movable):
             if case .some(row) = self.src[].next_view():
                 return row
         except err:
-            print(err)
+            _report_diagnostic(err)
         raise StopIteration()
 
     def enumerate(
         var self, start: Int = 0
-    ) -> _Enumerate[Self.R, Self.a, Self.q, Self.g, Self.o]:
+    ) -> _Enumerate[Self.R, Self.a, Self.q, Self.o]:
         return _Enumerate(self^, start)
 
     def zip[
-        B: Reader, x: Bool, y: Bool, z: Bool, p: MutOrigin
-    ](var self, var other: _Views[B, x, y, z, p]) -> _Zip[
-        Self.R, Self.a, Self.q, Self.g, Self.o, B, x, y, z, p
+        B: Reader, x: Bool, y: Bool, p: MutOrigin
+    ](var self, var other: _Views[B, x, y, p]) -> _Zip[
+        Self.R, Self.a, Self.q, Self.o, B, x, y, p
     ]:
         return _Zip(self^, other^)
 
 
 @fieldwise_init
-struct _Enumerate[R: Reader, a: Bool, q: Bool, g: Bool, o: MutOrigin](Movable):
-    var cursor: _Views[Self.R, Self.a, Self.q, Self.g, Self.o]
+struct _Enumerate[R: Reader, a: Bool, q: Bool, o: MutOrigin](Movable):
+    var cursor: _Views[Self.R, Self.a, Self.q, Self.o]
     var index: Int
 
     def __iter__(var self) -> Self:
@@ -272,16 +269,14 @@ struct _Zip[
     R: Reader,
     a: Bool,
     q: Bool,
-    g: Bool,
     o: MutOrigin,
     B: Reader,
     x: Bool,
     y: Bool,
-    z: Bool,
     p: MutOrigin,
 ](Movable):
-    var left: _Views[Self.R, Self.a, Self.q, Self.g, Self.o]
-    var right: _Views[Self.B, Self.x, Self.y, Self.z, Self.p]
+    var left: _Views[Self.R, Self.a, Self.q, Self.o]
+    var right: _Views[Self.B, Self.x, Self.y, Self.p]
 
     def __iter__(var self) -> Self:
         return self^
@@ -295,12 +290,12 @@ struct _Zip[
 
 
 @fieldwise_init
-struct _Records[R: Reader, a: Bool, q: Bool, g: Bool, o: MutOrigin](
+struct _Records[R: Reader, a: Bool, q: Bool, o: MutOrigin](
     IterableOwned, Iterator
 ):
     comptime Element = FastqRecord
     comptime IteratorOwnedType = Self
-    var cursor: _Views[Self.R, Self.a, Self.q, Self.g, Self.o]
+    var cursor: _Views[Self.R, Self.a, Self.q, Self.o]
 
     def __iter__(var self) -> Self:
         return self^
@@ -310,12 +305,12 @@ struct _Records[R: Reader, a: Bool, q: Bool, g: Bool, o: MutOrigin](
 
 
 @fieldwise_init
-struct _Batches[R: Reader, a: Bool, q: Bool, g: Bool, o: MutOrigin](
+struct _Batches[R: Reader, a: Bool, q: Bool, o: MutOrigin](
     IterableOwned, Iterator
 ):
     comptime Element = FastqBatch
     comptime IteratorOwnedType = Self
-    var cursor: _Views[Self.R, Self.a, Self.q, Self.g, Self.o]
+    var cursor: _Views[Self.R, Self.a, Self.q, Self.o]
     var limit: Optional[Int]
 
     def __iter__(var self) -> Self:
@@ -327,5 +322,5 @@ struct _Batches[R: Reader, a: Bool, q: Bool, g: Bool, o: MutOrigin](
             if batch:
                 return batch.take()
         except err:
-            print(err)
+            _report_diagnostic(err)
         raise StopIteration()

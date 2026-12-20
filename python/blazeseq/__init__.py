@@ -77,7 +77,6 @@ class FastqBatchProtocol(Protocol):
 
 
 class ReaderProtocol(Protocol):
-    def has_more(self) -> bool: ...
     def next_record(self) -> FastqRecordProtocol: ...
     def next_batch(self, max_records: int) -> FastqBatchProtocol: ...
     def __iter__(self) -> Iterator[FastqRecordProtocol]: ...
@@ -150,11 +149,18 @@ class FastqBatch:
 class FastqReader:
     """Read plain or compressed FASTQ by content. Only EOF stops iteration."""
 
-    def __init__(self, path: str, quality_schema: str = "generic", threads: int = 1):
-        self._raw = _mod.reader(str(path), quality_schema, threads)
-
-    def has_more(self) -> bool:
-        return self._raw.has_more()
+    def __init__(
+        self,
+        path: str,
+        quality_schema: str = "generic",
+        threads: int = 1,
+        *,
+        capacity: int = 256 * 1024,
+        max_capacity: int = 256 * 1024**2,
+    ):
+        self._raw = _mod.reader(
+            str(path), quality_schema, threads, capacity, max_capacity
+        )
 
     def __iter__(self) -> FastqReader:
         return self
@@ -191,8 +197,17 @@ class FastqReader:
             yield batch
 
 
-def reader(path: str, quality_schema: str = "generic", threads: int = 1) -> FastqReader:
-    return FastqReader(path, quality_schema, threads)
+def reader(
+    path: str,
+    quality_schema: str = "generic",
+    threads: int = 1,
+    *,
+    capacity: int = 256 * 1024,
+    max_capacity: int = 256 * 1024**2,
+) -> FastqReader:
+    return FastqReader(
+        path, quality_schema, threads, capacity=capacity, max_capacity=max_capacity
+    )
 
 
 def mojoc_path() -> str:
@@ -211,7 +226,18 @@ def mojopkg_path() -> str:
 
 
 # Re-export extension types (runtime); for type checkers, use the Protocol types above
-FastqRecord: type[FastqRecordProtocol] = cast(type[FastqRecordProtocol], _mod.FastqRecord)
+FastqRecord: type[FastqRecordProtocol] = cast(
+    type[FastqRecordProtocol], _mod.FastqRecord
+)
 
-__all__ = ["reader", "FastqReader", "FastqRecord", "FastqBatch", "ReaderProtocol",
-           "FastqBatchProtocol", "FastqRecordProtocol", "mojoc_path", "mojopkg_path"]
+__all__ = [
+    "reader",
+    "FastqReader",
+    "FastqRecord",
+    "FastqBatch",
+    "ReaderProtocol",
+    "FastqBatchProtocol",
+    "FastqRecordProtocol",
+    "mojoc_path",
+    "mojopkg_path",
+]

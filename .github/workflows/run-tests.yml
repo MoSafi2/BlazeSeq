@@ -31,6 +31,9 @@ jobs:
     - name: Verify compiler rejection cases
       run: pixi run check-borrows
 
+    - name: Check paired FIFO startup and diagnostic streams
+      run: python3 scripts/check_fastq_streams.py
+
     - name: Run CPU tests
       run: pixi run test
 

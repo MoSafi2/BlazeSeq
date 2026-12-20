@@ -1,5 +1,6 @@
 """A borrowed FASTQ source feeding two stream-ordered pinned slots."""
 
+from blazeseq.errors import _report_diagnostic
 from max.gpu.host import DeviceContext
 from blazeseq.fastq.device import _Layout, _Buffers
 from blazeseq.fastq.staging import _Slot, _sum
@@ -12,11 +13,11 @@ from blazeseq.errors import FastxErrorCode
 from blazeseq.io.readers import Reader
 
 
-struct DeviceBatches[B: _Layout, R: Reader, grow: Bool, o: MutOrigin](Movable):
+struct DeviceBatches[B: _Layout, R: Reader, o: MutOrigin](Movable):
     """Single-pass device batches. Retry capacity failures on this same adapter.
     """
 
-    var _src: Pointer[BufferedSource[Self.R, Self.grow], Self.o]
+    var _src: Pointer[BufferedSource[Self.R], Self.o]
     var _ctx: DeviceContext.Unknown
     var _slots: List[_Slot[Self.B]]
     var _index: Int
@@ -31,7 +32,7 @@ struct DeviceBatches[B: _Layout, R: Reader, grow: Bool, o: MutOrigin](Movable):
 
     def __init__(
         out self,
-        src: Pointer[BufferedSource[Self.R, Self.grow], Self.o],
+        src: Pointer[BufferedSource[Self.R], Self.o],
         ctx: DeviceContext,
         limit: Int,
         rows: Int,
@@ -87,6 +88,7 @@ struct DeviceBatches[B: _Layout, R: Reader, grow: Bool, o: MutOrigin](Movable):
             offsets.qual_start,
             offsets._bases,
             self._validator.quality_schema.OFFSET,
+            self._validator.quality_schema.is_solexa,
         )
         var code = self._validator._validate(row)
         if code != FastxErrorCode.OK:
@@ -176,6 +178,7 @@ struct DeviceBatches[B: _Layout, R: Reader, grow: Bool, o: MutOrigin](Movable):
             slot[].bases,
             slot[].names,
             self._validator.quality_schema.OFFSET,
+            self._validator.quality_schema.is_solexa,
         )
 
     def next_batch(mut self) raises -> Optional[Self.B]:
@@ -203,5 +206,5 @@ struct DeviceBatches[B: _Layout, R: Reader, grow: Bool, o: MutOrigin](Movable):
             if batch:
                 return batch.take()
         except err:
-            print(err)
+            _report_diagnostic(err)
         raise StopIteration()

@@ -1,3 +1,4 @@
+from blazeseq.errors import _report_diagnostic
 from blazeseq.fasta.record import FastaRecord
 from blazeseq.io.buffered import EOFError, LineIterator
 from blazeseq.io.readers import Reader
@@ -225,5 +226,5 @@ struct _FastaReaderRecordIter[R: Reader, cfg: Bool, origin: MutOrigin](
             if msg == EOF or msg.startswith(EOF):
                 raise StopIteration()
             else:
-                print(msg)
+                _report_diagnostic(msg)
                 raise StopIteration()

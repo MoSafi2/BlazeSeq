@@ -1,3 +1,4 @@
+from blazeseq.errors import _report_diagnostic
 from std.ffi import external_call
 from std.memory import MaybeUninit
 from std.memory.alloc import alloc, Layout, ManagedAllocation
@@ -593,5 +594,5 @@ struct _LineIteratorIter[R: Reader, o: MutOrigin](Movable):
             if case .some(line) = self.src[].read_line():
                 return line
         except err:
-            print(err)
+            _report_diagnostic(err)
         raise StopIteration()

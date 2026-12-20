@@ -5,7 +5,7 @@ from std.testing import assert_equal, assert_true, TestSuite
 
 def test_resume() raises:
     for size in range(1, 45):
-        var reader = FastqReader[MemoryReader, grow=True](
+        var reader = FastqReader[MemoryReader](
             MemoryReader("@a\nTT\n+\n##\n@b\r\nACGT\r\n+\r\nIIII"),
             capacity=size,
         )
@@ -217,7 +217,7 @@ def test_lazy_fields() raises:
                 "@  sample  \r\nAC" + seq_end + "+  sample  \r\nAB" + qual_end
             )
             var reader = FastqReader[
-                MemoryReader, check_ascii=True, check_quality=True, grow=True
+                MemoryReader, check_ascii=True, check_quality=True
             ](MemoryReader(input), schema="solexa", capacity=4)
             var view = reader.next_view().value()
             assert_equal(len(view), 2)
@@ -225,7 +225,7 @@ def test_lazy_fields() raises:
             assert_equal(String(view.id()), "sample")
             assert_equal(String(view.sequence()), "AC")
             assert_equal(view.byte_len(), 16)
-            assert_equal(view.phred_scores()[1], 2)
+            assert_equal(view.phred_scores()[1], 4)
             assert_equal(view.phred_scores(33)[0], 32)
             assert_equal(String(view), "@sample\nAC\n+\nAB\n")
             var owned = FastqRecord(view)
@@ -261,32 +261,38 @@ def test_independent_view_fields() raises:
 
 def test_exact_capacity_eof() raises:
     var row = "@a\nTT\n+\n##"
-    var fixed = FastqReader(MemoryReader(row), capacity=10)
+    var fixed = FastqReader(MemoryReader(row), capacity=10, max_capacity=10)
     assert_equal(String(fixed.next_view().value().quality()), "##")
     assert_true(not fixed.next_view())
-    var growing = FastqReader[MemoryReader, grow=True](
+    var growing = FastqReader[MemoryReader](
         MemoryReader(row), capacity=5, max_capacity=10
     )
     assert_equal(len(growing.next_view().value()), 2)
     assert_true(not growing.next_view())
     var file = FastqReader(
-        "tests/test_data/fastq_parser/exact_eof.fastq", capacity=10
+        "tests/test_data/fastq_parser/exact_eof.fastq",
+        capacity=10,
+        max_capacity=10,
     )
     assert_equal(String(file.next_view().value().sequence()), "TT")
     assert_true(not file.next_view())
-    var compacted = FastqReader(MemoryReader("@b\nA\n+\nI\n" + row), capacity=10)
+    var compacted = FastqReader(
+        MemoryReader("@b\nA\n+\nI\n" + row), capacity=10, max_capacity=10
+    )
     assert_equal(len(compacted.next_view().value()), 1)
     assert_equal(String(compacted.next_view().value().quality()), "##")
     assert_true(not compacted.next_view())
 
 
 def test_over_capacity_is_terminal() raises:
-    var reader = FastqReader(MemoryReader("@a\nTT\n+\n###"), capacity=10)
-    with assert_raises(contains="exceeds buffer capacity"):
+    var reader = FastqReader(
+        MemoryReader("@a\nTT\n+\n###"), capacity=10, max_capacity=10
+    )
+    with assert_raises(contains="exceeds maximum buffer capacity"):
         _ = reader.next_view()
     with assert_raises(contains="earlier failure"):
         _ = reader.next_view()
-    var capped = FastqReader[MemoryReader, grow=True](
+    var capped = FastqReader[MemoryReader](
         MemoryReader("@a\nTT\n+\n##\n"), capacity=5, max_capacity=10
     )
     with assert_raises(contains="exceeds maximum buffer capacity"):
@@ -309,7 +315,39 @@ struct _FailAtLimit(Reader):
 
 
 def test_exact_capacity_io_failure() raises:
-    var reader = FastqReader(_FailAtLimit(False), capacity=10)
+    var reader = FastqReader(_FailAtLimit(False), capacity=10, max_capacity=10)
     with assert_raises(contains="probe failed"):
         _ = reader.next_record()
-    assert_true(not reader.has_more())
+    with assert_raises(contains="earlier failure"):
+        _ = reader.next_record()
+
+
+def test_solexa_roundtrip_and_reuse() raises:
+    from blazeseq.fastq.quality_schema import solexa_schema
+
+    var raw = String("@r\nACGT\n+\n;@AJ\n")
+    var reader = FastqReader(MemoryReader(raw * 2), schema="solexa")
+    var dst = FastqRecord()
+    assert_true(reader.read_into(dst))
+    assert_equal(String(dst), raw)
+    var expected: List[Byte] = [1, 3, 4, 10]
+    assert_equal(dst.phred_scores(), expected)
+    var batch = FastqBatch()
+    assert_true(reader.read_into(batch))
+    assert_equal(batch.get_ref(0).phred_scores(), expected)
+    assert_equal(batch.get_record(0).phred_scores(), expected)
+    var illumina = FastqReader(
+        MemoryReader(String("@r\nA\n+\n@\n")), schema="illumina_1.3"
+    )
+    var row = illumina.next_view().value()
+    assert_equal(row.phred_scores()[0], 0)
+    with assert_raises(contains="encoding mismatch"):
+        batch.add(row)
+    assert_equal(len(batch), 1)
+    var owned = FastqRecord("r", "ACGT", ";@AJ", solexa_schema)
+    assert_equal(owned.phred_scores(), expected)
+    with assert_raises(contains="below Phred offset"):
+        _ = owned.phred_scores(64)
+    var bad = FastqRecord("bad", "A", "!", solexa_schema)
+    with assert_raises(contains="Invalid Solexa"):
+        _ = bad.phred_scores()

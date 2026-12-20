@@ -28,7 +28,7 @@ def invalid_file_test_fun(file: String, msg: String = "") raises:
     var err_msg = String("")
     try:
         var parser = FastqReader[
-            FileReader, check_ascii=True, check_quality=True, grow=True
+            FileReader, check_ascii=True, check_quality=True
         ](FileReader(test_dir + file))
         while parser.next_record():
             pass
@@ -83,7 +83,7 @@ def invalid_file_test_fun_ref(file: String, msg: String = "") raises:
     var err_msg = String("")
     try:
         var parser = FastqReader[
-            FileReader, check_ascii=True, check_quality=True, grow=True
+            FileReader, check_ascii=True, check_quality=True
         ](FileReader(test_dir + file))
         while parser.next_view():
             pass

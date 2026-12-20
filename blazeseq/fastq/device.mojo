@@ -42,6 +42,7 @@ trait _Layout(Deinitable, Movable):
         bases: Int,
         ids: Int,
         offset: Byte,
+        is_solexa: Bool,
     ):
         ...
 
@@ -65,6 +66,7 @@ struct Seq[e: Int = Encoding.raw](_Layout):
         bases: Int,
         ids: Int,
         offset: Byte,
+        is_solexa: Bool,
     ):
         self.num_records = rows
         self.seq_len = Int64(bases)
@@ -88,6 +90,7 @@ struct Qual(_Layout):
     var num_records: Int
     var seq_len: Int64
     var quality_offset: Byte
+    var is_solexa: Bool
     var ends: DeviceBuffer[.int64]
     var qual_buffer: DeviceBuffer[.uint8]
 
@@ -98,10 +101,12 @@ struct Qual(_Layout):
         bases: Int,
         ids: Int,
         offset: Byte,
+        is_solexa: Bool,
     ):
         self.num_records = rows
         self.seq_len = Int64(bases)
         self.quality_offset = offset
+        self.is_solexa = is_solexa
         self.ends = columns.ends.take()
         self.qual_buffer = columns.quality.take()
 
@@ -122,6 +127,7 @@ struct Both[e: Int = Encoding.raw](_Layout):
     var num_records: Int
     var seq_len: Int64
     var quality_offset: Byte
+    var is_solexa: Bool
     var ends: DeviceBuffer[.int64]
     var sequence_buffer: DeviceBuffer[_dtype[Self.encoding]]
     var qual_buffer: DeviceBuffer[.uint8]
@@ -133,10 +139,12 @@ struct Both[e: Int = Encoding.raw](_Layout):
         bases: Int,
         ids: Int,
         offset: Byte,
+        is_solexa: Bool,
     ):
         self.num_records = rows
         self.seq_len = Int64(bases)
         self.quality_offset = offset
+        self.is_solexa = is_solexa
         self.ends = columns.ends.take()
         self.sequence_buffer = columns.sequence.take()
         self.qual_buffer = columns.quality.take()
@@ -159,6 +167,7 @@ struct Full[e: Int = Encoding.raw](_Layout):
     var num_records: Int
     var seq_len: Int64
     var quality_offset: Byte
+    var is_solexa: Bool
     var total_id_bytes: Int64
     var ends: DeviceBuffer[.int64]
     var sequence_buffer: DeviceBuffer[_dtype[Self.encoding]]
@@ -173,10 +182,12 @@ struct Full[e: Int = Encoding.raw](_Layout):
         bases: Int,
         ids: Int,
         offset: Byte,
+        is_solexa: Bool,
     ):
         self.num_records = rows
         self.seq_len = Int64(bases)
         self.quality_offset = offset
+        self.is_solexa = is_solexa
         self.total_id_bytes = Int64(ids)
         self.ends = columns.ends.take()
         self.sequence_buffer = columns.sequence.take()
@@ -215,6 +226,7 @@ struct Full[e: Int = Encoding.raw](_Layout):
         finally:
             ctx.synchronize()
         var out = FastqBatch(capacity=0, quality_offset=self.quality_offset)
+        out._is_solexa = self.is_solexa
         out._id_bytes.extend(names.as_span())
         out._id_ends.extend(id_ends.as_span())
         out._quality_bytes.extend(qual.as_span())

@@ -28,7 +28,7 @@ FASTQ_PATH = os.path.join(
 def test_create_reader_and_next_record():
     """Loop with next_record until EOF; check first record id and sequence."""
     reader = blazeseq.reader(FASTQ_PATH, "generic")
-    assert reader.has_more()
+    assert not hasattr(reader, "has_more")
 
     records = list(reader)
     assert len(records) == 3
@@ -85,3 +85,29 @@ def test_bad_middle(tmp_path):
         next(reader)
     with pytest.raises(Exception, match="Sequence id"):
         list(blazeseq.reader(path).batches)
+
+
+def test_solexa_phred_conversion(tmp_path):
+    import math
+
+    quality = bytes(range(59, 127))
+    path = tmp_path / "solexa.fq"
+    path.write_bytes(b"@r\n" + b"A" * len(quality) + b"\n+\n" + quality + b"\n")
+    expected = [round(10 * math.log10(1 + 10 ** (q / 10))) for q in range(-5, 63)]
+    row = next(blazeseq.reader(path, "solexa"))
+    assert row.quality == quality.decode()
+    assert row.phred_scores == expected
+    assert (
+        blazeseq.reader(path, "solexa").next_batch(1).get_record(0).phred_scores
+        == expected
+    )
+
+
+def test_long_read_and_fixed_limit(tmp_path):
+    path = tmp_path / "long.fq"
+    path.write_bytes(b"@r\n" + b"A" * 140000 + b"\n+\n" + b"I" * 140000 + b"\n")
+    assert len(next(blazeseq.reader(path))) == 140000
+    with pytest.raises(Exception, match="maximum buffer capacity"):
+        next(blazeseq.FastqReader(path, capacity=4096, max_capacity=4096))
+    with pytest.raises(Exception, match="Invalid FASTQ capacity"):
+        blazeseq.reader(path, capacity=1024, max_capacity=512)

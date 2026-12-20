@@ -1,6 +1,8 @@
 """Positionally matched FASTQ reads. Scope exit never drains either source."""
 
-from blazeseq.fastq.reader import FastqReader
+from std.pathlib import Path
+from blazeseq.fastq.reader import FastqReader, _validate_limits
+from blazeseq.CONSTS import DEFAULT_CAPACITY, FASTQ_MAX_CAPACITY
 from blazeseq.fastq.record import FastqView
 from blazeseq.io.parallel import budget
 from blazeseq.io import Reader, FileReader, GzipReader
@@ -37,9 +39,15 @@ struct PairedFastqReader[
         var right: Self.R,
         *,
         schema: String = "generic",
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = FASTQ_MAX_CAPACITY,
     ) raises:
-        self._left = FastqReader[Self.L](left^, schema)
-        self._right = FastqReader[Self.R](right^, schema)
+        self._left = FastqReader[Self.L](
+            left^, schema, capacity=capacity, max_capacity=max_capacity
+        )
+        self._right = FastqReader[Self.R](
+            right^, schema, capacity=capacity, max_capacity=max_capacity
+        )
         self._count = 0
         self._finished = False
         self._failure = None
@@ -53,11 +61,18 @@ struct PairedFastqReader[
         *,
         threads: Int = 1,
         schema: String = "generic",
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = FASTQ_MAX_CAPACITY,
     ) raises:
-        var a = GzipReader[FileReader](left)
-        var b = GzipReader[FileReader](right)
+        _validate_limits(capacity, max_capacity)
         if threads < 0 or threads > 4294967295:
             raise Error("Invalid thread count")
+        # A FIFO producer may open both mates before sending either header.
+        # Acquire both handles in R1/R2 order before probing for gzip.
+        var left_file = FileReader(Path(left))
+        var right_file = FileReader(Path(right))
+        var a = GzipReader(left_file^)
+        var b = GzipReader(right_file^)
         if threads != 1:
             var x = a.eligible()
             var y = b.eligible()
@@ -70,7 +85,9 @@ struct PairedFastqReader[
                     a.enable(n - Int(Bool(b.engine)))
                 else:
                     b.enable(n - Int(Bool(a.engine)))
-        self = type_of(self)(a^, b^, schema=schema)
+        self = type_of(self)(
+            a^, b^, schema=schema, capacity=capacity, max_capacity=max_capacity
+        )
 
     def check(self) raises PairError:
         if self._failure:

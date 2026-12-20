@@ -108,7 +108,9 @@ def _walk_counted(
 
 def test_scope_exit_does_not_probe_eof() raises:
     for mode in range(4):
-        var reader = PairedFastqReader(_SinglePairSource(0), _SinglePairSource(0))
+        var reader = PairedFastqReader(
+            _SinglePairSource(0), _SinglePairSource(0)
+        )
         if mode == 0:
             _walk_counted(reader, mode)
         else:
@@ -133,3 +135,30 @@ def test_resume_after_incomplete_scope() raises:
         with reader as pairs:
             for _ in pairs:
                 raise Error("Unexpected extra pair")
+
+
+def test_asymmetric_growth_and_fixed_limit() raises:
+    var long_row = (
+        String("@a\n")
+        + String("A") * 140000
+        + "\n+\n"
+        + String("I") * 140000
+        + "\n"
+    )
+    var pairs = PairedFastqReader(
+        MemoryReader(long_row.copy()), MemoryReader(String(B))
+    )
+    var pair = pairs.next_view().value()
+    assert_equal(len(pair[0]), 140000)
+    assert_equal(len(pair[1]), 1)
+    assert_equal(pairs._right.src.reader.capacity(), 256 * 1024)
+    assert_equal(pairs._left.src.reader.capacity(), 512 * 1024)
+    assert_equal(pairs._left.src.maximum, 256 * 1024 * 1024)
+    var fixed = PairedFastqReader(
+        MemoryReader(String(A)),
+        MemoryReader(long_row^),
+        capacity=16,
+        max_capacity=16,
+    )
+    with assert_raises(contains="maximum buffer capacity"):
+        _ = fixed.next_view()

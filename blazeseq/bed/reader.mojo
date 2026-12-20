@@ -10,6 +10,7 @@ invalidated on the next advance. Call `.to_record()` on a view or use
 `next_record()` / `records()` for owned records.
 """
 
+from blazeseq.errors import _report_diagnostic
 from std.collections import List
 from std.collections.string import String, StringSpan
 from std.iter import Iterator
@@ -483,7 +484,7 @@ struct _BedReaderViewIter[R: Reader, origin: MutOrigin](Movable):
             if msg == EOF or msg.startswith(EOF):
                 raise StopIteration()
             else:
-                print(msg)
+                _report_diagnostic(msg)
                 raise StopIteration()
 
 
@@ -511,5 +512,5 @@ struct _BedReaderRecordIter[R: Reader, origin: MutOrigin](Movable):
             if msg == EOF or msg.startswith(EOF):
                 raise StopIteration()
             else:
-                print(msg)
+                _report_diagnostic(msg)
                 raise StopIteration()

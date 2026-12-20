@@ -6,4 +6,4 @@ def main() raises:
     var r = FastqReader(MemoryReader("@a\nA\n+\nI\n"))
     var row = r.next_view().value()
     var s = r^
-    print(row.id(), s.has_more())
+    print(row.id(), Bool(s.next_record()))

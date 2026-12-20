@@ -3,6 +3,7 @@ from std.hash.hasher import default_hasher, Hasher
 from blazeseq.fastq.quality_schema import (
     QualitySchema,
     generic_schema,
+    _SOLEXA_PHRED,
 )
 from blazeseq.byte_string import BString
 from blazeseq.fasta.definition import Definition
@@ -227,12 +228,14 @@ struct FastqRecord(
     var _id_end: Int
     var _seq_end: Int
     var _phred_offset: Int8
+    var _is_solexa: Bool
 
     def __init__(out self):
         self._data = Store[Byte](0)
         self._id_end = 0
         self._seq_end = 0
         self._phred_offset = 33
+        self._is_solexa = False
 
     def __init__(
         out self,
@@ -247,6 +250,7 @@ struct FastqRecord(
             quality.as_bytes(),
             Int8(schema.OFFSET),
         )
+        self._is_solexa = schema.is_solexa
 
     def __init__(
         out self,
@@ -259,6 +263,7 @@ struct FastqRecord(
         self._id_end = len(id)
         self._seq_end = len(id) + len(sequence)
         self._phred_offset = phred_offset
+        self._is_solexa = False
 
     def __init__(out self, fast_str: String) raises:
         var seqs = fast_str.strip().split("\n")
@@ -292,6 +297,7 @@ struct FastqRecord(
             row._quality_bytes().as_imm(),
             Int8(row._phred_offset),
         )
+        self._is_solexa = row._is_solexa
 
     def replace(mut self, row: FastqView):
         var id = row._id_bytes()
@@ -305,15 +311,18 @@ struct FastqRecord(
         self._seq_end = self._data.used
         self._data.extend(quality)
         self._phred_offset = Int8(row._phred_offset)
+        self._is_solexa = row._is_solexa
 
     def view(self) -> FastqView[origin=type_of(self._data.span()).origin]:
         var data = self._data.span()
-        return FastqView(
+        var row = FastqView(
             data[: self._id_end],
             data[self._id_end : self._seq_end],
             data[self._seq_end :],
             UInt8(self._phred_offset),
         )
+        row._is_solexa = self._is_solexa
+        return row
 
     def sequence(self) -> type_of(self.view().sequence()):
         return self.view().sequence()
@@ -324,10 +333,10 @@ struct FastqRecord(
     def id(self) -> type_of(self.view().id()):
         return self.view().id()
 
-    def phred_scores(self) -> List[Byte]:
+    def phred_scores(self) raises -> List[Byte]:
         return self.view().phred_scores()
 
-    def phred_scores(self, offset: UInt8) -> List[Byte]:
+    def phred_scores(self, offset: UInt8) raises -> List[Byte]:
         return self.view().phred_scores(offset)
 
     def definition(ref self) -> Definition:
@@ -418,6 +427,7 @@ struct FastqView[mut: Bool, //, origin: Origin[mut=mut]](
     var _qual_column: Self._Span
     var _ranges: _Ranges
     var _phred_offset: UInt8
+    var _is_solexa: Bool
 
     def __init__(
         out self,
@@ -431,6 +441,7 @@ struct FastqView[mut: Bool, //, origin: Origin[mut=mut]](
         self._qual_column = quality
         self._ranges = _Ranges(0, 0, 0)
         self._phred_offset = phred_offset
+        self._is_solexa = False
 
     @inline(.always)
     def _id_bytes(self) -> Self._Span:
@@ -509,16 +520,28 @@ struct FastqView[mut: Bool, //, origin: Origin[mut=mut]](
         )
 
     @inline(.always)
-    def phred_scores(self) -> List[Byte]:
-        """Return Phred quality scores using the record's phred_offset."""
-        return self.phred_scores(self._phred_offset)
+    def phred_scores(self) raises -> List[Byte]:
+        """Decode Phred scores, converting Solexa log odds only on request."""
+        if not self._is_solexa:
+            return self.phred_scores(self._phred_offset)
+        var scores = self._quality_bytes()
+        var output = List[Byte](capacity=len(scores))
+        var table = materialize[_SOLEXA_PHRED]()
+        for value in scores:
+            if value < 59 or value > 126:
+                raise Error("Invalid Solexa quality byte")
+            output.append(table[Int(value) - 59])
+        return output^
 
     @inline(.always)
-    def phred_scores(self, offset: UInt8) -> List[Byte]:
-        """Return Phred quality scores using the given offset (e.g. 33 or 64)."""
+    def phred_scores(self, offset: UInt8) raises -> List[Byte]:
+        """Return Phred quality scores using the given offset (e.g. 33 or 64).
+        """
         var scores = self._quality_bytes()
         var output = List[Byte](length=len(scores), fill=0)
         for i in range(len(scores)):
+            if scores[i] < offset:
+                raise Error("Quality byte below Phred offset")
             output[i] = scores[i] - offset
         return output^
 
@@ -544,19 +567,27 @@ struct FastqView[mut: Bool, //, origin: Origin[mut=mut]](
 def _from_record[
     o: ImmOrigin
 ](
-    data: Span[Byte, o], seq: Int, qual: Int, bases: Int, offset: Byte
+    data: Span[Byte, o],
+    seq: Int,
+    qual: Int,
+    bases: Int,
+    offset: Byte,
+    is_solexa: Bool,
 ) -> FastqView[origin=o]:
     # Keep FastqView within its original 64 bytes. Large custom buffers may
     # hold rows wider than UInt32. Fall back to the independent span layout.
     if len(data) > 0xFFFF_FFFF:
-        return FastqView[origin=o](
+        var wide = FastqView[origin=o](
             _strip_spaces(data[1 : seq - 1]),
             data[seq : seq + bases],
             data[qual : qual + bases],
             offset,
         )
+        wide._is_solexa = is_solexa
+        return wide
     var row = FastqView[origin=o](
         data, Span[Byte, o](), Span[Byte, o](), offset
     )
+    row._is_solexa = is_solexa
     row._ranges = _Ranges(UInt32(seq), UInt32(qual), UInt32(bases))
     return row

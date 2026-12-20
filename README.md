@@ -50,7 +50,13 @@ Use checked reads for conversions. A malformed record raises an error and a heal
 | Process a group of reads | `reader.next_batch(4096)` | `reader.batches()` |
 | Reuse an existing record or batch | `reader.read_into(value)` | Use a `while` loop |
 
-Checked calls raise on failure. Ordinary single-reader loops print a diagnostic and stop. See the [access mode example](examples/example_parser.mojo) and [paired reader guide](docs/site/src/content/docs/reading.md#read-paired-files).
+Checked calls raise on failure. Ordinary single-reader loops report errors to standard error and stop. See the [access mode example](examples/example_parser.mojo) and [paired reader guide](docs/site/src/content/docs/reading.md#read-paired-files).
+
+FASTQ input buffers start at 256 KiB and double as needed up to 256 MiB per reader. Set `capacity` and `max_capacity` to equal byte counts for a fixed buffer. Use checked reads or iteration to detect EOF. [Read about long records and quality decoding](docs/site/src/content/docs/reading.md#read-long-records).
+
+## Budget gzip workers
+
+`FastqReader("reads.fastq.gz")` uses serial decompression by default. For seekable gzip files, pass `threads=4` to request four decompression workers. Explicit `threads=0` requests all detected logical cores **per independent reader**. In a pipeline, choose a fixed budget that leaves CPU time for downstream work. [See how paired files share workers](docs/site/src/content/docs/reading.md#budget-gzip-workers).
 
 ## Stage FASTQ for a GPU
 

@@ -174,9 +174,7 @@ def test_nonseekable_growth_and_retry() raises:
         var row = String("@a\nACGT\n+\nIIII\n")
         var seq = String("G") * 33
         var big = String("@b\n") + seq + "\n+\n" + String("I") * 33
-        var r = FastqReader[_Fragments, grow=True](
-            _Fragments(row + big, 0), capacity=8
-        )
+        var r = FastqReader[_Fragments](_Fragments(row + big, 0), capacity=8)
         # One DNA2 word pair plus one endpoint fits in a 16-byte slot.
         var adapter = r.device_batches[Seq[Encoding.dna2]](ctx, pinned_bytes=32)
         var prefix = adapter.next_batch()
@@ -275,3 +273,19 @@ def test_exception_after_upload() raises:
 
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()
+
+
+def test_solexa_device_roundtrip() raises:
+    with DeviceContext() as ctx:
+        var data = String("@r\nAC\n+\n;@\n")
+        var reader = FastqReader(MemoryReader(data.copy()), schema="solexa")
+        var batches = reader.device_batches[Full[Encoding.dna2n]](ctx)
+        var pending = batches.next_batch()
+        var device = pending.take()
+        var expected: List[Byte] = [1, 3]
+        var host = device.copy_to_host(ctx)
+        assert_equal(host.get_record(0).phred_scores(), expected)
+        var sync = host.to_device(ctx)
+        var back = sync.copy_to_host(ctx)
+        assert_equal(back.get_record(0).phred_scores(), expected)
+        assert_equal(String(back), data)

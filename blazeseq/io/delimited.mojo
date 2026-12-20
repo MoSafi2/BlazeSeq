@@ -1,3 +1,4 @@
+from blazeseq.errors import _report_diagnostic
 from std.collections import List
 from std.collections.string import String
 from std.iter import Iterator
@@ -517,7 +518,7 @@ struct _DelimitedViewIter[
             if msg == EOF or msg.startswith(EOF):
                 raise StopIteration()
             else:
-                print(msg)
+                _report_diagnostic(msg)
                 raise StopIteration()
 
 
@@ -560,5 +561,5 @@ struct _DelimitedRecordIter[
             if msg == EOF or msg.startswith(EOF):
                 raise StopIteration()
             else:
-                print(msg)
+                _report_diagnostic(msg)
                 raise StopIteration()

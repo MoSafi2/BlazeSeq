@@ -17,12 +17,6 @@ struct ReaderHolder(Movable, Writable):
         writer.write("FastqReader")
 
     @staticmethod
-    def has_more(obj: PythonObject) raises -> PythonObject:
-        return PythonObject(
-            obj.downcast_value_ptr[ReaderHolder]()[].source.has_more()
-        )
-
-    @staticmethod
     def next_record(obj: PythonObject) raises -> PythonObject:
         var ptr = obj.downcast_value_ptr[ReaderHolder]()
         var item = ptr[].source.next_record()
@@ -42,10 +36,18 @@ struct ReaderHolder(Movable, Writable):
 
 
 def reader(
-    path: PythonObject, schema: PythonObject, threads: PythonObject
+    path: PythonObject,
+    schema: PythonObject,
+    threads: PythonObject,
+    capacity: PythonObject,
+    max_capacity: PythonObject,
 ) raises -> PythonObject:
     var source = FastqReader(
-        String(path), schema=String(schema), threads=Int(py=threads)
+        String(path),
+        schema=String(schema),
+        threads=Int(py=threads),
+        capacity=Int(py=capacity),
+        max_capacity=Int(py=max_capacity),
     )
     return PythonObject(alloc=ReaderHolder(source^))
 
@@ -110,7 +112,6 @@ def PyInit_blazeseq_parser() abi("C") -> PythonObject:
         mb.def_function[reader]("reader", docstring="Open a FASTQ path.")
         _ = (
             mb.add_type[ReaderHolder]("FastqReader")
-            .def_method[ReaderHolder.has_more]("has_more")
             .def_method[ReaderHolder.next_record]("next_record")
             .def_method[ReaderHolder.next_batch]("next_batch")
         )

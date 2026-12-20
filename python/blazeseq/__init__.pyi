@@ -3,7 +3,6 @@
 from collections.abc import Iterator
 from typing import Protocol
 
-
 class FastqRecordProtocol(Protocol):
     """Protocol for a single FASTQ record (read identifier, sequence, quality)."""
 
@@ -31,7 +30,6 @@ class FastqRecordProtocol(Protocol):
         """Phred quality scores as a Python list of integers."""
         ...
 
-
 class FastqBatchProtocol(Protocol):
     """Protocol for a batch of FASTQ records."""
 
@@ -47,9 +45,7 @@ class FastqBatchProtocol(Protocol):
         """Iterate over records in the batch."""
         ...
 
-
 class ReaderProtocol(Protocol):
-    def has_more(self) -> bool: ...
     def next_record(self) -> FastqRecordProtocol: ...
     def next_batch(self, max_records: int) -> FastqBatchProtocol: ...
     def __iter__(self) -> Iterator[FastqRecordProtocol]: ...
@@ -60,12 +56,28 @@ class ReaderProtocol(Protocol):
     def batches(self) -> Iterator[FastqBatchProtocol]: ...
     def batches_with_size(self, batch_size: int) -> Iterator[FastqBatchProtocol]: ...
 
-
 class FastqBatch(FastqBatchProtocol): ...
-class FastqReader(ReaderProtocol):
-    def __init__(self, path: str, quality_schema: str = ..., threads: int = ...) -> None: ...
 
-def reader(path: str, quality_schema: str = ..., threads: int = ...) -> FastqReader: ...
+class FastqReader(ReaderProtocol):
+    def __init__(
+        self,
+        path: str,
+        quality_schema: str = ...,
+        threads: int = ...,
+        *,
+        capacity: int = ...,
+        max_capacity: int = ...,
+    ) -> None: ...
+
+def reader(
+    path: str,
+    quality_schema: str = ...,
+    threads: int = ...,
+    *,
+    capacity: int = ...,
+    max_capacity: int = ...,
+) -> FastqReader: ...
 def mojoc_path() -> str: ...
 def mojopkg_path() -> str: ...
+
 FastqRecord: type[FastqRecordProtocol]

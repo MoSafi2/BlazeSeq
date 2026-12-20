@@ -158,7 +158,7 @@ def test_batched_parser_batch_size_respected() raises:
     assert_equal(len(batch2), 2, "Second batch size 2")
     assert_equal(len(batch3), 1, "Third batch size 1 (remaining)")
     assert_true(
-        not parser.has_more(), "No more input after consuming 5 records"
+        not parser.next_batch(), "No more input after consuming 5 records"
     )
 
 
@@ -194,21 +194,12 @@ def test_batched_parser_empty_input() raises:
     assert_equal(count, 0, "No batches from empty input")
 
 
-def test_batched_parser_has_more() raises:
-    """`has_more()` is True before consumption and False after all records consumed.
-    """
-    var content = "@r1\nA\n+\n!\n"
-    var reader = MemoryReader(content.as_bytes())
-    var parser = FastqReader[MemoryReader](
-        reader^, schema="generic", batch_size=4
-    )
-
-    assert_true(parser.has_more(), "Should have more before next_batch")
-    _ = parser.next_batch(4)
-    assert_true(
-        not parser.has_more(),
-        "Should have no more after consuming single record",
-    )
+def test_repeated_eof_after_exact_batch() raises:
+    var parser = FastqReader(MemoryReader(String("@r1\nA\n+\n!\n")))
+    assert_equal(len(parser.next_batch(1).value()), 1)
+    assert_true(not parser.next_batch(1))
+    assert_true(not parser.next_view())
+    assert_true(not parser.next_record())
 
 
 def test_batched_parser_schema() raises:
@@ -513,11 +504,11 @@ def _ref_parser_long_record_content() -> String:
 
 # Disabled for now
 def test_ref_parser_long_line_with_growth() raises:
-    """FastqReader: one record with line longer than buffer, buffer_growth_enabled=True.
+    """FastqReader: one record with line longer than buffer, bounded growth enabled.
     """
     var content = _ref_parser_long_record_content()
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqReader[MemoryReader, grow=True](reader^, capacity=16)
+    var parser = FastqReader[MemoryReader](reader^, capacity=16)
 
     var r = parser.next_view().value()
     assert_equal(String(r.id()), "id", "Id should match")
@@ -531,13 +522,14 @@ def test_ref_parser_long_line_with_growth() raises:
 
 
 def test_ref_parser_long_line_without_growth() raises:
-    """FastqReader: line longer than buffer and buffer_growth_enabled=False raises.
-    """
+    """FastqReader: line longer than buffer and equal capacity limits raises."""
     var content = _ref_parser_long_record_content()
     var reader = MemoryReader(content.as_bytes())
-    var parser = FastqReader[MemoryReader](reader^, capacity=16)
+    var parser = FastqReader[MemoryReader](
+        reader^, capacity=16, max_capacity=16
+    )
 
-    with assert_raises(contains="record exceeds buffer capacity"):
+    with assert_raises(contains="record exceeds maximum buffer capacity"):
         _ = parser.next_view()
 
 

@@ -18,6 +18,7 @@ when you need an owned record.
 """
 
 
+from blazeseq.errors import _report_diagnostic
 from std.collections import List
 from std.collections.string import String, StringSpan
 from std.iter import Iterator
@@ -243,7 +244,7 @@ struct _FaiReaderViewIter[R: Reader, origin: MutOrigin](Movable):
             if msg == EOF or msg.startswith(EOF):
                 raise StopIteration()
             else:
-                print(msg)
+                _report_diagnostic(msg)
                 raise StopIteration()
 
 
@@ -276,5 +277,5 @@ struct _FaiReaderRecordIter[R: Reader, origin: MutOrigin](Movable):
             if msg == EOF or msg.startswith(EOF):
                 raise StopIteration()
             else:
-                print(msg)
+                _report_diagnostic(msg)
                 raise StopIteration()

@@ -10,7 +10,7 @@ from blazeseq.fastq.scan import (
 from blazeseq.errors import ParseError, FastxErrorCode
 
 
-struct BufferedSource[R: Reader, grow: Bool](Movable):
+struct BufferedSource[R: Reader](Movable):
     var reader: BufferedReader[Self.R]
     var maximum: Int
     var number: Int
@@ -23,11 +23,6 @@ struct BufferedSource[R: Reader, grow: Bool](Movable):
         self.maximum = maximum
         self.number = 0
         self.failed = False
-
-    def has_more(self) -> Bool:
-        return not self.failed and (
-            len(self.reader) > 0 or not self.reader.is_eof()
-        )
 
     def error(self, message: String) -> ParseError:
         return ParseError(
@@ -65,16 +60,13 @@ struct BufferedSource[R: Reader, grow: Bool](Movable):
             var resume = size
             try:
                 if size == self.reader.capacity():
-                    if Self.grow and size < self.maximum:
+                    if size < self.maximum:
                         self.reader.grow_buffer(size, self.maximum)
                     elif (
                         phase != SearchPhase.QUAL
                         or not self.reader._probe_terminal_eof()
                     ):
-                        comptime if Self.grow:
-                            raise Error(FastxErrorCode.BUFFER_AT_MAX.message())
-                        else:
-                            raise Error(FastxErrorCode.BUFFER_EXCEEDED.message())
+                        raise Error(FastxErrorCode.BUFFER_AT_MAX.message())
                 _ = self.reader.compact_and_fill()
             except e:
                 raise self.error(String(e))
