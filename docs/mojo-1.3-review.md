@@ -73,3 +73,45 @@ View median absolute deviations were 0.016 and 0.037 ms for the path reader and 
 A separate compiled Linux probe constructed a reader and one reusable FastqBatch per pass over varied input. RSS started at 11,956 KiB and reached 15,892 KiB by pass three. It remained there after destruction through pass five. This measures process residency including allocator retention. The final three passes took 13.76, 13.69 and 13.65 ms.
 
 Final checks passed 565 CPU tests, six GPU tests on the RTX 4070, the sm_89 build, the compiler controls and seven clean wheel tests. Reconstructed records matched source SHA-256 digests on fixed and varied files and on fixed gzip with one and four workers. Native ARM checks remain pending.
+
+### Follow-up on the standalone hold
+
+The reader now borrows a record span, retains its validated base count and
+slices fields on demand. Independent views still accept separate spans.
+Records beyond the compact 32-bit offset range use separate slices too.
+The oversized fallback was reviewed but not exercised with a >4 GiB record.
+Packing an owned record reserves the checked total once.
+
+GDB stepping between successive scanner entries on a fixed record counted
+319 instructions at b882fd3a and 281 after this change. Four carriage-return
+comparisons became two. This trace measures one path, not cycles. A length-only
+consumer can omit ID processing and field construction. A mixed executable
+also changes code placement and cache behavior, so its timings alone cannot
+establish standalone performance. The original timing gap has no proven
+single hardware cause.
+
+Median milliseconds on CPU 4, including opening the file. Each launch had
+two warm-ups and eleven timed traversals. The first compiled comparison
+used five launches, the isolated repeat used 18 randomized launches, and
+the Mojo run check used three launches with rotating order.
+
+| Consumer | Fixed 1.2 | Fixed b882fd3a | Fixed new | Varied 1.2 | Varied b882fd3a | Varied new |
+|---|---:|---:|---:|---:|---:|---:|
+| Standalone first | 2.686 | 2.579 | 2.687 | 9.014 | 8.897 | 9.134 |
+| Standalone repeat | 2.722 | 2.669 | 2.671 | 9.070 | 9.076 | 9.125 |
+| Standalone Mojo run | 2.723 | 2.651 | 2.671 | 8.917 | 9.483 | 8.987 |
+| Mixed views | — | 3.035 | 3.034 | — | 9.235 | 9.076 |
+| Three field lengths | — | 2.727 | 2.629 | — | 9.096 | 8.984 |
+| Owned, sampling all fields | — | 6.175 | 5.478 | — | 18.405 | 16.703 |
+
+The first standalone slowdown against Phase 8 shrank to 0.07% fixed and
+0.54% varied on repeat. The earlier 6.2% loss against 1.2 did not reproduce.
+One Phase 8 varied Mojo run launch had an 18.210 ms median. Use the longer
+compiled repeat for comparison. The owned test reads the first byte of
+each field because length alone can let the optimizer discard payload work.
+
+Generated public Mojo documentation JSON matched byte for byte. FastqView
+retained 64-byte size and alignment. Rebuild consumers after private layout
+changes. Checks passed for 567 CPU tests, six GPU tests, five negative
+borrow checks and seven installed-wheel tests. Plain and gzip reconstruction
+digests matched, including four-thread gzip. Native ARM remains unverified.

@@ -59,19 +59,22 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
 
     def add(mut self, record: FastqView) raises:
         # Validate every row before touching lengths, capacities or endpoints.
-        if len(record._sequence) != len(record._quality):
+        var id = record._id_bytes()
+        var seq = record._sequence_bytes()
+        var qual = record._quality_bytes()
+        if len(seq) != len(qual):
             raise Error("Sequence and quality lengths differ")
         if record._phred_offset != self._quality_offset:
             raise Error("Quality offset mismatch")
         if (
             len(self) >= Int.max // 8
-            or len(record._id) > Int.max - len(self._id_bytes)
+            or len(id) > Int.max - len(self._id_bytes)
             or len(record) > Int.max - len(self._sequence_bytes)
         ):
             raise Error("Batch size overflow")
-        self._id_bytes.extend(record._id)
-        self._sequence_bytes.extend(record._sequence)
-        self._quality_bytes.extend(record._quality)
+        self._id_bytes.extend(id)
+        self._sequence_bytes.extend(seq)
+        self._quality_bytes.extend(qual)
         self._id_ends.push(Int64(len(self._id_bytes)))
         self._ends.push(Int64(len(self._sequence_bytes)))
 

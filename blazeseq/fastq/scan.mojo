@@ -40,6 +40,7 @@ struct RecordOffsets(Copyable, Movable, TrivialRegisterPassable, Writable):
     var sep_start: Int  # set after SEQ phase newline is found
     var qual_start: Int  # set after SEP phase newline is found
     var record_end: Int  # set after QUAL phase newline is found (or EOF)
+    var _bases: Int  # Validated sequence and quality length excluding CR.
 
     @inline(.always)
     def __init__(
@@ -63,6 +64,7 @@ struct RecordOffsets(Copyable, Movable, TrivialRegisterPassable, Writable):
 
         All offsets are relative to the current unread start at the time of scan.
         """
+        self._bases = 0
         self.header_start = header_start
         self.seq_start = seq_start
         self.sep_start = sep_start
@@ -193,10 +195,10 @@ def _record_snippet[
 @inline(.always)
 def _validate_fastq_structure_fast[
     o: Origin
-](view: Span[Byte, o], offsets: RecordOffsets,) -> FastxErrorCode:
-    """Validate scanner-complete records without bounds-check overhead.
+](view: Span[Byte, o], mut offsets: RecordOffsets,) -> FastxErrorCode:
+    """Validate a completed record and retain its normalized base count.
 
-    The scanner calls this only after finding all four line terminators, so
+    The scanner has found all four lines, including a possible EOF tail, so
     every offset below is within ``view``. Raw pointer access avoids emitting
     the large bounds-check and diagnostic machinery in the hot path.
     """
@@ -213,6 +215,7 @@ def _validate_fastq_structure_fast[
         qual_len -= 1
     if not seq_len or seq_len != qual_len:
         return FastxErrorCode.SEQ_QUAL_LEN_MISMATCH
+    offsets._bases = seq_len
     return FastxErrorCode.OK
 
 

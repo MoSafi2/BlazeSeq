@@ -67,7 +67,7 @@ struct Validator(Copyable):
     def id_snippet(self, record: FastqView) -> String:
         """Extract id snippet from FastqView for error messages."""
         var snippet = String(capacity_bytes=100)
-        var id_str = StringSpan(unsafe_from_utf8=record._id)
+        var id_str = record.id()
         if id_str.byte_length() > 0:
             snippet += String(id_str)
             if snippet.byte_length() > 100:
@@ -79,8 +79,9 @@ struct Validator(Copyable):
     def _validate_quality_range(self, record: FastqView) -> FastxErrorCode:
         """Validate each quality byte is within schema LOWER..UPPER. Returns OK or QUALITY_OUT_OF_RANGE.
         """
-        var ptr = record._quality.unsafe_ptr()
-        var n = len(record._quality)
+        var quality = record._quality_bytes()
+        var ptr = quality.unsafe_ptr()
+        var n = len(quality)
 
         var lower = UInt8(self.quality_schema.LOWER)
         var span = UInt8(self.quality_schema.UPPER - self.quality_schema.LOWER)
@@ -109,13 +110,13 @@ struct Validator(Copyable):
     def _validate_ascii(self, record: FastqView) -> FastxErrorCode:
         """Validate all record lines contain only ASCII bytes. Returns OK or ASCII_INVALID.
         """
-        var c = _check_ascii(record._id)
+        var c = _check_ascii(record._id_bytes())
         if c != FastxErrorCode.OK:
             return c
-        c = _check_ascii(record._sequence)
+        c = _check_ascii(record._sequence_bytes())
         if c != FastxErrorCode.OK:
             return c
-        return _check_ascii(record._quality)
+        return _check_ascii(record._quality_bytes())
 
     @inline(.always)
     def _validate_quality_range(self, record: FastqRecord) -> FastxErrorCode:
@@ -254,12 +255,9 @@ struct FastqRecord(
         quality: Span[Byte, _],
         phred_offset: Int8 = 33,
     ):
-        self._data = Store[Byte](len(id) + len(sequence) + len(quality))
-        self._data.extend(id)
-        self._id_end = self._data.used
-        self._data.extend(sequence)
-        self._seq_end = self._data.used
-        self._data.extend(quality)
+        self._data = Store[Byte]._pack(id, sequence, quality)
+        self._id_end = len(id)
+        self._seq_end = len(id) + len(sequence)
         self._phred_offset = phred_offset
 
     def __init__(out self, fast_str: String) raises:
@@ -285,22 +283,23 @@ struct FastqRecord(
 
     def __init__(out self, row: FastqView):
         self = Self(
-            row._id.as_imm(),
-            row._sequence.as_imm(),
-            row._quality.as_imm(),
+            row._id_bytes().as_imm(),
+            row._sequence_bytes().as_imm(),
+            row._quality_bytes().as_imm(),
             Int8(row._phred_offset),
         )
 
     def replace(mut self, row: FastqView):
+        var id = row._id_bytes()
+        var sequence = row._sequence_bytes()
+        var quality = row._quality_bytes()
         self._data.used = 0
-        self._data.reserve(
-            len(row._id) + len(row._sequence) + len(row._quality)
-        )
-        self._data.extend(row._id)
+        self._data.reserve(len(id) + len(sequence) + len(quality))
+        self._data.extend(id)
         self._id_end = self._data.used
-        self._data.extend(row._sequence)
+        self._data.extend(sequence)
         self._seq_end = self._data.used
-        self._data.extend(row._quality)
+        self._data.extend(quality)
         self._phred_offset = Int8(row._phred_offset)
 
     def view(self) -> FastqView[origin=type_of(self._data.span()).origin]:
@@ -356,7 +355,7 @@ struct FastqRecord(
         return self._seq_end - self._id_end
 
     def __hash__[H: Hasher](self, mut hasher: H):
-        hasher.update(self.view()._sequence)
+        hasher.update(self.view()._sequence_bytes())
 
     def __eq__(self, other: Self) -> Bool:
         return self.sequence() == other.sequence()
@@ -371,6 +370,13 @@ struct FastqRecord(
         var string = String()
         self.write_to(string)
         return string
+
+
+@fieldwise_init
+struct _Ranges(TrivialRegisterPassable):
+    var sequence: UInt32
+    var quality: UInt32
+    var bases: UInt32
 
 
 @align(64)
@@ -399,9 +405,14 @@ struct FastqView[mut: Bool, //, origin: Origin[mut=mut]](
         ```
     """
 
-    var _id: Span[Byte, Self.origin]
-    var _sequence: Span[Byte, Self.origin]
-    var _quality: Span[Byte, Self.origin]
+    comptime _Span = Span[Byte, Self.origin]
+
+    # Reader rows borrow one record. A positive sequence start distinguishes
+    # them from independent fields supplied by batches and the public constructor.
+    var _data: Self._Span
+    var _seq_column: Self._Span
+    var _qual_column: Self._Span
+    var _ranges: _Ranges
     var _phred_offset: UInt8
 
     def __init__(
@@ -411,33 +422,60 @@ struct FastqView[mut: Bool, //, origin: Origin[mut=mut]](
         quality: Span[Byte, Self.origin],
         phred_offset: UInt8 = 33,
     ):
-        self._id = id
-        self._sequence = sequence
-        self._quality = quality
+        self._data = id
+        self._seq_column = sequence
+        self._qual_column = quality
+        self._ranges = _Ranges(0, 0, 0)
         self._phred_offset = phred_offset
+
+    @inline(.always)
+    def _id_bytes(self) -> Self._Span:
+        if self._ranges.sequence != 0:
+            return _strip_spaces(self._data[1 : Int(self._ranges.sequence) - 1])
+        return self._data
+
+    @inline(.always)
+    def _sequence_bytes(self) -> Self._Span:
+        if self._ranges.sequence != 0:
+            var r = self._ranges
+            var start = Int(r.sequence)
+            return self._data[start : start + Int(r.bases)]
+        return self._seq_column
+
+    @inline(.always)
+    def _quality_bytes(self) -> Self._Span:
+        if self._ranges.sequence != 0:
+            var r = self._ranges
+            var start = Int(r.quality)
+            return self._data[start : start + Int(r.bases)]
+        return self._qual_column
 
     @inline(.always)
     def sequence(self) -> StringSpan[origin=Self.origin]:
         """Return the sequence line as a string slice (valid only while ref is valid).
         """
-        return StringSpan[origin=Self.origin](unsafe_from_utf8=self._sequence)
+        return StringSpan[origin=Self.origin](
+            unsafe_from_utf8=self._sequence_bytes()
+        )
 
     @inline(.always)
     def quality(self) -> StringSpan[origin=Self.origin]:
         """Return the quality line as a string slice (valid only while ref is valid).
         """
-        return StringSpan[origin=Self.origin](unsafe_from_utf8=self._quality)
+        return StringSpan[origin=Self.origin](
+            unsafe_from_utf8=self._quality_bytes()
+        )
 
     @inline(.always)
     def id(self) -> StringSpan[origin=Self.origin]:
         """Return the read identifier (id without leading '@') as a string slice (valid only while ref is valid).
         """
-        return StringSpan[origin=Self.origin](unsafe_from_utf8=self._id)
+        return StringSpan[origin=Self.origin](unsafe_from_utf8=self._id_bytes())
 
     def definition(self) -> Definition:
         """Return Id and optional Description parsed from the id line (first token vs rest).
         """
-        var id_str = StringSpan(unsafe_from_utf8=self._id)
+        var id_str = self.id()
         var parts = id_str.split(" ")
         var id = parts[0].strip()
         var id_ascii = BString(id)
@@ -452,43 +490,69 @@ struct FastqView[mut: Bool, //, origin: Origin[mut=mut]](
     @inline(.always)
     def __len__(self) -> Int:
         """Return the sequence length (number of bases)."""
-        return len(self._sequence)
+        return Int(self._ranges.bases) if self._ranges.sequence else len(
+            self._seq_column
+        )
 
     @inline(.always)
     def byte_len(self) -> Int:
         """Return total byte length when written in four-line FASTQ form."""
-        return 1 + len(self._id) + len(self._sequence) + len(self._quality) + 5
+        return (
+            6
+            + len(self._id_bytes())
+            + len(self)
+            + (len(self) if self._ranges.sequence else len(self._qual_column))
+        )
 
     @inline(.always)
     def phred_scores(self) -> List[Byte]:
         """Return Phred quality scores using the record's phred_offset."""
-        var output = List[Byte](length=len(self._quality), fill=0)
-        for i in range(len(self._quality)):
-            output[i] = self._quality[i] - UInt8(self._phred_offset)
-        return output^
+        return self.phred_scores(self._phred_offset)
 
     @inline(.always)
     def phred_scores(self, offset: UInt8) -> List[Byte]:
-        """Return Phred quality scores using the given offset (e.g. 33 or 64).
-        """
-        var output = List[Byte](length=len(self._quality), fill=0)
-        for i in range(len(self._quality)):
-            output[i] = self._quality[i] - offset
+        """Return Phred quality scores using the given offset (e.g. 33 or 64)."""
+        var scores = self._quality_bytes()
+        var output = List[Byte](length=len(scores), fill=0)
+        for i in range(len(scores)):
+            output[i] = scores[i] - offset
         return output^
 
     def write[w: Writer](self, mut writer: w):
         """Write the record in standard four-line FASTQ format to writer (emits "@" before id and "+" for the plus line).
         """
         writer.write("@")
-        writer.write_string(StringSpan(unsafe_from_utf8=self._id))
+        writer.write_string(self.id())
         writer.write("\n")
-        writer.write_string(StringSpan(unsafe_from_utf8=self._sequence))
+        writer.write_string(self.sequence())
         writer.write("\n")
         writer.write("+\n")
-        writer.write_string(StringSpan(unsafe_from_utf8=self._quality))
+        writer.write_string(self.quality())
         writer.write("\n")
 
     @inline(.always)
     def write_to[w: Writer](self, mut writer: w):
         """Required by Writable trait; delegates to write()."""
         self.write(writer)
+
+
+@inline(.always)
+def _from_record[
+    o: ImmOrigin
+](
+    data: Span[Byte, o], seq: Int, qual: Int, bases: Int, offset: Byte
+) -> FastqView[origin=o]:
+    # Keep FastqView within its original 64 bytes. Large custom buffers may
+    # hold rows wider than UInt32. Fall back to the independent span layout.
+    if len(data) > 0xFFFF_FFFF:
+        return FastqView[origin=o](
+            _strip_spaces(data[1 : seq - 1]),
+            data[seq : seq + bases],
+            data[qual : qual + bases],
+            offset,
+        )
+    var row = FastqView[origin=o](
+        data, Span[Byte, o](), Span[Byte, o](), offset
+    )
+    row._ranges = _Ranges(UInt32(seq), UInt32(qual), UInt32(bases))
+    return row

@@ -4,7 +4,12 @@ from std.pathlib import Path
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
 from blazeseq.errors import ParseError, FastxErrorCode
 from blazeseq.fastq.quality_schema import QualitySchema, _parse_schema
-from blazeseq.fastq.record import FastqView, FastqRecord, Validator
+from blazeseq.fastq.record import (
+    FastqView,
+    FastqRecord,
+    Validator,
+    _from_record,
+)
 from blazeseq.fastq.record_batch import FastqBatch, DEFAULT_BATCH_SIZE
 from blazeseq.fastq.sources import BufferedSource
 from blazeseq.io.compression import GzipReader
@@ -77,10 +82,11 @@ struct FastqReader[
         if case .some(offsets) = self.src.scan():
             var pos = self.src.reader.stream_position()
             var data = self.src.reader.take(offsets.record_end + 1)
-            var row = FastqView(
-                _strip_spaces(data[1 : offsets.seq_start - 1]),
-                _line(data[offsets.seq_start : offsets.sep_start - 1]),
-                _line(data[offsets.qual_start : offsets.record_end]),
+            var row = _from_record(
+                data,
+                offsets.seq_start,
+                offsets.qual_start,
+                offsets._bases,
                 self.quality_schema.OFFSET,
             )
             comptime if Self.check_ascii or Self.check_quality:
@@ -168,15 +174,6 @@ struct FastqReader[
         Self.R, Self.check_ascii, Self.check_quality, Self.grow, origin_of(self)
     ]:
         return _Views(Pointer(to=self))
-
-
-from blazeseq.utils import _strip_spaces
-
-
-def _line[o: ImmOrigin](data: Span[Byte, o]) -> Span[Byte, o]:
-    if len(data) and data[len(data) - 1] == 13:
-        return data[: len(data) - 1]
-    return data
 
 
 @fieldwise_init

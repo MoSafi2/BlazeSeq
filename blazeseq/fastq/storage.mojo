@@ -28,6 +28,24 @@ struct Store[T: TrivialRegisterPassable](Copyable, Movable, Sized):
         self = Self(copy.used)
         self.extend(copy.span())
 
+    @staticmethod
+    @inline(.always)
+    def _pack(
+        a: Span[Self.T, _], b: Span[Self.T, _], c: Span[Self.T, _]
+    ) -> Self:
+        # Allocate once for all three fields. Check the sum before computing
+        # any offsets or writing the uninitialized tail.
+        from std.os import abort
+
+        comptime limit = Int.max // size_of[Self.T]()
+        if len(a) > limit - len(b) or len(a) + len(b) > limit - len(c):
+            abort("Record size overflow")
+        var dst = Self(len(a) + len(b) + len(c))
+        dst._append_reserved(a)
+        dst._append_reserved(b)
+        dst._append_reserved(c)
+        return dst^
+
     def reserve(mut self, n: Int):
         if n > len(self.a):
             self.grow(n)
@@ -52,6 +70,15 @@ struct Store[T: TrivialRegisterPassable](Copyable, Movable, Sized):
     def extend(mut self, s: Span[Self.T, _]):
         if self.used + len(s) > len(self.a):
             self.grow(self.used + len(s))
+        self._append_reserved(s)
+
+    @inline(.always)
+    def _append_reserved(mut self, s: Span[Self.T, _]):
+        """Caller has reserved the full destination range before entry."""
+        from std.os import abort
+
+        if self.used > len(self.a) - len(s):
+            abort("Invalid record capacity")
         if len(s) > 0:
             unsafe_memcpy(
                 dest=self.a.unsafe_ptr().unsafe_offset(self.used),

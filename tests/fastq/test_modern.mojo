@@ -206,3 +206,54 @@ def test_grouped_mask_edges() raises:
             assert_equal(String(view.quality()), seq)
             n += 1
         assert_equal(n, 2)
+
+
+def test_lazy_fields() raises:
+    # Vary CRLF independently, including a missing final newline. The same
+    # normalized length must work for either order of field access.
+    for seq_end in ["\n", "\r\n"]:
+        for qual_end in ["\n", "\r\n", ""]:
+            var input = (
+                "@  sample  \r\nAC" + seq_end + "+  sample  \r\nAB" + qual_end
+            )
+            var reader = FastqReader[
+                MemoryReader, check_ascii=True, check_quality=True, grow=True
+            ](MemoryReader(input), schema="solexa", capacity=4)
+            var view = reader.next_view().value()
+            assert_equal(len(view), 2)
+            assert_equal(String(view.quality()), "AB")
+            assert_equal(String(view.id()), "sample")
+            assert_equal(String(view.sequence()), "AC")
+            assert_equal(view.byte_len(), 16)
+            assert_equal(view.phred_scores()[1], 2)
+            assert_equal(view.phred_scores(33)[0], 32)
+            assert_equal(String(view), "@sample\nAC\n+\nAB\n")
+            var owned = FastqRecord(view)
+            var batch = FastqBatch(capacity=0, quality_offset=64)
+            batch.add(view)
+            assert_true(not reader.next_view())
+            assert_equal(String(owned.id()), "sample")
+            assert_equal(String(batch.get_ref(0).sequence()), "AC")
+            assert_equal(String(batch.get_ref(0).quality()), "AB")
+
+
+def test_independent_view_fields() raises:
+    from blazeseq import FastqView
+
+    var name = String("  untouched ")
+    var seq = String("ACT")
+    var qual = String("IJ")
+    var row = FastqView[
+        origin=origin_of(
+            name.as_bytes()[0], seq.as_bytes()[0], qual.as_bytes()[0]
+        )
+    ](name.as_bytes(), seq.as_bytes(), qual.as_bytes(), 64)
+    assert_equal(String(row.id()), name)
+    assert_equal(len(row), 3)
+    assert_equal(row.byte_len(), name.byte_length() + 11)
+    assert_equal(String(row.quality()), qual)
+    assert_equal(len(row.phred_scores()), 2)
+    var batch = FastqBatch(quality_offset=64)
+    with assert_raises(contains="length"):
+        batch.add(row)
+    assert_equal(len(batch), 0)
