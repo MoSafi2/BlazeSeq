@@ -221,3 +221,16 @@ Check counts and content, then time identical inputs with CPU affinity, warm-ups
 ## Deferred work
 
 Keep writer redesign, alternative codecs, speculative prefetch, new GPU pipelines, adaptive batch storage and unrelated package restructuring out of these commits. Revisit strict bare-loop errors only when a compiler test demonstrates that a late typed failure reaches the outer handler while normal EOF still ends the loop.
+
+## Phase 9 — I/O and FASTQ contract checks
+
+The follow-up review started with 9C, then returned to 9A and 9B.
+See [integration results](mojo-1.3-review.md#phase-9-integration).
+
+| Unit | Contract and acceptance check |
+|---|---|
+| 9A | Accept a final line at the exact buffer limit. Check EOF, growth, compaction, and repeated errors on oversized input. |
+| 9B | Require the intended compiler diagnostics for stale views, conflicting mutable borrows, and invalid sink operations. |
+| 9C | Keep mate readers and completion state private by convention. Test supported paired iteration, early return, break, body errors, and resumption. Direct protocol calls are outside the supported interface. |
+| 9D | Preserve committed rows across failed reads. Check CRC and truncated trailers, batch boundaries, and a corrupt mate at the other mate's EOF. |
+| 9E | Recheck CPU tests, public API, fragmented scans, automatic thread routing and throughput against the original build. Record host limitations separately. |

@@ -139,3 +139,56 @@ Standalone views won eight of ten launch pairs on fixed and six of ten
 on varied input. Treat the varied result as parity. Owned reads sampled
 the first byte of ID, sequence and quality and won all ten pairs on both
 inputs. Native ARM verification remains open.
+
+## Phase 9 integration
+
+Linux x86-64 on the same i7-13700K. The package built and 580 CPU tests
+in 24 suites passed. The sm_89 build and six device tests passed.
+Public API JSON at cab559c9 matched 16962ea1 exactly.
+
+- 16962ea1 (9C) removed five fields from the public paired reader by
+  convention. Counting sources observed one read per mate on break,
+  return or body failure and two on complete traversal including EOF.
+  Resumption still reported the shorter side at the original position.
+- 0a6bfe9b (9A) accepted unterminated lines at the exact limit. A hard
+  limit probe can consume an excess byte, so a failed probe must never
+  let a retry accept a truncated line.
+- e7144988 (9B) passed the positive control and all 13 rejection cases.
+- cab559c9 (9D) exercised a failing source and concatenated gzip members.
+  With three rows per member and a large destination, a corrupt second
+  CRC left three committed rows. A truncated second trailer left six.
+  The next checked read failed in both cases. Treat output as provisional
+  until successful completion when integrity of the whole input matters.
+
+An instrumented copy logged the range offered to each scanner invocation
+on one 524,288-base CRLF record. A 16-byte initial capacity and at most
+257 bytes per refill produced 4,090 contiguous ranges covering all
+1,048,587 bytes exactly once. No instrumentation ships in the library.
+
+With CPU affinity restricted to one through four logical cores, automatic
+selection reported the corresponding budget. Two seekable mates used
+serial reads at budgets one and two, then 2+1 and 2+2. Splitting a gzip
+header across two pipe writes produced serial pipe input and three
+requested workers for its seekable mate at budget four. Each run checked
+three paired sequences. These are selected routes, not worker occupancy.
+Quota-only CPU limits and native Linux ARM64 and macOS ARM64 remain unverified.
+
+### Plain FASTQ after Phase 9
+
+All four optimized consumer executables were byte-identical to their
+pre-Phase 9 builds at 0eb69e9b. The direct 1.2 comparison used the same
+ten-launch method as above. Throughput changes follow.
+
+| Consumer | Fixed | Varied |
+|---|---:|---:|
+| Standalone views | +2.97% | −1.81% |
+| Mixed views | +2.72% | +1.35% |
+| Three field lengths | +7.06% | +3.60% |
+| Owned, sampling all fields | +68.86% | +55.82% |
+| Batch 4096 | +32.96% | +4.59% |
+| Batch 2 | +28.20% | +4.09% |
+
+An isolated repeat with 30 launches and 330 samples per input and revision
+measured 2.657 vs 2.614 ms fixed (+1.66%) and 9.077 vs 9.167 ms varied
+(−0.99%). The varied standalone path remains slightly slower than 1.2.
+The identical binaries rule out a Phase 9 code generation change here.
