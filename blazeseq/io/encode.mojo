@@ -124,6 +124,7 @@ struct GzipEncoder[S: WriterBackend](WriterBackend):
             raise self._failure.value().copy()
 
     def flush(mut self) raises:
+        """Make input so far decodable without ending the gzip member."""
         self._check()
         try:
             self._pump("".as_bytes(), _SYNC_FLUSH)
@@ -133,6 +134,7 @@ struct GzipEncoder[S: WriterBackend](WriterBackend):
             raise self._failure.value().copy()
 
     def close(mut self) raises:
+        """Write the trailer and close the destination on healthy scope exit."""
         self._check()
         self._closed = True
         try:

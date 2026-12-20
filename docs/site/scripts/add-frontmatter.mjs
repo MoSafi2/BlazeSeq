@@ -1,63 +1,37 @@
 #!/usr/bin/env node
-/**
- * Add Starlight frontmatter (title) to Modo-generated API markdown files
- * that don't already have frontmatter.
- */
-import { readdir, readFile, writeFile, access } from 'fs/promises';
-import { constants } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
+/** Adapt Modo's plain Markdown to Starlight's directory-based routes. */
+import { readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const contentDir = join(__dirname, '..', 'src', 'content', 'docs', 'api');
+const root = fileURLToPath(new URL('../src/content/docs/api/', import.meta.url));
 
-function deriveTitle(relativePath, baseName) {
-  if (baseName === '_index.md') {
-    const segment = relativePath.split('/').filter(Boolean).pop() || 'API';
-    return segment.charAt(0).toUpperCase() + segment.slice(1).replace(/-/g, ' ');
-  }
-  return baseName.replace(/\.md$/, '').replace(/_/g, ' ');
-}
-
-async function walk(dir, relativeDir = '') {
-  const entries = await readdir(dir, { withFileTypes: true });
-  for (const e of entries) {
-    const full = join(dir, e.name);
-    const rel = relativeDir ? `${relativeDir}/${e.name}` : e.name;
-    if (e.isDirectory()) {
-      await walk(full, rel);
-    } else if (e.name.endsWith('.md')) {
-      let content = await readFile(full, 'utf-8');
-      if (content.startsWith('---')) continue;
-      const title = deriveTitle(rel, e.name);
-      const frontmatter = `---
-title: ${title}
----
-
-`;
-      await writeFile(full, frontmatter + content);
+async function walk(dir) {
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const file = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      await walk(file);
+      continue;
     }
+    if (!entry.name.endsWith('.md')) continue;
+
+    const raw = await readFile(file, 'utf8');
+    if (raw.startsWith('---')) continue;
+
+    // Astro ignores files starting with an underscore. Modo uses _index.md
+    // for package and module pages and links to sibling Markdown files.
+    const index = entry.name === '_index.md';
+    const title = index ? basename(dir) : basename(file, '.md');
+    const body = raw
+      .replace(/^fn def /gm, 'def ')
+      .replace(/^# `[^`\n]+`\n/m, '')
+      .replace(/\]\(([\w/.-]+)\.md\)/g, (_, target) => {
+        const route = target.replace(/\/_index$/, '').toLowerCase();
+        return `](${index ? './' : '../'}${route}/)`;
+      });
+    await writeFile(file, `---\ntitle: ${JSON.stringify(title)}\n---\n\n${body}`);
+    if (index) await rename(file, join(dir, 'index.md'));
   }
 }
 
-async function main() {
-  try {
-    await access(contentDir, constants.R_OK);
-  } catch (err) {
-    if (err.code === 'ENOENT') {
-      console.error(
-        `Error: API directory not found at ${contentDir}. ` +
-          "Ensure 'modo build' completed successfully."
-      );
-    } else {
-      console.error(err);
-    }
-    process.exit(1);
-  }
-  await walk(contentDir);
-}
-
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+await walk(root);

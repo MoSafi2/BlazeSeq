@@ -22,7 +22,7 @@ tests: ""
 format: plain
 
 # Re-structure docs according to package re-exports.
-exports: true
+exports: false
 
 # Use shortened cross-ref link labels.
 short-links: true

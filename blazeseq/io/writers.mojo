@@ -147,7 +147,13 @@ struct _Formatter[S: WriterBackend, o: MutOrigin](Writer):
 
 
 struct WriterHandle[S: WriterBackend](Movable):
-    """Checked output available inside a BufferedWriter scope."""
+    """Checked output available inside a BufferedWriter scope.
+
+    Obtain the handle through `with open_writer(destination) as writer`.
+    A write may only fill the buffer. Check for success after scope exit,
+    when the backend has accepted the final bytes. After the first output
+    failure, writes and flushes raise that error without retrying.
+    """
 
     var _state: ArcPointer[_State[Self.S]]
 
@@ -163,12 +169,15 @@ struct WriterHandle[S: WriterBackend](Movable):
             self._state[].check()
 
     def write_bytes(mut self, data: Span[Byte, _]) raises:
+        """Write a borrowed span. The caller can reuse it on return."""
         self._state[].accept(data)
 
     def write_bytes(mut self, data: List[Byte]) raises:
+        """Write a byte list without taking ownership."""
         self.write_bytes(data[:])
 
     def flush(mut self) raises:
+        """Drain pending bytes and synchronize the backend, keeping it open."""
         self._state[].flush()
 
     def bytes_written(self) -> Int:
@@ -176,14 +185,22 @@ struct WriterHandle[S: WriterBackend](Movable):
         return self._state[].acknowledged
 
     def capacity(self) -> Int:
+        """Return the buffer size in bytes."""
         return self._state[].limit
 
     def available_space(self) -> Int:
+        """Return the space left before the next drain."""
         return self.capacity() - len(self._state[].pending)
 
 
 struct BufferedWriter[S: WriterBackend](Movable):
-    """Single-use output scope. Use with BufferedWriter(backend^) as writer."""
+    """Single-use output scope for a custom backend.
+
+    Use `with BufferedWriter(backend^) as writer`. Normal exit drains
+    pending bytes and closes the backend. A body exception also triggers
+    completion if the writer is healthy. It remains the primary error.
+    An output failure stops all further attempts to send bytes.
+    """
 
     # A moved-out handle must observe closure without dereferencing a dead scope.
     var _state: ArcPointer[_State[Self.S]]

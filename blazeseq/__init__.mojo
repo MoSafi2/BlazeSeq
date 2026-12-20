@@ -1,30 +1,23 @@
-"""BlazeSeq: fast FASTX parsing and GPU batching for Mojo.
+"""Read and write sequencing records with BlazeSeq.
 
-BlazeSeq provides high-performance FASTQ parsing with configurable validation
-and GPU-oriented batch types. It supports multiple parsing modes:
-zero-copy views (`FastqView`), owned records (`FastqRecord`), and
-Structure-of-Arrays batches (`FastqBatch`) for GPU upload.
+Read FASTQ, FASTA, FAI, BED, GFF3 and GTF. Use a FASTQ view for the
+current record, an owned record to keep its fields or a columnar batch
+for reuse and GPU transfer. Checked FASTQ reads return None at EOF
+and raise ParseError on failure. Single-reader iterators report errors
+and stop.
 
-Key features:
-- High-throughput parsing (targets several GB/s from disk).
-- Configurable validation: ASCII and quality-schema checks (can be disabled for speed).
-- Zero-copy parsing via `next_view()` / `views()`.
-- CPU and GPU batching with `FastqBatch`, `StagedFastqBatch`, and `DeviceFastqBatch`.
-- Multiple quality schemas: generic, sanger, solexa, illumina_1.3/1.5/1.8.
-- Readers: `FileReader`, `MemoryReader`, `GZFile`. Use `open_writer` for output.
+Write plain or gzip output with a scoped writer. Consume each view
+before advancing the reader.
 
-Checked FASTQ reads return None at EOF and raise ParseError on failure.
-Single-reader iterators report errors and stop.
+```mojo
+from blazeseq import FastqReader, open_writer
 
-Example:
-    ```mojo
-    from blazeseq import FastqReader, FileReader
-    from std.pathlib import Path
-
-    var parser = FastqReader[FileReader](FileReader(Path("data.fastq")), "generic")
-    for record in parser.records():
-        print(record.id())
-    ```
+def main() raises:
+    var reader = FastqReader("input.fastq")
+    with open_writer("output.fastq.gz") as writer:
+        while case .some(row) = reader.next_view():
+            writer.write(row)
+```
 """
 
 from blazeseq.fastq.record import FastqRecord, FastqView

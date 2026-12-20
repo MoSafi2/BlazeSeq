@@ -74,7 +74,20 @@ def open_writer(
     level: Optional[Int] = None,
     capacity: Int = DEFAULT_CAPACITY,
 ) raises -> BufferedWriter[_Output[FileWriter]]:
-    """Truncate a path and write gzip for .gz paths unless overridden."""
+    """Open a single-use output scope that owns the file.
+
+    Args:
+        path: File to create or truncate.
+        compression: Use `.auto` for gzip on `.gz` paths, or force `.plain` or `.gzip`.
+        level: Gzip level from 0 to 9. Defaults to zlib's setting. Ignored for plain output.
+        capacity: Positive buffer size in uncompressed bytes.
+
+    Returns:
+        A scope for `with open_writer(path) as writer`.
+
+    Raises:
+        Error: Invalid settings, file open failure or encoder initialization failure.
+    """
     var gzip = compression._select(path.endswith(".gz"), level, capacity)
     return BufferedWriter(
         _Output(FileWriter(path), gzip, level), capacity=capacity
@@ -88,6 +101,7 @@ def open_writer(
     level: Optional[Int] = None,
     capacity: Int = DEFAULT_CAPACITY,
 ) raises -> BufferedWriter[_Output[FileWriter]]:
+    """Accept a Path with the same truncation and suffix rules as a String."""
     return open_writer(
         String(path), compression=compression, level=level, capacity=capacity
     )
