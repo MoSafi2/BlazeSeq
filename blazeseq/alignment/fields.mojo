@@ -1,8 +1,11 @@
 """Borrowed logical fields over ASCII or packed alignment data."""
 
 comptime SAM = 0
+"""Text alignment encoding."""
 comptime BAM = 1
+"""Packed alignment encoding."""
 comptime OWNED = 2
+"""Encoding selected by an owned record at runtime."""
 
 
 def _letter(c: Byte) -> Bool:
@@ -26,6 +29,7 @@ trait AlignmentBytes(Deinitable, Sized, Writable):
     """Read an ASCII base or a numeric Phred score by index."""
 
     def __getitem__(self, i: Int) raises -> Byte:
+        """Read one byte by zero-based index, raising for missing positions."""
         ...
 
 
@@ -40,9 +44,11 @@ struct AlignmentSequence[o: ImmOrigin, encoding: Int](
     var _packed: Bool
 
     def __len__(self) -> Int:
+        """Return the number of available values."""
         return self._size
 
     def __getitem__(self, i: Int) raises -> Byte:
+        """Read one byte by zero-based index, raising for missing positions."""
         if i < 0 or i >= self._size:
             raise Error("Invalid base index")
         return self._base(i)
@@ -58,6 +64,7 @@ struct AlignmentSequence[o: ImmOrigin, encoding: Int](
         return self._bytes[i]
 
     def write_to[w: Writer](self, mut writer: w):
+        """Write bases as ASCII text."""
         for i in range(self._size):
             writer.write(chr(Int(self._base(i))))
 
@@ -70,14 +77,17 @@ struct AlignmentQuality[o: ImmOrigin](AlignmentBytes, ImplicitlyCopyable):
     var _offset: Byte
 
     def __len__(self) -> Int:
+        """Return the number of available values."""
         return len(self._bytes)
 
     def __getitem__(self, i: Int) raises -> Byte:
+        """Read one byte by zero-based index, raising for missing positions."""
         if i < 0 or i >= len(self):
             raise Error("Missing quality or invalid quality index")
         return self._bytes[i] - self._offset
 
     def write_to[w: Writer](self, mut writer: w):
+        """Write quality scores as Phred+33 text."""
         for b in self._bytes:
             writer.write(chr(Int(b) - Int(self._offset) + 33))
 
@@ -90,6 +100,7 @@ struct AlignmentCigar[o: ImmOrigin](ImplicitlyCopyable, Writable):
     var _packed: Bool
 
     def write_to[w: Writer](self, mut writer: w):
+        """Write the decoded CIGAR or an empty string."""
         if self._packed:
             var codes = StringSpan("MIDNSHP=X")
             for p in range(0, len(self._bytes), 4):

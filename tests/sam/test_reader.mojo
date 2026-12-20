@@ -1,5 +1,11 @@
-from blazeseq import SamReader, MemoryReader, AlignmentRecord, Alignment
-from std.testing import assert_equal, assert_true, TestSuite
+from blazeseq import (
+    SamReader,
+    MemoryReader,
+    AlignmentRecord,
+    Alignment,
+    AlignmentFlags,
+)
+from std.testing import assert_equal, assert_true, assert_raises, TestSuite
 
 comptime HEADER = "@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:1000\r\n"
 comptime ROW = "read1\t99\tchr1\t1\t60\t4M\t=\t10\t-13\tACGT\t!+5I\tNM:i:1"
@@ -149,3 +155,107 @@ def test_tags() raises:
     var r = SamReader(MemoryReader(text), capacity=5)
     var row = r.next_view().value()
     assert_equal(len(row.raw_tags()), 6 + 70 * 7)
+
+
+def test_dictionary_policy() raises:
+    for row in [
+        "x\t0\tother\t1\t30\t1M\t*\t0\t0\tA\t!",
+        "x\t1\tchr1\t1\t30\t1M\tother\t1\t0\tA\t!",
+    ]:
+        var r = SamReader(MemoryReader(HEADER + ROW + "\n" + row), capacity=1)
+        var saved = AlignmentRecord()
+        assert_true(r.has_more())
+        assert_true(r.read_into(saved))
+        with assert_raises(contains="Unknown SAM reference"):
+            _ = r.read_into(saved)
+        assert_true(not r.has_more())
+        assert_equal(saved.view().reference_id().value(), 0)
+        assert_equal(saved.view().mate_reference_id().value(), 0)
+        assert_equal(String(saved.view().qname()), "read1")
+    var permissive = SamReader(MemoryReader(ROW))
+    var named = permissive.next_view().value()
+    assert_true(not named.reference_id())
+    assert_equal(String(named.reference_name()), "chr1")
+    var strict = SamReader(MemoryReader(ROW), require_dictionary=True)
+    with assert_raises(contains="Unknown SAM reference"):
+        _ = strict.next_record()
+    var unmapped = SamReader(MemoryReader(MISSING), require_dictionary=True)
+    assert_true(not unmapped.next_view().value().reference_id())
+    assert_true(not unmapped.next_view())
+    assert_true(not unmapped.has_more())
+
+
+def test_header_metadata() raises:
+    var r = SamReader(
+        MemoryReader(
+            HEADER + "@RG\tSM:x\tID:one\n@PG\tID:one\n@CO\ttest\tmessage"
+        )
+    )
+    assert_equal(r.header().read_groups["one"], 2)
+    assert_equal(r.header().programs["one"], 3)
+    for bad in [
+        "@RG\tSM:x",
+        "@PG\tPN:x",
+        "@RG\tID:x\n@RG\tID:x",
+        "@PG\tID:x\tID:y",
+        "@ZZ\tID:x",
+        "@HD\tSO:unknown",
+        "@HD\tVN:bogus",
+        "@HD\tVN:1.",
+        "@HD\tVN:1.6.1",
+        "@CO\tx\n@HD\tVN:1.6",
+    ]:
+        with assert_raises():
+            _ = SamReader(MemoryReader(bad))
+
+
+def test_auxiliary_values() raises:
+    for tag in [
+        "NM:i:2",
+        "xx:i:4294967296",
+        "xx:i:-2147483649",
+        "xx:i:+",
+        "xx:i:bad",
+        "xx:H:0",
+        "xx:H:AFGG",
+        "xx:A:ab",
+        "xx:A:",
+        "xx:f:.",
+        "xx:f:1e",
+        "xx:B:C,256",
+        "xx:B:c,-129",
+        "xx:B:I,-1",
+        "xx:B:f,1.2,",
+        "xx:B:s,32768",
+        "xx:B:i,2147483648",
+        "xx:B:A,1",
+        "xx:B:",
+    ]:
+        var r = SamReader(MemoryReader(HEADER + ROW + "\t" + tag), capacity=3)
+        with assert_raises():
+            _ = r.next_view()
+        assert_true(not r.has_more())
+    var valid = (
+        ROW
+        + "\tXA:A:a\tXb:H:ABCD\tX0:B:I,0,4294967295\tZ9:Z:\ta0:i:-2147483648\tz9:B:f,-1.2e+3,0\tZZ:B:C"
+    )
+    var r = SamReader(MemoryReader(valid), capacity=1)
+    assert_true(Bool(r.next_view()))
+
+
+def test_flag_predicates() raises:
+    for bit in range(12):
+        var f = AlignmentFlags(UInt16(1 << bit))
+        assert_equal(f.is_paired(), bit == 0)
+        assert_equal(f.is_proper_pair(), bit == 1)
+        assert_equal(f.is_unmapped(), bit == 2)
+        assert_equal(f.is_mate_unmapped(), bit == 3)
+        assert_equal(f.is_reverse(), bit == 4)
+        assert_equal(f.is_mate_reverse(), bit == 5)
+        assert_equal(f.is_first_segment(), bit == 6)
+        assert_equal(f.is_last_segment(), bit == 7)
+        assert_equal(f.is_secondary(), bit == 8)
+        assert_equal(f.is_qc_fail(), bit == 9)
+        assert_equal(f.is_duplicate(), bit == 10)
+        assert_equal(f.is_supplementary(), bit == 11)
+        assert_equal(f.is_primary(), bit != 8 and bit != 11)

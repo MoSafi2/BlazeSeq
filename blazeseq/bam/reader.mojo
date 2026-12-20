@@ -3,7 +3,7 @@ from blazeseq.io import BgzfReader, BufferedReader, Reader, FileReader
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
 from blazeseq.alignment import AlignmentView, AlignmentRecord, AlignmentHeader
 from blazeseq.alignment.fields import BAM, _le32
-from blazeseq.errors import ParseError
+from blazeseq.errors import ParseError, _report_diagnostic
 from blazeseq.bam.decode import decode
 from blazeseq.sam.scan import add_header_line
 from std.pathlib import Path
@@ -26,6 +26,7 @@ struct BamReader[R: Reader = FileReader](Movable):
         max_capacity: Int = MAX_CAPACITY,
         max_header_bytes: Int = MAX_CAPACITY,
     ) raises:
+        """Read BGZF-compressed BAM from a byte source."""
         if (
             capacity <= 0
             or max_capacity < capacity
@@ -48,12 +49,23 @@ struct BamReader[R: Reader = FileReader](Movable):
         max_capacity: Int = MAX_CAPACITY,
         max_header_bytes: Int = MAX_CAPACITY,
     ) raises:
+        """Open a BAM path and validate its header before reading records."""
         self = type_of(self)(
             FileReader(Path(path)),
             capacity=capacity,
             max_capacity=max_capacity,
             max_header_bytes=max_header_bytes,
         )
+
+    def has_more(self) -> Bool:
+        """Check for possible input. Use next_view() to confirm clean EOF."""
+        return not self._failed and (
+            len(self._buffer) > 0 or not self._buffer.is_eof()
+        )
+
+    def missing_eof_marker(self) -> Bool:
+        """Report clean exhaustion without a terminal empty BGZF member."""
+        return not self._failed and self._buffer.source.missing_eof_marker()
 
     def header(self) -> ref[self] AlignmentHeader:
         """Borrow the header and ordered reference dictionary."""
@@ -204,7 +216,7 @@ struct _Views[R: Reader, o: MutOrigin](Movable):
             if case .some(row) = self.src[].next_view():
                 return row
         except err:
-            print(err)
+            _report_diagnostic(err)
         raise StopIteration()
 
     def enumerate(var self, start: Int = 0) -> _Enumerate[Self.R, Self.o]:

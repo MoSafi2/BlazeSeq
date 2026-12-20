@@ -40,6 +40,7 @@ struct BgzfReader[R: Reader](Reader):
     """
 
     comptime requires_init = False
+    """BGZF fills uninitialized destinations."""
     var _input: BufferedReader[Self.R]
     var _engine: Engine
     var _out: List[Byte]
@@ -50,6 +51,7 @@ struct BgzfReader[R: Reader](Reader):
     var _last_empty: Bool
 
     def __init__(out self, var source: Self.R) raises:
+        """Wrap a source of compressed BGZF members."""
         self._input = BufferedReader(source^, _LIMIT * 2)
         self._engine = Engine()
         # One spare byte lets zlib finish the trailer even at maximum ISIZE.
@@ -61,6 +63,7 @@ struct BgzfReader[R: Reader](Reader):
         self._last_empty = False
 
     def exhausted(self) -> Bool:
+        """Return whether the source has reached clean EOF."""
         return self._finished
 
     def missing_eof_marker(self) -> Bool:
@@ -103,6 +106,7 @@ struct BgzfReader[R: Reader](Reader):
         self._last_empty = made == 0
 
     def read_into(mut self, mut dst: Some[ByteSink]) raises:
+        """Read from at most one nonempty, verified BGZF member."""
         if self._failed:
             raise Error("BGZF reader stopped after an earlier failure")
         if self._finished or not dst.remaining():

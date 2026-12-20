@@ -15,26 +15,58 @@ struct AlignmentFlags(ImplicitlyCopyable):
     """SAM bit mask. Mapping state is independent of whether POS is present."""
 
     var bits: UInt16
+    """Original 16-bit SAM flag mask."""
 
     def is_paired(self) -> Bool:
+        """Return whether the template has multiple segments."""
         return (self.bits & 1) != 0
 
+    def is_proper_pair(self) -> Bool:
+        """Return the aligner's proper-pair flag."""
+        return (self.bits & 2) != 0
+
+    def is_mate_unmapped(self) -> Bool:
+        """Return whether the mate is flagged unmapped."""
+        return (self.bits & 8) != 0
+
+    def is_mate_reverse(self) -> Bool:
+        """Return whether the mate is on the reverse strand."""
+        return (self.bits & 32) != 0
+
+    def is_first_segment(self) -> Bool:
+        """Return the first-segment flag."""
+        return (self.bits & 64) != 0
+
+    def is_last_segment(self) -> Bool:
+        """Return the last-segment flag."""
+        return (self.bits & 128) != 0
+
+    def is_qc_fail(self) -> Bool:
+        """Return whether the read failed vendor quality checks."""
+        return (self.bits & 512) != 0
+
     def is_unmapped(self) -> Bool:
+        """Return the unmapped flag, independent of stored coordinates."""
         return (self.bits & 4) != 0
 
     def is_reverse(self) -> Bool:
+        """Return whether the sequence is reverse complemented."""
         return (self.bits & 16) != 0
 
     def is_secondary(self) -> Bool:
+        """Return the secondary alignment flag."""
         return (self.bits & 256) != 0
 
     def is_duplicate(self) -> Bool:
+        """Return the optical or PCR duplicate flag."""
         return (self.bits & 1024) != 0
 
     def is_supplementary(self) -> Bool:
+        """Return the supplementary alignment flag."""
         return (self.bits & 2048) != 0
 
     def is_primary(self) -> Bool:
+        """Return true when neither secondary nor supplementary."""
         return not (self.is_secondary() or self.is_supplementary())
 
 
@@ -42,34 +74,54 @@ trait Alignment:
     """Common operations for borrowed rows and views of retained records."""
 
     comptime Sequence: AlignmentBytes
+    """Borrowed sequence type."""
     comptime Quality: AlignmentBytes
+    """Borrowed quality type."""
     comptime Cigar: Writable & Deinitable
+    """Borrowed CIGAR type."""
 
     def sequence(self) -> Self.Sequence:
+        """Borrow bases in stored orientation, indexed as ASCII bytes."""
         ...
 
     def quality(self) -> Self.Quality:
+        """Borrow numeric Phred scores, empty when missing."""
         ...
 
     def cigar(self) -> Self.Cigar:
+        """Borrow the logical CIGAR for on-demand formatting."""
         ...
 
     def flags(self) -> AlignmentFlags:
+        """Return the complete SAM flag mask."""
+        ...
+
+    def reference_id(self) -> Optional[Int]:
+        """Return the zero-based dictionary index if available."""
+        ...
+
+    def mate_reference_id(self) -> Optional[Int]:
+        """Return the zero-based mate dictionary index if available."""
         ...
 
     def position(self) -> Optional[Int]:
+        """Return the zero-based alignment start if available."""
         ...
 
     def mapping_quality(self) -> Optional[Byte]:
+        """Return MAPQ, treating 255 as unavailable."""
         ...
 
     def mate_position(self) -> Optional[Int]:
+        """Return the zero-based mate start if available."""
         ...
 
     def template_length(self) -> Int:
+        """Return the signed template length."""
         ...
 
     def sequence_length(self) -> Int:
+        """Count stored bases, returning zero for missing sequence."""
         ...
 
 
@@ -100,6 +152,8 @@ struct _Layout(ImplicitlyCopyable):
     var tlen: Int
     var length: Int
     var packed: Bool
+    var ref_id: Int
+    var mate_id: Int
 
 
 def _position(value: Int) -> Optional[Int]:
@@ -124,27 +178,34 @@ struct AlignmentView[o: ImmOrigin, h: ImmOrigin = o, encoding: Int = SAM](
     """
 
     comptime Sequence = AlignmentSequence[Self.o, Self.encoding]
+    """Borrowed sequence type."""
     comptime Quality = AlignmentQuality[Self.o]
+    """Borrowed quality type."""
     comptime Cigar = AlignmentCigar[Self.o]
+    """Borrowed CIGAR type."""
 
     var _data: Span[Byte, Self.o]
     var _layout: _Layout
     var _references: Span[Byte, Self.h]
 
     def qname(self) -> StringSpan[origin=Self.o]:
+        """Borrow the query name, empty for an unavailable name."""
         return StringSpan(unsafe_from_utf8=self._layout.name.get(self._data))
 
     def reference_name(self) -> StringSpan[origin=Self.h]:
+        """Borrow the reference name, empty when absent."""
         return StringSpan(
             unsafe_from_utf8=self._layout.reference.get(self._references)
         )
 
     def mate_reference_name(self) -> StringSpan[origin=Self.h]:
+        """Borrow the mate reference name, resolving SAM equals notation."""
         return StringSpan(
             unsafe_from_utf8=self._layout.mate.get(self._references)
         )
 
     def sequence(self) -> AlignmentSequence[Self.o, Self.encoding]:
+        """Borrow bases in stored orientation, indexed as ASCII bytes."""
         return AlignmentSequence[Self.o, Self.encoding](
             self._layout.bases.get(self._data),
             self._layout.length,
@@ -152,23 +213,28 @@ struct AlignmentView[o: ImmOrigin, h: ImmOrigin = o, encoding: Int = SAM](
         )
 
     def sequence_length(self) -> Int:
+        """Count stored bases, returning zero for missing sequence."""
         return self._layout.length
 
     def quality(self) -> AlignmentQuality[Self.o]:
+        """Borrow numeric Phred scores, empty when missing."""
         return AlignmentQuality(
             self._layout.scores.get(self._data),
             Byte(0 if self._layout.packed else 33),
         )
 
     def phred(self, index: Int) raises -> Byte:
+        """Read one numeric Phred score at a zero-based index."""
         return self.quality()[index]
 
     def cigar(self) -> AlignmentCigar[Self.o]:
+        """Borrow the logical CIGAR for on-demand formatting."""
         return AlignmentCigar(
             self._layout.cigar.get(self._data), self._layout.packed
         )
 
     def is_bam(self) -> Bool:
+        """Return whether the backing record uses BAM encoding."""
         return self._layout.packed
 
     def raw_tags(self) -> Span[Byte, Self.o]:
@@ -176,21 +242,35 @@ struct AlignmentView[o: ImmOrigin, h: ImmOrigin = o, encoding: Int = SAM](
         return self._layout.tags.get(self._data)
 
     def flags(self) -> AlignmentFlags:
+        """Return the complete SAM flag mask."""
         return self._layout.flags
 
+    def reference_id(self) -> Optional[Int]:
+        """Zero-based dictionary index, absent for * or headerless SAM."""
+        return _position(self._layout.ref_id)
+
+    def mate_reference_id(self) -> Optional[Int]:
+        """Zero-based mate dictionary index when available."""
+        return _position(self._layout.mate_id)
+
     def position(self) -> Optional[Int]:
+        """Return the zero-based alignment start if available."""
         return _position(self._layout.pos)
 
     def mate_position(self) -> Optional[Int]:
+        """Return the zero-based mate start if available."""
         return _position(self._layout.mate_pos)
 
     def mapping_quality(self) -> Optional[Byte]:
+        """Return MAPQ, treating 255 as unavailable."""
         return _mapq(self._layout.mapq)
 
     def template_length(self) -> Int:
+        """Return the signed template length."""
         return self._layout.tlen
 
     def to_record(self) -> AlignmentRecord:
+        """Copy this row and referenced names into an independent owner."""
         var record = AlignmentRecord()
         record._replace(self)
         return record^
@@ -203,6 +283,7 @@ struct AlignmentRecord(Movable):
     var _layout: Optional[_Layout]
 
     def __init__(out self):
+        """Create an empty record for reuse with read_into()."""
         self._data = List[Byte]()
         self._layout = None
 
@@ -225,6 +306,7 @@ struct AlignmentRecord(Movable):
     def view(
         self,
     ) raises -> AlignmentView[type_of(Span(self._data)).origin, encoding=OWNED]:
+        """Borrow the retained row until replacement. An empty owner raises."""
         if not self._layout:
             raise Error("Empty alignment record")
         return AlignmentView[type_of(Span(self._data)).origin, encoding=OWNED](

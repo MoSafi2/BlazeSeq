@@ -1,6 +1,7 @@
 """Checked BAM core and variable-field boundaries over a complete record."""
 
-from blazeseq.alignment.fields import _le32, _valid_tag_name
+from blazeseq.alignment.fields import _le32
+from blazeseq.alignment.tags import _TagNames, _hex
 from blazeseq.alignment.record import _Slice, _Layout, AlignmentFlags
 from blazeseq.alignment import AlignmentHeader
 
@@ -22,22 +23,29 @@ def _check_aux(
     d: Span[Byte, _], start: Int, cigar: _Slice, placeholder: Bool
 ) raises -> _Slice:
     var actual = cigar
+    var names = _TagNames()
     var i = start
     while i < len(d):
         if len(d) - i < 3:
             raise Error("Truncated BAM tag")
-        if not _valid_tag_name(d[i], d[i + 1]):
-            raise Error("Invalid BAM tag name")
+        names.add(d[i], d[i + 1])
         var cg = placeholder and d[i] == 67 and d[i + 1] == 71
         var kind = d[i + 2]
         i += 3
+        if cg and kind != 66:
+            raise Error("Expected CG:B,I for BAM CIGAR placeholder")
         if kind == 90 or kind == 72:  # Z, H
+            var value = i
             while i < len(d) and d[i]:
                 i += 1
             if i == len(d):
                 raise Error("Unterminated BAM tag")
+            if kind == 72:
+                _hex(d[value:i])
             i += 1
             continue
+        if kind == 65 and i < len(d) and not 33 <= d[i] <= 126:
+            raise Error("Invalid BAM character tag")
         var count = 1
         var array = kind == 66
         if array:
@@ -47,7 +55,11 @@ def _check_aux(
             count = _le32(d, i + 1)
             i += 5
             # A long CIGAR is stored in CG:B,I instead of the two-op stub.
-            if cg and kind == 73 and count > 65535:
+            if cg:
+                if kind != 73 or count == 0:
+                    raise Error(
+                        "Expected nonempty CG:B,I for BAM CIGAR placeholder"
+                    )
                 actual = _Slice(i, i + 4 * count)
         if kind == 99 or kind == 67 or (kind == 65 and not array):
             i += count
@@ -65,6 +77,7 @@ def _check_aux(
 
 
 def decode(d: Span[Byte, _], header: AlignmentHeader) raises -> _Layout:
+    """Validate one BAM record body and locate its variable fields."""
     if len(d) < 32:
         raise Error("Short BAM core")
     var ref_id = _signed(d, 0)
@@ -130,4 +143,6 @@ def decode(d: Span[Byte, _], header: AlignmentHeader) raises -> _Layout:
         _signed(d, 28),
         n,
         True,
+        ref_id,
+        mate_id,
     )

@@ -26,6 +26,8 @@ def test_owner() raises:
     assert_equal(String(row.cigar()), "1S2M1I1M")
     assert_equal(String(row.reference_name()), "chr1")
     assert_equal(String(row.mate_reference_name()), "chr2")
+    assert_equal(row.reference_id().value(), 0)
+    assert_equal(row.mate_reference_id().value(), 1)
     assert_true(row.is_bam())
     assert_true(len(row.raw_tags()) > 0)
     var r = SamReader(ROOT + "reads.sam")

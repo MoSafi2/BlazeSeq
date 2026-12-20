@@ -1,5 +1,8 @@
 """SAM field boundaries and checked integer decoding."""
-from blazeseq.alignment.fields import _letter, _valid_tag_name
+from blazeseq.alignment.fields import _letter
+from blazeseq.alignment.tags import _TagNames, _hex
+from blazeseq.errors import ParseContext
+from blazeseq.io.fields import feature_score
 from blazeseq.alignment.header import AlignmentHeader
 from blazeseq.alignment.record import _Slice, _Layout, AlignmentFlags
 
@@ -52,33 +55,99 @@ def _check_cigar(data: Span[Byte, _], bases: Int) raises:
         raise Error("CIGAR and SEQ lengths differ")
 
 
+def _number(data: Span[Byte, _], low: Int, high: Int) raises:
+    if len(data) and data[0] == 45:
+        _ = _unsigned(data[1:], -low)
+    else:
+        _ = _unsigned(data[1:] if len(data) and data[0] == 43 else data, high)
+
+
+def _float(data: Span[Byte, _]) raises:
+    # Reuse the decimal grammar, excluding the annotation missing-value marker.
+    var value = feature_score(data, ParseContext(0, 0, 0))
+    if not value or abs(value.value()) > 3.4028234663852886e38:
+        raise Error("Invalid SAM float tag")
+
+
+def _array(data: Span[Byte, _]) raises:
+    if not len(data):
+        raise Error("Missing SAM array subtype")
+    var kind = data[0]
+    var low = 0
+    var high = 0
+    if kind == 99:  # c
+        low, high = -128, 127
+    elif kind == 67:  # C
+        high = 255
+    elif kind == 115:  # s
+        low, high = -32768, 32767
+    elif kind == 83:  # S
+        high = 65535
+    elif kind == 105:  # i
+        low, high = -2147483648, 2147483647
+    elif kind == 73:  # I
+        high = 4294967295
+    elif kind != 102:
+        raise Error("Invalid SAM array subtype")
+    var i = 1
+    while i < len(data):
+        if data[i] != 44:
+            raise Error("Expected comma in SAM array")
+        i += 1
+        var start = i
+        while i < len(data) and data[i] != 44:
+            i += 1
+        if kind == 102:
+            _float(data[start:i])
+        else:
+            _number(data[start:i], low, high)
+
+
 def _check_tags(data: Span[Byte, _]) raises:
-    # Validate framing only. Preserve the value bytes, including spaces in Z.
+    var names = _TagNames()
     var i = 0
     while i < len(data):
         if len(data) - i < 5 or data[i + 2] != 58 or data[i + 4] != 58:
             raise Error("Expected TAG:TYPE:VALUE")
-        if not _valid_tag_name(data[i], data[i + 1]):
-            raise Error("Invalid SAM tag name")
+        names.add(data[i], data[i + 1])
         var kind = data[i + 3]
-        if (
-            kind != 65
-            and kind != 105
-            and kind != 102
-            and kind != 90
-            and kind != 72
-            and kind != 66
-        ):
-            raise Error("Invalid SAM tag type")
         i += 5
+        var start = i
         while i < len(data) and data[i] != 9:
             i += 1
+        var value = data[start:i]
+        if kind == 65:
+            if len(value) != 1 or not 33 <= value[0] <= 126:
+                raise Error("Invalid SAM character tag")
+        elif kind == 105:
+            _number(value, -2147483648, 4294967295)
+        elif kind == 102:
+            _float(value)
+        elif kind == 72:
+            _hex(value)
+        elif kind == 66:
+            _array(value)
+        elif kind != 90:
+            raise Error("Invalid SAM tag type")
         i += 1
         if i == len(data):
             raise Error("Empty SAM tag")
 
 
-def scan[o: ImmOrigin](d: Span[Byte, o]) raises -> _Layout:
+def _resolve(
+    header: AlignmentHeader, name: Span[Byte, _], required: Bool
+) raises -> Int:
+    if not len(name) or (not required and not len(header.names)):
+        return -1
+    var key = String(unsafe_from_utf8=name)
+    if case .some(id) = header.reference_id(key):
+        return id
+    raise Error("Unknown SAM reference: ", key)
+
+
+def scan(
+    d: Span[Byte, _], header: AlignmentHeader, required: Bool
+) raises -> _Layout:
     """Split only the required fields. Optional tags have no field count cap."""
     if not len(d) or d[0] == 64:
         raise Error("Expected SAM alignment")
@@ -119,8 +188,12 @@ def scan[o: ImmOrigin](d: Span[Byte, o]) raises -> _Layout:
     _check_tags(d[i:])
     var reference = _optional(d, f[2])
     var mate = _optional(d, f[6])
+    var ref_id = _resolve(header, reference.get(d), required)
+    var mate_id = ref_id
     if mate.end == mate.start + 1 and d[mate.start] == 61:
         mate = reference
+    else:
+        mate_id = _resolve(header, mate.get(d), required)
 
     return _Layout(
         _optional(d, f[0]),
@@ -137,37 +210,71 @@ def scan[o: ImmOrigin](d: Span[Byte, o]) raises -> _Layout:
         _tlen(f[8].get(d)),
         bases.end - bases.start,
         False,
+        ref_id,
+        mate_id,
     )
 
 
 def add_header_line(mut header: AlignmentHeader, line: Span[Byte, _]) raises:
+    """Validate and retain one SAM header line without its terminator."""
     if len(line) < 3 or line[0] != 64 or (len(line) > 3 and line[3] != 9):
         raise Error("Invalid SAM header line")
-    if line[1] == 83 and line[2] == 81:  # @SQ
-        var name = String()
-        var length = 0
-        var i = 4
-        while i < len(line):
-            var start = i
-            while i < len(line) and line[i] != 9:
-                i += 1
-            var field = line[start:i]
-            if len(field) < 4 or field[2] != 58:
-                raise Error("Invalid @SQ field")
-            var value = field[3:]
-            if field[0] == 83 and field[1] == 78:
-                if name.byte_length():
-                    raise Error("Duplicate SN")
-                for c in value:
-                    if c < 33 or c > 126:
-                        raise Error("Invalid reference name")
-                name = String(unsafe_from_utf8=value)
-            elif field[0] == 76 and field[1] == 78:
-                if length:
-                    raise Error("Duplicate LN")
-                length = _unsigned(value, 2147483647)
-                if length == 0:
-                    raise Error("Invalid reference length")
+    if line[1] == 67 and line[2] == 79:  # @CO has free-form text
+        header.lines.append(List(line))
+        return
+    var hd = line[1] == 72 and line[2] == 68
+    var sq = line[1] == 83 and line[2] == 81
+    var rg = line[1] == 82 and line[2] == 71
+    var pg = line[1] == 80 and line[2] == 71
+    if not (hd or sq or rg or pg):
+        raise Error("Unknown SAM header record")
+    if hd and len(header.lines):
+        raise Error("@HD must be first")
+    var name = String()
+    var length = 0
+    var version = False
+    var tags = _TagNames()
+    var i = 4
+    while i < len(line):
+        var start = i
+        while i < len(line) and line[i] != 9:
             i += 1
+        var field = line[start:i]
+        if len(field) < 4 or field[2] != 58:
+            raise Error("Invalid SAM header field")
+        tags.add(field[0], field[1])
+        var value = field[3:]
+        if (sq and field[0] == 83 and field[1] == 78) or (
+            (rg or pg) and field[0] == 73 and field[1] == 68
+        ):
+            for c in value:
+                if Int(c) < (33 if sq else 32) or c > 126:
+                    raise Error("Invalid SAM header identifier")
+            name = String(unsafe_from_utf8=value)
+        elif sq and field[0] == 76 and field[1] == 78:
+            length = _unsigned(value, 2147483647)
+        elif hd and field[0] == 86 and field[1] == 78:
+            var dot = False
+            for j in range(len(value)):
+                if value[j] == 46 and not dot and j and j + 1 < len(value):
+                    dot = True
+                elif not 48 <= value[j] <= 57:
+                    raise Error("Invalid @HD version")
+            version = dot
+        i += 1
+    if hd and not version:
+        raise Error("Missing or invalid @HD version")
+    if sq:
         header._add_reference(name^, length)
+    elif rg or pg:
+        if not name.byte_length():
+            raise Error("Missing SAM header ID")
+        if rg:
+            if name in header.read_groups:
+                raise Error("Duplicate @RG ID")
+            header.read_groups[name^] = len(header.lines)
+        else:
+            if name in header.programs:
+                raise Error("Duplicate @PG ID")
+            header.programs[name^] = len(header.lines)
     header.lines.append(List(line))

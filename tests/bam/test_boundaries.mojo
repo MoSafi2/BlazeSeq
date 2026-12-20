@@ -398,3 +398,57 @@ def test_auxiliary_types_and_truncations() raises:
 
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()
+
+
+def test_completion_status() raises:
+    for marker in [False, True]:
+        var data = header()
+        data.extend(frame(body()))
+        var stream = member(data)
+        if marker:
+            stream.extend(member(List[Byte]()))
+        var r = BamReader(MemoryReader(stream^), capacity=1)
+        assert_true(r.has_more())
+        assert_true(not r.missing_eof_marker())
+        assert_true(Bool(r.next_view()))
+        assert_true(not r.missing_eof_marker())
+        assert_true(not r.next_record())
+        assert_true(not r.has_more())
+        assert_equal(r.missing_eof_marker(), not marker)
+        assert_true(not r.next_view())
+
+
+def test_auxiliary_validation() raises:
+    var cases: List[List[Byte]] = [
+        [88, 89, 72, 65, 0],
+        [88, 89, 72, 65, 71, 0],
+        [88, 89, 65, 32],
+        [88, 89, 90, 0, 88, 89, 67, 0],
+    ]
+    for tags in cases:
+        var data = body()
+        data.extend(Span(tags))
+        with assert_raises():
+            var r = reader(data)
+            _ = r.next_view()
+
+
+def test_short_cg() raises:
+    var data = body()
+    data[12] = 2
+    data[16] = 2
+    put(data, 36)  # 2S
+    put(data, 35)  # 2N
+    data.extend([0x12, 0, 0, 67, 71, 66, 73])
+    put(data, 3)
+    put(data, 16)
+    put(data, 17)
+    put(data, 18)
+    var r = reader(data)
+    var row = r.next_view().value()
+    assert_equal(String(row.cigar()), "1M1I1D")
+    assert_equal(len(row.raw_tags()), 20)
+    data[len(data) - 4] = 31
+    reject(data, "opcode")
+    data[48] = 67
+    reject(data, "CG:B,I")

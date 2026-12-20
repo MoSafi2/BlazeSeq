@@ -20,6 +20,22 @@ Positions are zero-based. Unavailable positions and MAPQ return `None`. Sequence
 
 Use the checked loop above to propagate parse failures. The convenience `views()` and `records()` loops report errors and stop. Borrowed rows and their fields expire on advancement. Keep a row with `row.to_record()` or `reader.next_record()`, and call `record.view()` to access its fields. For repeated reads into the same allocation, pass an `AlignmentRecord` to `reader.read_into(record)`.
 
+## References and validation
+
+With an `@SQ` dictionary, every named SAM reference and mate must match a declared `SN`. The reader resolves `=` to the current reference. Unknown names raise a parse error. The reader preserves FLAG bits, including on placed unmapped reads.
+
+Without a dictionary, SAM names are available but their IDs are absent. Pass `require_dictionary=True` to reject named references in that case. Unplaced reads with `*` names remain valid.
+
+Use `row.reference_id()` and `row.mate_reference_id()` for zero-based indices into `reader.header().names` and `lengths`. Owned records retain these indices and the resolved names. The header maps read group and program IDs to positions in `header.lines` through `read_groups` and `programs`.
+
+Checked alignment reads validate auxiliary field boundaries and reject duplicate tags. SAM checks integer and array ranges, decimal floats, character tags and hex bytes. BAM checks binary payload lengths, character tags and hex bytes. A matching BAM CIGAR placeholder with a valid `CG:B,I` array exposes the decoded operations through `cigar()`. The original bytes remain in `raw_tags()`.
+
+## Check completion
+
+Drive `next_view()` or `next_record()` to clean EOF for a complete scan. `has_more()` is a hint and can return false after failure. Ordinary loops report errors to standard error and stop.
+
+After a clean BAM scan, `reader.missing_eof_marker()` reports whether the final empty BGZF member was absent. A missing marker can indicate a file cut between complete blocks. A truncated block or record raises an error during the scan.
+
 ## Choose a record lifetime
 
 | Goal | Checked call | Ordinary iteration |
