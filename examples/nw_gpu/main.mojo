@@ -1,81 +1,32 @@
-"""Compare CPU and GPU Needleman-Wunsch scores for synthetic 40 bp reads.
+"""Compare GPU alignment scores with an independent CPU pass over FASTQ."""
 
-Run with a compatible accelerator from the repository root.
-
-    pixi run mojo run -I . examples/nw_gpu/main.mojo
-"""
-
-from std.sys import has_accelerator, exit
-from blazeseq.fastq.record_batch import FastqBatch
+from std.sys import argv
 from max.gpu.host import DeviceContext
-
-from examples.nw_gpu.execution import (
-    load_batches_synthetic,
-    setup_reference,
-    run_gpu_nw,
-    run_cpu_nw,
-    scores_match,
-    total_record_count,
-    REF_40BP,
-)
+from blazeseq import FastqReader, MemoryReader
+from blazeseq.fastq.synthetic import generate_synthetic_fastq_buffer
+from examples.nw_gpu.execution import check_alignments
 
 
 def main() raises:
-    # Require an accelerator; this example is for GPU benchmarking.
-    comptime if not has_accelerator():
-        print("No GPU detected. This example requires a compatible GPU.")
-        exit(1)
-
-    # Generate synthetic data only (no file I/O). 1M reads, 40 bp each.
-    print("Generating 1 million 40 bp synthetic reads...")
-    var batches = load_batches_synthetic(1_000_000, 40)
-    print("Generated 1M reads (40 bp each).")
-
-    var total = total_record_count(batches)
-    print(t"Total records: {total}")
-    print(t"Reference (40 bp): {REF_40BP}")
-
-    # Upload reference to device and get buffer + length for kernel calls.
-    var ctx = DeviceContext()
-    var (ref_buffer, ref_len) = setup_reference(ctx, REF_40BP)
-
-    # Run both backends and measure wall-clock time; collect scores for validation.
-    var gpu_result = run_gpu_nw(batches, ref_buffer, ref_len, ctx)
-    var gpu_sec = gpu_result[0]
-    var gpu_scores = gpu_result[1].copy()
-
-    var cpu_result = run_cpu_nw(batches, REF_40BP)
-    var cpu_sec = cpu_result[0]
-    var cpu_scores = cpu_result[1].copy()
-
-    # print("GPU scores: ", gpu_scores[1:10])
-    # print("CPU scores: ", cpu_scores[1:10])
-    print("")
-    print(t"GPU time:  {gpu_sec} s")
-    print(t"CPU time:  {cpu_sec} s")
-    print(t"Acceleration ratio (CPU/GPU): {cpu_sec / gpu_sec}x")
-
-    # Validate that GPU and CPU produce the same alignment scores.
-    var match_result = scores_match(gpu_scores, cpu_scores)
-    var match_result_bool: Bool = match_result[0]
-    var mismatch_idx = match_result[1]
-    if match_result_bool:
-        print(
-            t"Validation: GPU and CPU results match ({len(gpu_scores)} scores)."
-        )
-    else:
-        if mismatch_idx == -1:
+    var args = argv()
+    var reference = String("ACGT") * 10
+    with DeviceContext() as ctx:
+        if len(args) == 1:
+            var data = generate_synthetic_fastq_buffer(
+                1_000_000, 40, 40, 33, 73, "generic"
+            )
+            var reader = FastqReader(MemoryReader(data.copy()))
+            var check = FastqReader(MemoryReader(data^))
             print(
-                t"Validation FAILED: length mismatch (GPU: {len(gpu_scores)},"
-                t" CPU: {len(cpu_scores)})"
+                check_alignments(ctx, reader, check, reference),
+                "scores verified",
+            )
+        elif len(args) == 2:
+            var reader = FastqReader(String(args[1]))
+            var check = FastqReader(String(args[1]))
+            print(
+                check_alignments(ctx, reader, check, reference),
+                "scores verified",
             )
         else:
-            print(
-                t"Validation FAILED: first mismatch at record index"
-                t" {mismatch_idx}"
-            )
-            print(
-                t"  GPU score: {gpu_scores[mismatch_idx]}, CPU score:"
-                t" {cpu_scores[mismatch_idx]}"
-            )
-        exit(1)
+            raise Error("Expected at most one FASTQ path")

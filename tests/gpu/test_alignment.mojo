@@ -1,28 +1,43 @@
 """Check the example kernel against known scores and the CPU reference."""
 
-from blazeseq import FastqBatch, FastqRecord
+from blazeseq import FastqReader, MemoryReader
 from max.gpu.host import DeviceContext
 from std.sys import has_accelerator
 from std.testing import assert_equal, TestSuite
-from examples.nw_gpu.execution import setup_reference, run_gpu_nw, run_cpu_nw
+from examples.nw_gpu.execution import check_alignments
+from examples.nw_gpu.kernels import needleman_wunsch_cpu
 
 
 def assert_alignment(
     reference: String, queries: List[String], expected: List[Int32]
 ) raises:
-    var batch = FastqBatch()
-    for query in queries:
-        batch.add(FastqRecord("read", query, String("I") * query.byte_length()))
-    var batches = List[FastqBatch]()
-    batches.append(batch^)
-    var ctx = DeviceContext()
-    var (ref_buffer, ref_len) = setup_reference(ctx, reference)
-    var gpu = run_gpu_nw(batches, ref_buffer, ref_len, ctx)
-    var cpu = run_cpu_nw(batches, reference)
-    assert_equal(len(gpu[1]), len(expected))
-    for i in range(len(expected)):
-        assert_equal(gpu[1][i], expected[i])
-        assert_equal(gpu[1][i], cpu[1][i])
+    var data = String()
+    assert_equal(len(queries), len(expected))
+    for i in range(len(queries)):
+        var query = queries[i]
+        assert_equal(
+            needleman_wunsch_cpu(reference, query.as_bytes()), expected[i]
+        )
+        data += (
+            String("@read\n")
+            + query
+            + "\n+\n"
+            + String("I") * query.byte_length()
+            + "\n"
+        )
+    with DeviceContext() as ctx:
+        var reader = FastqReader(MemoryReader(data.copy()))
+        var check = FastqReader(MemoryReader(data^))
+        assert_equal(
+            check_alignments(ctx, reader, check, reference, batch_size=2),
+            len(expected),
+        )
+
+
+def test_packed_boundaries_and_partial_batch() raises:
+    assert_alignment(
+        "A", [String("A") * 31, "NN", String("A") * 257], [-29, -2, -255]
+    )
 
 
 def test_matches_mismatches_and_gaps() raises:

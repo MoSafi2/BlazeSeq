@@ -54,6 +54,11 @@ Upload packed sequences and logical endpoints using the [device batch example](d
 pixi run mojo run -I . examples/device_batches.mojo tests/test_data/fastq_parser/example.fastq
 ```
 
-The [alignment example](nw_gpu/README.md) shows how application code can
-use uploaded batches. Cross-compile with `pixi run check-gpu`. Running
-the example requires a compatible device.
+The [alignment example](nw_gpu/README.md) reads packed sequences directly
+in a GPU kernel and checks every score against the original FASTQ.
+
+```bash
+pixi run mojo run -I . examples/nw_gpu/main.mojo tests/test_data/fastq_parser/example.fastq
+```
+
+Use `pixi run check-gpu` to cross-compile both examples without a GPU.
