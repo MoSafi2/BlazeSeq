@@ -14,21 +14,21 @@ Key features:
 - Readers: `FileReader`, `MemoryReader`, `GZFile`, `RapidgzipReader`. Writers: `FileWriter`, `MemoryWriter`, `GZWriter`.
 
 Exceptions:
-- The public API (e.g. `FastqParser.next_view()`, `next_record()`) raises only Mojo `Error` and `EOFError`. Parse and buffer-capacity failures use `Error` with consistent messages; end-of-input uses `EOFError`. Iterators (`records()`, `views()`, `batches()`) catch `EOFError` and raise `StopIteration` instead.
+- The public API (e.g. `FastqReader.next_view()`, `next_record()`) raises only Mojo `Error` and `EOFError`. Parse and buffer-capacity failures use `Error` with consistent messages; end-of-input uses `EOFError`. Iterators (`records()`, `views()`, `batches()`) catch `EOFError` and raise `StopIteration` instead.
 
 Example:
     ```mojo
-    from blazeseq import FastqParser, FileReader
+    from blazeseq import FastqReader, FileReader
     from std.pathlib import Path
 
-    var parser = FastqParser[FileReader](FileReader(Path("data.fastq")), "generic")
+    var parser = FastqReader[FileReader](FileReader(Path("data.fastq")), "generic")
     for record in parser.records():
         print(record.id())
     ```
 """
 
 from blazeseq.fastq.record import FastqRecord, FastqView
-from blazeseq.fastq.parser import FastqParser, ParserConfig
+from blazeseq.fastq.reader import FastqReader
 from blazeseq.fasta import FastaRecord, FastaParser
 from blazeseq.fai import FaiRecord, FaiView, FaiParser
 from blazeseq.fastq.record_batch import (

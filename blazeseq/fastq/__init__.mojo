@@ -1,5 +1,5 @@
 from blazeseq.fastq.record import FastqRecord, FastqView, Validator
-from blazeseq.fastq.parser import FastqParser, ParserConfig
+from blazeseq.fastq.reader import FastqReader
 from blazeseq.fastq.record_batch import (
     FastqBatch,
     DeviceFastqBatch,

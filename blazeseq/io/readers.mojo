@@ -159,14 +159,14 @@ def read_into_span[
 
 
 struct FileReader(Movable, Reader):
-    """Reader that reads from a file on disk. Use with `FastqParser` for .fastq files.
+    """Reader that reads from a file on disk. Use with `FastqReader` for .fastq files.
 
     Example:
         ```mojo
-        from blazeseq import FileReader, FastqParser
+        from blazeseq import FileReader, FastqReader
         from std.pathlib import Path
         var r = FileReader(Path("data.fastq"))
-        var parser = FastqParser[FileReader](r^, "generic")
+        var parser = FastqReader[FileReader](r^, "generic")
         for record in parser.records():
             _ = record.id()
         ```
@@ -303,15 +303,15 @@ struct ZLib(Movable):
 struct GZFile(Movable, Reader):
     """Reader for gzip-compressed files (.gz). Implements the `Reader` trait like `FileReader`.
 
-    Use for .fastq.gz files with `FastqParser`. Some builds auto-detect uncompressed
+    Use for .fastq.gz files with `FastqReader`. Some builds auto-detect uncompressed
     files and pass through; see module docstring. Same interface as `FileReader`
     for drop-in use with parsers.
 
     Example:
         ```mojo
-        from blazeseq import GZFile, FastqParser
+        from blazeseq import GZFile, FastqReader
         var r = GZFile("data.fastq.gz", "rb")
-        var parser = FastqParser[GZFile](r^, "illumina_1.8")
+        var parser = FastqReader[GZFile](r^, "illumina_1.8")
         for record in parser.records():
             _ = record.id()
         ```

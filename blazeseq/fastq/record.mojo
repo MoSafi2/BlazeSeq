@@ -22,7 +22,7 @@ struct Validator(Copyable):
 
     Structure (@, +, seq/qual length) is validated in the parser hot loop; this
     validator only runs optional ASCII and quality-range checks when enabled via
-    ParserConfig (check_ascii, check_quality). Used by FastqParser when those flags
+    compile-time flags (check_ascii, check_quality). Used by FastqReader when those flags
     are True; can also be used standalone on FastqRecord or FastqView.
 
     Attributes:
@@ -446,9 +446,9 @@ struct FastqView[mut: Bool, //, origin: Origin[mut=mut]](
 
     Example:
         ```mojo
-        from blazeseq import FastqParser, FileReader
+        from blazeseq import FastqReader, FileReader
         from std.pathlib import Path
-        var parser = FastqParser[FileReader](FileReader(Path("data.fastq")), "generic")
+        var parser = FastqReader[FileReader](FileReader(Path("data.fastq")), "generic")
         for view in parser.views():
             _ = view.id()
             _ = view.sequence()

@@ -104,7 +104,7 @@ struct LineIteratorError(
 struct EOFError(TrivialRegisterPassable, Writable):
     """Raised when no more input is available (end of file or stream).
 
-    `FastqParser` and `LineIterator` raise `EOFError` when `next_view()/next_record()`
+    `FastqReader` and `LineIterator` raise `EOFError` when `next_view()/next_record()`
     or `next_line()` is called and there is no more data. Iterators catch it
     and raise StopIteration instead.
     """
@@ -117,7 +117,7 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
     """
         Buffered reader over a Reader. Fills an internal buffer and exposes
         `view()`, `consume()`, `stream_position()`, etc. Used by `LineIterator` and
-        thus by FastqParser. Supports buffer growth for long lines when
+        thus by FastqReader. Supports buffer growth for long lines when
         enabled in LineIterator.
 
         Unsafe, low-level building block: callers must uphold preconditions.
