@@ -19,8 +19,8 @@ backend = { name = "pixi-build-mojo", version = "0.*", channels = [
 ] }
 
 [package.host-dependencies]
-mojo-compiler = "==1.3.0"
-max = "==26.8.0"
+mojo-compiler = ">=1.3"
+max = ">=26.8"
 
 # [package.target.linux-64.host-dependencies]
 # rapidgzip-mojo = { url = "https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.1.1/rapidgzip-mojo-0.1.1-hb0f4dca_0.conda" }
@@ -30,8 +30,8 @@ max = "==26.8.0"
 
 
 [package.build-dependencies]
-mojo-compiler = "==1.3.0"
-max = "==26.8.0"
+mojo-compiler = ">=1.3"
+max = ">=26.8"
 rattler-build = "*"
 
 # [package.target.linux-64.build-dependencies]
@@ -41,12 +41,12 @@ rattler-build = "*"
 # rapidgzip-mojo = { git = "https://github.com/MoSafi2/rapidgzip_mojo.git" }
 
 [package.run-dependencies]
-mojo = "==1.3.0"
-max = "==26.8.0"
+mojo = ">=1.3"
+max = ">=26.8"
 
 [dependencies]
-mojo = "==1.3.0"
-max = "==26.8.0"
+mojo = ">=1.3"
+max = ">=26.8"
 
 # [target.linux-64.dependencies]
 # rapidgzip-mojo = { git = "https://github.com/MoSafi2/rapidgzip_mojo.git" }

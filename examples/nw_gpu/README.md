@@ -23,7 +23,7 @@ The GPU kernel assigns one block per read; each block fills its two-row DP table
 
 - A **compatible Nvidia, AMD, or Apple silicon GPU** Check mojo [list of compatbile GPUs](https://docs.modular.com/max/packages/#gpu-compatibility).
 
-Device transfer types and helpers are provided by the core `blazeseq` package, using MAX 26.7.0.
+Device transfer types and helpers are provided by the core `blazeseq` package, using MAX 26.8 or later.
 
 ## How to run
 

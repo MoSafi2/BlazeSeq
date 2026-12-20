@@ -5,7 +5,7 @@
 [![Run Mojo tests](https://github.com/MoSafi2/BlazeSeq/actions/workflows/run-tests.yml/badge.svg?branch=main)](https://github.com/MoSafi2/BlazeSeq/actions/workflows/run-tests.yml)
 [![Build and deploy docs](https://github.com/MoSafi2/BlazeSeq/actions/workflows/docs.yml/badge.svg)](https://github.com/MoSafi2/BlazeSeq/actions/workflows/docs.yml)
 [![Docs](https://img.shields.io/badge/docs-GitHub_Pages-blue)](https://mosafi2.github.io/BlazeSeq/)
-[![Mojo](https://img.shields.io/badge/Mojo-1.2.0-fire)](https://mojolang.org)
+[![Mojo](https://img.shields.io/badge/Mojo-1.3+-fire)](https://mojolang.org)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 A high-throughput **FASTQ** parser written in [Mojo](https://docs.modular.com/mojo/). BlazeSeq targets several GB/s throughput from disk using zero-copy parsing, with owned records and GPU-friendly batching for read pipelines. It also supports streaming **FASTA** and samtools-style **`.fai`** index files (five- or six-column rows from `faidx`, index metadata only). Gzip parsing remains available through `GZFile` and a temporary `RapidgzipReader` compatibility wrapper while the external `rapidgzip` dependency is disabled. Configurable validation is available — all through a single unified API.
@@ -34,7 +34,7 @@ Use BlazeSeq as a Mojo dependency in your project. Install [pixi](https://prefix
 blazeseq = { git = "https://github.com/MoSafi2/BlazeSeq", branch = "main" }
 ```
 
-Then run `pixi install`. BlazeSeq requires Mojo 1.2.0 and MAX 26.7.0; CPU parsing runs without GPU hardware. Device batches and transfer helpers are part of `blazeseq`.
+Then run `pixi install`. BlazeSeq requires Mojo 1.3 or later and MAX 26.8 or later. CPU parsing runs without GPU hardware. Device batches and transfer helpers are part of `blazeseq`.
 
 ## Python bindings (experimental)
 

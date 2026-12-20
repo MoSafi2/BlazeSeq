@@ -81,7 +81,7 @@ def plot_results(groups, path: Path, *, warmups: int, runs: int, cpu: int):
         axis.spines[["top", "right"]].set_visible(False)
         axis.grid(axis="x", alpha=0.2)
         axis.set_axisbelow(True)
-    figure.suptitle("BlazeSeq · Mojo 1.2.0 / MAX 26.7.0 vs C and Rust", fontsize=16)
+    figure.suptitle("BlazeSeq vs C and Rust", fontsize=16)
     figure.supxlabel(
         f"Local Linux CPU {cpu} · {warmups} warmups, {runs} samples · error bars: IQR · blue: BlazeSeq, gray: competitors",
         fontsize=10,
@@ -229,7 +229,11 @@ def main():
         versions[command] = subprocess.check_output(
             [command, "--version"], text=True
         ).splitlines()[0]
-    versions["max"] = "26.7.0"
+    versions["max"] = next(
+        pkg["version"] for pkg in json.loads(subprocess.check_output(
+            ["pixi", "list", "-e", "benchmark", "--json"]
+        )) if pkg["name"] == "max"
+    )
     libraries = {}
     for relative in RUST_RUNNERS:
         lock = tomllib.loads((ROOT / "benchmark" / relative / "Cargo.lock").read_text())
