@@ -11,35 +11,184 @@ from blazeseq.io.readers import Reader, FileReader
 
 
 struct FastqReader[
-    R: Reader = FileReader, *,
+    R: Reader = FileReader,
+    *,
     check_ascii: Bool = False,
     check_quality: Bool = False,
     grow: Bool = False,
 ](Movable):
-    """Use FastqReader(path) or inject a Reader. Validation flags specialize code."""
+    """Use FastqReader(path) or inject a Reader. Validation flags specialize code.
+    """
+
     var src: BufferedSource[Self.R, Self.grow]
     var quality_schema: QualitySchema
     var _batch_size: Int
 
     def __init__(
-        out self, var reader: Self.R, schema: String = "generic", *,
-        capacity: Int = DEFAULT_CAPACITY, max_capacity: Int = MAX_CAPACITY,
+        out self,
+        var reader: Self.R,
+        schema: String = "generic",
+        *,
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = MAX_CAPACITY,
         batch_size: Int = DEFAULT_BATCH_SIZE,
     ) raises:
         if capacity <= 0 or max_capacity < capacity or batch_size <= 0:
             raise Error("Invalid FASTQ capacity, maximum or batch size")
-        self.src = BufferedSource[Self.R, Self.grow](reader^, capacity, max_capacity)
+        self.src = BufferedSource[Self.R, Self.grow](
+            reader^, capacity, max_capacity
+        )
         self.quality_schema = _parse_schema(schema)
         self._batch_size = batch_size
 
     def __init__(
-        out self: FastqReader[FileReader, check_ascii=Self.check_ascii, check_quality=Self.check_quality, grow=Self.grow],
-        path: String, *, schema: String = "generic",
-        capacity: Int = DEFAULT_CAPACITY, max_capacity: Int = MAX_CAPACITY,
+        out self: FastqReader[
+            FileReader,
+            check_ascii=Self.check_ascii,
+            check_quality=Self.check_quality,
+            grow=Self.grow,
+        ],
+        path: String,
+        *,
+        schema: String = "generic",
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = MAX_CAPACITY,
         batch_size: Int = DEFAULT_BATCH_SIZE,
     ) raises:
-        self = type_of(self)(FileReader(Path(path)), schema, capacity=capacity,
-                             max_capacity=max_capacity, batch_size=batch_size)
+        self = type_of(self)(
+            FileReader(Path(path)),
+            schema,
+            capacity=capacity,
+            max_capacity=max_capacity,
+            batch_size=batch_size,
+        )
 
     def has_more(self) -> Bool:
         return self.src.has_more()
+
+    def next_view(
+        mut self,
+    ) raises ParseError -> Optional[
+        FastqView[origin=type_of(self.src.reader.view()).origin]
+    ]:
+        if case .some(offsets) = self.src.scan():
+            var pos = self.src.reader.stream_position()
+            var data = self.src.reader.take(offsets.record_end + 1)
+            var row = FastqView(
+                _strip_spaces(data[1 : offsets.seq_start - 1]),
+                _line(data[offsets.seq_start : offsets.sep_start - 1]),
+                _line(data[offsets.qual_start : offsets.record_end]),
+                self.quality_schema.OFFSET,
+            )
+            comptime if Self.check_ascii or Self.check_quality:
+                var validator = Validator(
+                    Self.check_ascii, Self.check_quality, self.quality_schema
+                )
+                var code = validator._validate(row)
+                if code != FastxErrorCode.OK:
+                    self.src.failed = True
+                    raise ParseError(
+                        code.message(),
+                        self.src.number + 1,
+                        4 * self.src.number + 1,
+                        Int64(pos),
+                    )
+            self.src.number += 1
+            return row
+        return None
+
+    def views(
+        mut self,
+    ) -> _Views[
+        Self.R, Self.check_ascii, Self.check_quality, Self.grow, origin_of(self)
+    ]:
+        return _Views(Pointer(to=self))
+
+
+from blazeseq.utils import _strip_spaces
+
+
+def _line[o: ImmOrigin](data: Span[Byte, o]) -> Span[Byte, o]:
+    if len(data) and data[len(data) - 1] == 13:
+        return data[: len(data) - 1]
+    return data
+
+
+@fieldwise_init
+struct _Views[R: Reader, a: Bool, q: Bool, g: Bool, o: MutOrigin](Movable):
+    var src: Pointer[
+        FastqReader[
+            Self.R, check_ascii=Self.a, check_quality=Self.q, grow=Self.g
+        ],
+        Self.o,
+    ]
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(
+        mut self,
+    ) raises StopIteration -> FastqView[
+        origin=type_of(self.src[].src.reader.view()).origin
+    ]:
+        try:
+            if case .some(row) = self.src[].next_view():
+                return row
+        except err:
+            print(err)
+        raise StopIteration()
+
+    def enumerate(
+        var self, start: Int = 0
+    ) -> _Enumerate[Self.R, Self.a, Self.q, Self.g, Self.o]:
+        return _Enumerate(self^, start)
+
+    def zip[
+        B: Reader, x: Bool, y: Bool, z: Bool, p: MutOrigin
+    ](var self, var other: _Views[B, x, y, z, p]) -> _Zip[
+        Self.R, Self.a, Self.q, Self.g, Self.o, B, x, y, z, p
+    ]:
+        return _Zip(self^, other^)
+
+
+@fieldwise_init
+struct _Enumerate[R: Reader, a: Bool, q: Bool, g: Bool, o: MutOrigin](Movable):
+    var cursor: _Views[Self.R, Self.a, Self.q, Self.g, Self.o]
+    var index: Int
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(
+        mut self,
+    ) raises StopIteration -> Tuple[Int, type_of(self.cursor.__next__())]:
+        var i = self.index
+        self.index += 1
+        return i, self.cursor.__next__()
+
+
+@fieldwise_init
+struct _Zip[
+    R: Reader,
+    a: Bool,
+    q: Bool,
+    g: Bool,
+    o: MutOrigin,
+    B: Reader,
+    x: Bool,
+    y: Bool,
+    z: Bool,
+    p: MutOrigin,
+](Movable):
+    var left: _Views[Self.R, Self.a, Self.q, Self.g, Self.o]
+    var right: _Views[Self.B, Self.x, Self.y, Self.z, Self.p]
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(
+        mut self,
+    ) raises StopIteration -> Tuple[
+        type_of(self.left.__next__()), type_of(self.right.__next__())
+    ]:
+        return self.left.__next__(), self.right.__next__()

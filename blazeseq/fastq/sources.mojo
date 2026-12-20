@@ -2,7 +2,10 @@
 
 from blazeseq.io import BufferedReader, Reader
 from blazeseq.fastq.scan import (
-    RecordOffsets, SearchPhase, _scan_record_masks, _validate_fastq_structure_fast,
+    RecordOffsets,
+    SearchPhase,
+    _scan_record_masks,
+    _validate_fastq_structure_fast,
 )
 from blazeseq.errors import ParseError, FastxErrorCode
 
@@ -13,18 +16,26 @@ struct BufferedSource[R: Reader, grow: Bool](Movable):
     var number: Int
     var failed: Bool
 
-    def __init__(out self, var reader: Self.R, capacity: Int, maximum: Int) raises:
+    def __init__(
+        out self, var reader: Self.R, capacity: Int, maximum: Int
+    ) raises:
         self.reader = BufferedReader(reader^, capacity)
         self.maximum = maximum
         self.number = 0
         self.failed = False
 
     def has_more(self) -> Bool:
-        return not self.failed and (len(self.reader) > 0 or not self.reader.is_eof())
+        return not self.failed and (
+            len(self.reader) > 0 or not self.reader.is_eof()
+        )
 
     def error(self, message: String) -> ParseError:
-        return ParseError(message, self.number+1, 4*self.number+1,
-                          Int64(self.reader.stream_position()))
+        return ParseError(
+            message,
+            self.number + 1,
+            4 * self.number + 1,
+            Int64(self.reader.stream_position()),
+        )
 
     def scan(mut self) raises ParseError -> Optional[RecordOffsets]:
         if self.failed:
@@ -47,7 +58,9 @@ struct BufferedSource[R: Reader, grow: Bool](Movable):
                 if phase != SearchPhase.QUAL or size == offsets.qual_start:
                     raise self.error(FastxErrorCode.UNEXPECTED_EOF.message())
                 offsets.record_end = size
-                code = _validate_fastq_structure_fast(self.reader.view(), offsets)
+                code = _validate_fastq_structure_fast(
+                    self.reader.view(), offsets
+                )
                 done = True
             if done:
                 if code != FastxErrorCode.OK:

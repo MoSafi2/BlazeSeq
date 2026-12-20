@@ -175,9 +175,7 @@ def _store_newline_offset(
     elif found == 3:
         offsets.qual_start = abs_pos
     else:  # found == 4
-        offsets.record_end = (
-            abs_pos - 1
-        )  # record_end is exclusive quality end
+        offsets.record_end = abs_pos - 1  # record_end is exclusive quality end
 
 
 def _record_snippet[
@@ -209,9 +207,9 @@ def _validate_fastq_structure_fast[
         return FastxErrorCode.SEP_NO_PLUS
     var seq_len = offsets.sep_start - offsets.seq_start - 1
     var qual_len = offsets.record_end - offsets.qual_start
-    if seq_len and view[offsets.sep_start-2] == carriage_return:
+    if seq_len and view[offsets.sep_start - 2] == carriage_return:
         seq_len -= 1
-    if qual_len and view[offsets.record_end-1] == carriage_return:
+    if qual_len and view[offsets.record_end - 1] == carriage_return:
         qual_len -= 1
     if seq_len != qual_len:
         return FastxErrorCode.SEQ_QUAL_LEN_MISMATCH
