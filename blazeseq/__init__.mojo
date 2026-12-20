@@ -1,11 +1,14 @@
 """Read and write sequencing records with BlazeSeq.
 
-Read FASTQ, FASTA, FAI, BED, GFF3, GTF and delimited rows.
+Read FASTQ, FASTA, FAI, BED, GFF3, GTF, SAM, BAM and delimited rows.
 Use next_view() for borrowed fields and next_record() for owned records.
 Both return None at clean EOF and raise ParseError on read failure.
 Tabular views parse fields lazily. Call validate() for complete checks.
 Explicit views() and records() loops report errors to stderr and stop.
 Only FASTQ supports batches and GPU transfer.
+
+SamReader and BamReader share alignment views and owned records.
+Use checked reads for complete scans. Alignment support is read-only.
 
 Write plain or gzip output with a scoped writer. Consume each view
 before advancing the reader.

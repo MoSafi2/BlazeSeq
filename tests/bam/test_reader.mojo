@@ -124,5 +124,38 @@ def test_long_cigar() raises:
     raise Error("Record size limit ignored")
 
 
+def test_alignment_iterators() raises:
+    var bam = BamReader(ROOT + "reads.bam", capacity=1)
+    var sam = SamReader(ROOT + "reads.sam.gz", capacity=1)
+    var count = 0
+    for i, row in bam.views().enumerate(start=1):
+        assert_equal(i, count + 1)
+        assert_equal(
+            String(row.qname()), String(sam.next_view().value().qname())
+        )
+        count += 1
+    assert_equal(count, 3)
+    var text = SamReader(ROOT + "reads.sam", capacity=1)
+    var binary = BamReader(ROOT + "reads.bam", capacity=1)
+    count = 0
+    for i, row in text.views().enumerate():
+        assert_equal(i, count)
+        assert_equal(row.flags().bits, binary.next_view().value().flags().bits)
+        count += 1
+    assert_equal(count, 3)
+    var a = BamReader(ROOT + "reads.bam", capacity=1)
+    var b = SamReader(ROOT + "reads.sam", capacity=1)
+    var saved = List[AlignmentRecord]()
+    for rec in a.records():
+        saved.append(rec^)
+    count = 0
+    for i, rec in enumerate(b.records()):
+        assert_equal(
+            String(rec.view().qname()), String(saved[i].view().qname())
+        )
+        count += 1
+    assert_equal(count, 3)
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

@@ -1,4 +1,5 @@
 from blazeseq.io.compression import GzipReader
+from blazeseq.io.bgzf import BgzfReader
 from blazeseq.io.readers import (
     Reader,
     ByteSink,
@@ -28,4 +29,3 @@ from blazeseq.io.delimited import (
 
 from blazeseq.io.output import Compression, open_writer
 from blazeseq.io.encode import GzipEncoder
-from blazeseq.io.bgzf import BgzfReader

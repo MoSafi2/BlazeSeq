@@ -29,6 +29,16 @@ the reader. For columnar processing, reuse one batch with `read_into`.
 The example reserves room for 256 records initially and reads up to
 4,096 at a time. The last batch can be smaller.
 
+## Count primary mapped alignments
+
+[checked_alignments.mojo](checked_alignments.mojo) uses the same filter for
+both formats. Each command prints `Alignments 3 primary mapped 1`.
+
+```bash
+pixi run mojo run -I . examples/checked_alignments.mojo sam tests/test_data/alignment/reads.sam.gz
+pixi run mojo run -I . examples/checked_alignments.mojo bam tests/test_data/alignment/reads.bam
+```
+
 ## Write FASTQ
 
 [example_fastq_writer.mojo](example_fastq_writer.mojo) with no arguments

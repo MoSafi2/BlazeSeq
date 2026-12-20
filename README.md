@@ -10,27 +10,6 @@
 
 BlazeSeq reads FASTQ, FASTA, FAI, BED, GFF3, GTF, SAM and BAM. Use borrowed FASTQ views, packed records or columnar batches for GPU transfer. See the [Python bindings](python/README.md) for wheel usage.
 
-## Reading alignments
-
-Use `SamReader` for text or gzip-compressed SAM and `BamReader` for BGZF-compressed BAM. Both expose the header before the first alignment. BAM decompression uses zlib one block at a time.
-
-```mojo
-from blazeseq import BamReader
-
-def main() raises:
-    var reader = BamReader("reads.bam")
-    while case .some(row) = reader.next_view():
-        if row.flags().is_unmapped():
-            continue
-        print(row.qname(), row.reference_name(), row.position(), row.sequence_length())
-```
-
-Positions are zero-based. Unavailable positions and MAPQ return `None`. Sequence indexing returns ASCII bytes and quality indexing returns numeric Phred scores. Missing sequence and quality fields have length zero. `raw_tags()` exposes the original SAM or BAM auxiliary bytes.
-
-Use the checked loop above to propagate parse failures. The convenience `views()` and `records()` loops report errors and stop. Borrowed rows and their fields expire on advancement. Keep a row with `row.to_record()` or `reader.next_record()`, and call `record.view()` to access its fields. For repeated reads into the same allocation, pass an `AlignmentRecord` to `reader.read_into(record)`.
-
-Try `pixi run mojo run -I . examples/checked_alignments.mojo bam tests/test_data/alignment/reads.bam`. Change `bam` to `sam` and use `reads.sam` for the text equivalent.
-
 ## Quick start
 
 Use Mojo 1.3 or newer and MAX 26.8 or newer. From a checkout, run the supplied example with Pixi.
@@ -99,6 +78,14 @@ FASTQ input buffers start at 256 KiB and double as needed up to 256 MiB per read
 
 Use `reader.device_batches(ctx)` for complete records or `reader.device_batches[Seq[Encoding.dna2n]](ctx)` to upload packed sequences and endpoints. The adapter owns two bounded pinned slots. Your application owns kernel execution and device reuse. See the [GPU lifecycle guide](docs/site/src/content/docs/device-batches.md) and [runnable example](examples/device_batches.mojo).
 
+## Read SAM and BAM
+
+Use `SamReader` for plain or gzip-compressed SAM and `BamReader` for BGZF-compressed BAM. Both support sequential reads in Mojo. See the [alignment guide](docs/site/src/content/docs/alignments.md) for checked reads and record lifetimes.
+
+```bash
+pixi run mojo run -I . examples/checked_alignments.mojo bam tests/test_data/alignment/reads.bam
+```
+
 ## Migrating to Mojo 1.3
 
 | Previous type | Import from `blazeseq` |
@@ -122,7 +109,7 @@ Throughput (file-based and in-memory) and comparison with needletail, seq_io, an
 
 - [User guide](https://mosafi2.github.io/BlazeSeq/) and [API reference](https://mosafi2.github.io/BlazeSeq/api/blazeseq/)
 - The site is generated with [Modo](https://mlange-42.github.io/modo/) (plain markdown from `mojo doc` output) and [Astro Starlight](https://starlight.astro.build/).
-- [Runnable examples](examples/README.md) cover FASTQ reading, writing and GPU alignment.
+- [Runnable examples](examples/README.md) cover FASTQ reading, writing, SAM/BAM input and GPU alignment.
 
 ## Limitations
 

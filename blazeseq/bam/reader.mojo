@@ -56,6 +56,7 @@ struct BamReader[R: Reader = FileReader](Movable):
         )
 
     def header(self) -> ref[self] AlignmentHeader:
+        """Borrow the header and ordered reference dictionary."""
         return self._header
 
     def _ensure(mut self, n: Int, limit: Int) raises:
@@ -129,6 +130,7 @@ struct BamReader[R: Reader = FileReader](Movable):
             BAM,
         ]
     ]:
+        """Borrow one row or return None at clean EOF."""
         var pos = Int64(self._buffer.stream_position())
         if self._failed:
             raise ParseError(
@@ -161,6 +163,7 @@ struct BamReader[R: Reader = FileReader](Movable):
             raise ParseError(String(e), self._number + 1, 0, pos)
 
     def next_record(mut self) raises ParseError -> Optional[AlignmentRecord]:
+        """Return an independent alignment or None at clean EOF."""
         if case .some(row) = self.next_view():
             return row.to_record()
         return None
@@ -168,17 +171,18 @@ struct BamReader[R: Reader = FileReader](Movable):
     def read_into(
         mut self, mut record: AlignmentRecord
     ) raises ParseError -> Bool:
-        """Replace only after successful parsing. Preserve record on EOF or error.
-        """
+        """Preserve the previous record on EOF or error."""
         if case .some(row) = self.next_view():
             record._replace(row)
             return True
         return False
 
     def views(mut self) -> _Views[Self.R, origin_of(self)]:
+        """Iterate borrowed alignments. Report a parse error and stop."""
         return _Views(Pointer(to=self))
 
     def records(mut self) -> _Records[Self.R, origin_of(self)]:
+        """Iterate owned alignments. Report a parse error and stop."""
         return _Records(self.views())
 
 
@@ -203,9 +207,30 @@ struct _Views[R: Reader, o: MutOrigin](Movable):
             print(err)
         raise StopIteration()
 
+    def enumerate(var self, start: Int = 0) -> _Enumerate[Self.R, Self.o]:
+        return _Enumerate(self^, start)
+
 
 @fieldwise_init
-struct _Records[R: Reader, o: MutOrigin](Movable):
+struct _Enumerate[R: Reader, o: MutOrigin](Movable):
+    var cursor: _Views[Self.R, Self.o]
+    var index: Int
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(
+        mut self,
+    ) raises StopIteration -> Tuple[Int, type_of(self.cursor.__next__())]:
+        var i = self.index
+        self.index += 1
+        return i, self.cursor.__next__()
+
+
+@fieldwise_init
+struct _Records[R: Reader, o: MutOrigin](IterableOwned, Iterator):
+    comptime Element = AlignmentRecord
+    comptime IteratorOwnedType = Self
     var cursor: _Views[Self.R, Self.o]
 
     def __iter__(var self) -> Self:
