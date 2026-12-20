@@ -51,13 +51,14 @@ struct FastqReader[
         ],
         path: String,
         *,
+        threads: Int = 1,
         schema: String = "generic",
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
         batch_size: Int = DEFAULT_BATCH_SIZE,
     ) raises:
         self = type_of(self)(
-            GzipReader(FileReader(Path(path))),
+            GzipReader[FileReader](path, threads=threads),
             schema,
             capacity=capacity,
             max_capacity=max_capacity,

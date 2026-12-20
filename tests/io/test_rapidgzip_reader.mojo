@@ -1,10 +1,11 @@
-"""Tests for RapidgzipReader from blazeseq.io.readers."""
+"""Tests for GzipReader[FileReader] from blazeseq.io.readers."""
 
 from std.testing import assert_equal, assert_raises, assert_true, TestSuite
 from std.pathlib import Path
 from std.os import remove
 from std.memory import unsafe_memcpy
-from blazeseq.io.readers import read_into_span, RapidgzipReader
+from blazeseq.io.readers import read_into_span, FileReader
+from blazeseq.io import GzipReader
 from blazeseq.io.writers import GZWriter
 from blazeseq.io.buffered import LineIterator, buffered_writer_for_gzip
 from blazeseq.fastq.reader import FastqReader
@@ -37,12 +38,12 @@ def create_fastq_gz_file(path: String, content: String) raises:
 
 
 # ============================================================================
-# RapidgzipReader Basic Tests
+# GzipReader[FileReader] Basic Tests
 # ============================================================================
 
 
 def test_rapidgzip_reader_init() raises:
-    """Test RapidgzipReader initialization."""
+    """Test GzipReader[FileReader] initialization."""
     var content = List[Byte]()
     content.append(72)  # 'H'
     content.append(101)  # 'e'
@@ -51,7 +52,9 @@ def test_rapidgzip_reader_init() raises:
     content.append(111)  # 'o'
     create_gz_file("tests/test_data/test_rapidgzip_init.gz", content)
 
-    var reader = RapidgzipReader("tests/test_data/test_rapidgzip_init.gz")
+    var reader = GzipReader[FileReader](
+        "tests/test_data/test_rapidgzip_init.gz", threads=2
+    )
     var buf = unsafe_alloc[Byte](5)
     var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=5)
     var bytes_read = read_into_span(reader, span, 5, pos=0)
@@ -65,14 +68,14 @@ def test_rapidgzip_reader_init() raises:
 
 
 def test_rapidgzip_reader_init_path() raises:
-    """Test RapidgzipReader initialization with Path."""
+    """Test GzipReader[FileReader] initialization with Path."""
     var content = List[Byte]()
     content.append(65)  # 'A'
     content.append(66)  # 'B'
     create_gz_file("tests/test_data/test_rapidgzip_init_path.gz", content)
 
     var path = Path("tests/test_data") / Path("test_rapidgzip_init_path.gz")
-    var reader = RapidgzipReader(path)
+    var reader = GzipReader[FileReader](path.path, threads=2)
     var buf = unsafe_alloc[Byte](2)
     var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=2)
     var bytes_read = read_into_span(reader, span, 2, pos=0)
@@ -86,13 +89,15 @@ def test_rapidgzip_reader_init_path() raises:
 
 
 def test_rapidgzip_reader_read_to_buffer() raises:
-    """Test RapidgzipReader read_to_buffer basic functionality."""
+    """Test GzipReader[FileReader] read_to_buffer basic functionality."""
     var content = List[Byte]()
     for i in range(20):
         content.append(Byte(i))
     create_gz_file("tests/test_data/test_rapidgzip_read.gz", content)
 
-    var reader = RapidgzipReader("tests/test_data/test_rapidgzip_read.gz")
+    var reader = GzipReader[FileReader](
+        "tests/test_data/test_rapidgzip_read.gz", threads=2
+    )
     var buf = unsafe_alloc[Byte](20)
     var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=20)
     var bytes_read = read_into_span(reader, span, 20, pos=0)
@@ -106,13 +111,15 @@ def test_rapidgzip_reader_read_to_buffer() raises:
 
 
 def test_rapidgzip_reader_read_to_buffer_partial() raises:
-    """Test RapidgzipReader read_to_buffer with partial reads."""
+    """Test GzipReader[FileReader] read_to_buffer with partial reads."""
     var content = List[Byte]()
     for i in range(10):
         content.append(Byte(i + 65))  # 'A'-'J'
     create_gz_file("tests/test_data/test_rapidgzip_partial.gz", content)
 
-    var reader = RapidgzipReader("tests/test_data/test_rapidgzip_partial.gz")
+    var reader = GzipReader[FileReader](
+        "tests/test_data/test_rapidgzip_partial.gz", threads=2
+    )
     var buf = unsafe_alloc[Byte](5)
     var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=5)
 
@@ -132,12 +139,14 @@ def test_rapidgzip_reader_read_to_buffer_partial() raises:
 
 
 def test_rapidgzip_reader_eof() raises:
-    """Test RapidgzipReader returns 0 at EOF."""
+    """Test GzipReader[FileReader] returns 0 at EOF."""
     var content = List[Byte]()
     content.append(1)
     create_gz_file("tests/test_data/test_rapidgzip_eof.gz", content)
 
-    var reader = RapidgzipReader("tests/test_data/test_rapidgzip_eof.gz")
+    var reader = GzipReader[FileReader](
+        "tests/test_data/test_rapidgzip_eof.gz", threads=2
+    )
     var buf = unsafe_alloc[Byte](10)
     var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=10)
 
@@ -152,12 +161,15 @@ def test_rapidgzip_reader_eof() raises:
 
 
 def test_rapidgzip_reader_with_buffered_reader() raises:
-    """Test RapidgzipReader works with BufferedReader (same as GZFile)."""
+    """Test GzipReader[FileReader] works with BufferedReader (same as GZFile).
+    """
     var content = "Hello World\nLine 2\n"
     var content_bytes = List(content.as_bytes())
     create_gz_file("tests/test_data/test_rapidgzip_buffered.gz", content_bytes)
 
-    var reader = RapidgzipReader("tests/test_data/test_rapidgzip_buffered.gz")
+    var reader = GzipReader[FileReader](
+        "tests/test_data/test_rapidgzip_buffered.gz", threads=2
+    )
     var line_iter = LineIterator(reader^)
     var bytes_read = line_iter.read_exact(18)
     assert_equal(len(bytes_read), 18, "Should read 18 bytes")
@@ -169,16 +181,16 @@ def test_rapidgzip_reader_with_buffered_reader() raises:
 
 
 def test_rapidgzip_reader_fastq_parser() raises:
-    """Test FastqReader with RapidgzipReader on .fastq.gz file."""
+    """Test FastqReader with GzipReader[FileReader] on .fastq.gz file."""
     var fastq_content = "@r1\nACGT\n+\n!!!!\n@r2\nTGCA\n+\n####\n"
     create_fastq_gz_file(
         "tests/test_data/test_rapidgzip_fastq.fastq.gz", fastq_content
     )
 
-    var reader = RapidgzipReader(
-        "tests/test_data/test_rapidgzip_fastq.fastq.gz"
+    var reader = GzipReader[FileReader](
+        "tests/test_data/test_rapidgzip_fastq.fastq.gz", threads=2
     )
-    var parser = FastqReader[RapidgzipReader](reader^, "generic")
+    var parser = FastqReader[GzipReader[FileReader]](reader^, "generic")
     var records = List[FastqRecord]()
     for record in parser.records():
         records.append(record.copy())
@@ -201,9 +213,11 @@ def test_rapidgzip_reader_fastq_parser() raises:
 
 
 def test_rapidgzip_reader_init_nonexistent() raises:
-    """Test RapidgzipReader initialization with nonexistent file."""
+    """Test GzipReader[FileReader] initialization with nonexistent file."""
     with assert_raises():
-        var reader = RapidgzipReader("tests/test_data/nonexistent_rapidgzip.gz")
+        var reader = GzipReader[FileReader](
+            "tests/test_data/nonexistent_rapidgzip.gz", threads=2
+        )
         _ = reader
 
     print("✓ test_rapidgzip_reader_init_nonexistent passed")
@@ -215,7 +229,7 @@ def test_rapidgzip_reader_init_nonexistent() raises:
 
 
 def cleanup_rapidgzip_test_files() raises:
-    """Remove test files created by RapidgzipReader tests."""
+    """Remove test files created by GzipReader[FileReader] tests."""
     var names = List[String]()
     names.append("test_rapidgzip_init.gz")
     names.append("test_rapidgzip_init_path.gz")
@@ -237,11 +251,11 @@ def cleanup_rapidgzip_test_files() raises:
 
 
 def main() raises:
-    """Run all RapidgzipReader tests."""
-    print("Running RapidgzipReader tests...\n")
+    """Run all GzipReader[FileReader] tests."""
+    print("Running GzipReader[FileReader] tests...\n")
     TestSuite.discover_tests[__functions_in_module()]().run()
     cleanup_rapidgzip_test_files()
-    print("\n✓ All RapidgzipReader tests passed!")
+    print("\n✓ All GzipReader[FileReader] tests passed!")
 
 
 from std.memory.alloc import unsafe_alloc

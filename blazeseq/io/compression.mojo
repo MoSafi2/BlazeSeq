@@ -1,7 +1,9 @@
 """Detect gzip by content, including nonseekable sources."""
 
 from blazeseq.io.inflate import Engine
-from blazeseq.io.readers import Reader, ByteSink
+from blazeseq.io.readers import Reader, ByteSink, FileReader
+from blazeseq.io.parallel import Parallel, open_parallel, seekable, budget
+from std.pathlib import Path
 from blazeseq.io.buffered import BufferedReader
 
 
@@ -11,6 +13,7 @@ struct GzipReader[R: Reader](Reader):
     comptime requires_init = Self.R.requires_init
     var input: BufferedReader[Self.R]
     var engine: Optional[Engine]
+    var multi: Optional[Parallel]
     var finished: Bool
     var failed: Bool
     var boundary: Bool
@@ -20,6 +23,7 @@ struct GzipReader[R: Reader](Reader):
             raise Error("Compressed buffer requires two bytes")
         self.input = BufferedReader(source^, 2)
         self.engine = None
+        self.multi = None
         self.finished = False
         self.failed = False
         self.boundary = False
@@ -27,6 +31,28 @@ struct GzipReader[R: Reader](Reader):
         if self.compressed():
             self.input.resize_buffer(chunk - 2, chunk)
             self.engine = Engine()
+
+    def __init__(
+        out self: GzipReader[FileReader], path: String, *, threads: Int = 1
+    ) raises:
+        self = GzipReader[FileReader](FileReader(Path(path)))
+        if threads < 0 or threads > 4294967295:
+            raise Error("Invalid thread count")
+        if threads != 1 and self.eligible():
+            self.enable(budget(threads))
+
+    def eligible(self) raises -> Bool where Self.R == FileReader:
+        return Bool(self.engine) and seekable(
+            rebind[FileReader](self.input.source).handle
+        )
+
+    def enable(mut self, workers: Int) raises where Self.R == FileReader:
+        if workers > 1:
+            self.multi = open_parallel(
+                rebind[FileReader](self.input.source).handle, workers
+            )
+            if self.multi:
+                self.engine = None
 
     def compressed(self) -> Bool:
         return (
@@ -49,6 +75,9 @@ struct GzipReader[R: Reader](Reader):
         self.failed = False
 
     def _pump(mut self, mut dst: Some[ByteSink]) raises:
+        if self.multi:
+            dst.parallel(self.multi.value())
+            return
         if not self.engine:
             if len(self.input):
                 var n = min(len(self.input), dst.remaining())

@@ -11,7 +11,7 @@ Key features:
 - Zero-copy parsing via `next_view()` / `views()`.
 - CPU and GPU batching with `FastqBatch`, `StagedFastqBatch`, and `DeviceFastqBatch`.
 - Multiple quality schemas: generic, sanger, solexa, illumina_1.3/1.5/1.8.
-- Readers: `FileReader`, `MemoryReader`, `GZFile`, `RapidgzipReader`. Writers: `FileWriter`, `MemoryWriter`, `GZWriter`.
+- Readers: `FileReader`, `MemoryReader`, `GZFile`. Writers: `FileWriter`, `MemoryWriter`, `GZWriter`.
 
 Exceptions:
 - The public API (e.g. `FastqReader.next_view()`, `next_record()`) raises only Mojo `Error` and `EOFError`. Parse and buffer-capacity failures use `Error` with consistent messages; end-of-input uses `EOFError`. Iterators (`records()`, `views()`, `batches()`) catch `EOFError` and raise `StopIteration` instead.
@@ -68,7 +68,6 @@ from blazeseq.io import (
     FileReader,
     MemoryReader,
     GZFile,
-    RapidgzipReader,
     Reader,
     EOFError,
     LineIteratorError,

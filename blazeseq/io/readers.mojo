@@ -45,7 +45,13 @@ comptime Destination[needs_init: Bool] = Byte if needs_init else MaybeUninit[
 from blazeseq.io.inflate import Engine
 
 
+from blazeseq.io.parallel import Parallel
+
+
 trait ByteSink:
+    def parallel(mut self, mut stream: Parallel) raises:
+        ...
+
     def inflate(
         mut self, mut stream: Engine, src: Span[Byte, _]
     ) raises -> Tuple[Int, Bool]:
@@ -151,6 +157,9 @@ struct _Tail[init: Bool, o: MutOrigin](ByteSink, Movable):
             raise Error("count")
         self._written += n
         return (used, ended)
+
+    def parallel(mut self, mut stream: Parallel) raises:
+        self._written += stream.read(self._dst[self._written :])
 
 
 def read_into_span[
@@ -393,32 +402,3 @@ struct GZFile(Movable, Reader):
         if n < 0:
             raise Error("Gzip read failed")
         return Int(n)
-
-
-struct RapidgzipReader(Movable, Reader):
-    """Compatibility gzip reader while the rapidgzip dependency is disabled.
-
-    The public `RapidgzipReader` API is preserved for callers and tests, but it
-    currently delegates to `GZFile` instead of the external `rapidgzip`
-    package. `parallelism` is accepted for API compatibility and ignored.
-    """
-
-    var _fallback: GZFile
-    var parallelism: UInt32
-
-    def __init__(out self, path: String, parallelism: UInt32 = 0) raises:
-        self._fallback = GZFile(path, "rb")
-        self.parallelism = parallelism
-
-    def __init__(out self, path: Path, parallelism: UInt32 = 0) raises:
-        self._fallback = GZFile(path.path, "rb")
-        self.parallelism = parallelism
-
-    def __init__(out self, *, deinit move: Self):
-        self._fallback = move._fallback^
-        self.parallelism = move.parallelism
-
-    comptime requires_init = False
-
-    def read_into(mut self, mut dst: Some[ByteSink]) raises:
-        self._fallback.read_into(dst)

@@ -6,7 +6,6 @@ from blazeseq.io.readers import (
     FileReader,
     MemoryReader,
     GZFile,
-    RapidgzipReader,
 )
 from blazeseq.io.writers import (
     Writer,

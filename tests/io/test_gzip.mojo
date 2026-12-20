@@ -34,3 +34,21 @@ def test_member_boundaries() raises:
 
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()
+
+
+def test_parallel_route() raises:
+    for workers in [1, 2, 4, 0]:
+        var src = GzipReader[FileReader](ROOT + "concat", threads=workers)
+        if workers == 2 or workers == 4:
+            assert_equal(src.multi.value().workers, workers)
+        var buffer = List[Byte](length=65537, fill=0)
+        var count = 0
+        while True:
+            var got = Int(read_into_span(src, Span(buffer), 65537))
+            if not got:
+                break
+            for i in range(got):
+                if buffer[i] != Byte(count % 251):
+                    raise Error("wrong byte")
+                count += 1
+        assert_equal(count, 65536)

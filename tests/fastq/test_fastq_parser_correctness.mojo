@@ -7,7 +7,7 @@ URL: https://github.com/biopython/biopython/tree/master/Tests/Quality
 """
 
 from blazeseq.fastq.reader import FastqReader
-from blazeseq.io.readers import FileReader, RapidgzipReader
+from blazeseq.io.readers import FileReader
 from blazeseq.CONSTS import EOF
 from std.pathlib import Path
 from std.testing import assert_true, TestSuite
@@ -110,11 +110,8 @@ def invalid_file_test_fun_ref(file: String, msg: String = "") raises:
 
 
 def valid_file_test_fun_gz(file_gz: String, schema: String = "generic") raises:
-    """Parse a gzip-compressed FASTQ file; expect valid records (RapidgzipReader).
-    """
-    var parser = FastqReader[RapidgzipReader](
-        RapidgzipReader(test_dir + file_gz), schema
-    )
+    """Parse a gzip-compressed FASTQ file; expect valid records (parallel)."""
+    var parser = FastqReader(test_dir + file_gz, schema=schema, threads=2)
     for _ in parser.records():
         pass
 
@@ -123,9 +120,7 @@ def valid_file_test_fun_gz_ref(
     file_gz: String, schema: String = "generic"
 ) raises:
     """Same as valid_file_test_fun_gz but iterate via views()."""
-    var parser = FastqReader[RapidgzipReader](
-        RapidgzipReader(test_dir + file_gz), schema
-    )
+    var parser = FastqReader(test_dir + file_gz, schema=schema, threads=2)
     for view in parser.views():
         _ = view.id()
         _ = view.sequence()
@@ -473,7 +468,7 @@ def test_valid_wrapping_as_solexa_fastq_ref() raises:
 
 
 # ---------------------------------------------------------------------------
-# Compressed FASTQ (RapidgzipReader)
+# Compressed FASTQ (parallel)
 # ---------------------------------------------------------------------------
 
 

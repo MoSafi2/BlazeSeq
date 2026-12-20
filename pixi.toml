@@ -22,23 +22,10 @@ backend = { name = "pixi-build-mojo", version = "0.*", channels = [
 mojo-compiler = ">=1.3"
 max = ">=26.8"
 
-# [package.target.linux-64.host-dependencies]
-# rapidgzip-mojo = { url = "https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.1.1/rapidgzip-mojo-0.1.1-hb0f4dca_0.conda" }
-
-# [package.target.osx-arm64.host-dependencies]
-# rapidgzip-mojo = { url = "https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.1.1/rapidgzip-mojo-0.1.1-h60d57d3_0.conda" }
-
-
 [package.build-dependencies]
 mojo-compiler = ">=1.3"
 max = ">=26.8"
 rattler-build = "*"
-
-# [package.target.linux-64.build-dependencies]
-# rapidgzip-mojo = { git = "https://github.com/MoSafi2/rapidgzip_mojo.git" }
-
-# [package.target.osx-arm64.build-dependencies]
-# rapidgzip-mojo = { git = "https://github.com/MoSafi2/rapidgzip_mojo.git" }
 
 [package.run-dependencies]
 mojo = ">=1.3"
@@ -47,13 +34,6 @@ max = ">=26.8"
 [dependencies]
 mojo = ">=1.3"
 max = ">=26.8"
-
-# [target.linux-64.dependencies]
-# rapidgzip-mojo = { git = "https://github.com/MoSafi2/rapidgzip_mojo.git" }
-
-# [target.osx-arm64.dependencies]
-# rapidgzip-mojo = { git = "https://github.com/MoSafi2/rapidgzip_mojo.git" }
-
 
 [tasks]
 check-gpu = "bash -c 'set -euo pipefail; mojo build --Werror -I . --target-accelerator=nvidia:sm_89 examples/nw_gpu/main.mojo -o /tmp/blazeseq-nw-sm89; for file in tests/gpu/test_*.mojo; do mojo build --Werror -I . --target-accelerator=nvidia:sm_89 \"$file\" -o /tmp/blazeseq-$(basename \"$file\" .mojo)-sm89; done'"
@@ -80,7 +60,6 @@ ipykernel = ">=7.1.0,<8"
 pandas = ">=3.0.5,<4"
 seaborn = ">=0.13.2,<0.14"
 
-
 [feature.benchmark.tasks]
 benchmark-libraries = "python benchmark/scripts/compare_libraries.py"
 benchmark-plain = "bash -c 'python benchmark/fastq-parser/bench.py run --workload parser --format plain --fs ramfs --plot --write-artifacts'"
@@ -99,7 +78,6 @@ uv = ">=0.12.5,<0.13"
 pytest = ">=9.1.1,<10"
 act = ">=0.2.89,<0.3"
 rattler-build = ">=0.74,<0.75"
-
 
 [feature.dev.target.linux-64.dependencies]
 patchelf = ">=0.19,<0.20"
@@ -120,3 +98,21 @@ rtest = { cmd = "bash -c 'set -euo pipefail; package=$(find .pixi/build/linux-64
 docs = ["default", "docs"]
 benchmark = ["default", "benchmark"]
 dev = ["default", "dev"]
+
+[target.linux-64.dependencies]
+rapidgzip-mojo = { url = "https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.2.0/rapidgzip-mojo-0.2.0-hb0f4dca_0.conda" }
+
+[package.run-dependencies."if(host_platform == 'linux-64')"]
+rapidgzip-mojo = { url = "https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.2.0/rapidgzip-mojo-0.2.0-hb0f4dca_0.conda" }
+
+[target.linux-aarch64.dependencies]
+rapidgzip-mojo = { url = "https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.2.0/rapidgzip-mojo-0.2.0-he8cfe8b_0.conda" }
+
+[package.run-dependencies."if(host_platform == 'linux-aarch64')"]
+rapidgzip-mojo = { url = "https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.2.0/rapidgzip-mojo-0.2.0-he8cfe8b_0.conda" }
+
+[target.osx-arm64.dependencies]
+rapidgzip-mojo = { url = "https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.2.0/rapidgzip-mojo-0.2.0-h60d57d3_0.conda" }
+
+[package.run-dependencies."if(host_platform == 'osx-arm64')"]
+rapidgzip-mojo = { url = "https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.2.0/rapidgzip-mojo-0.2.0-h60d57d3_0.conda" }
