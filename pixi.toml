@@ -89,8 +89,8 @@ patchelf = ">=0.19,<0.20"
 test-python-wheel-build = "python scripts/build_python_wheel.py"
 test-python-wheel-install = "python scripts/check_python_wheel.py"
 test-workflow-local = { cmd = "act --workflows .github/workflows/build-wheels.yml --job build-wheel" }
-rbuild = "rattler-build build --recipe recipe.yaml --output-dir .pixi/build --channel https://conda.modular.com/max --channel conda-forge"
-rtest = { cmd = "bash -c 'set -euo pipefail; package=$(find .pixi/build/linux-64 -name \"blazeseq-0.4.0-*.conda\" -print | sort | tail -1); rattler-build test --package-file \"$package\" --channel https://conda.modular.com/max --channel conda-forge'", depends-on = [
+rbuild = "python scripts/rapidgzip_channel.py && rattler-build build --recipe recipe.yaml --output-dir .pixi/build --channel file://$PWD/.pixi/rapid-channel --channel https://conda.modular.com/max --channel conda-forge"
+rtest = { cmd = "bash -c 'set -euo pipefail; package=$(find .pixi/build -name \"blazeseq-0.4.0-*.conda\" -print | sort | tail -1); rattler-build test --package-file \"$package\" --channel file://$PWD/.pixi/rapid-channel --channel https://conda.modular.com/max --channel conda-forge'", depends-on = [
     "rbuild",
 ] }
 

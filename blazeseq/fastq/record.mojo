@@ -364,6 +364,9 @@ struct FastqRecord(
     def __ne__(self, other: Self) -> Bool:
         return not self.__eq__(other)
 
+    def write_repr_to(self, mut writer: Some[Writer]):
+        writer.write(self.__repr__())
+
     def __repr__(self) -> String:
         var string = String()
         self.write_to(string)

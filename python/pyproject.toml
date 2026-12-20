@@ -40,4 +40,4 @@ where = ["."]
 include = ["blazeseq*"]
 
 [tool.setuptools.package-data]
-blazeseq = ["_extension/*.so", "py.typed", "*.pyi", "mojoc/*.mojoc", "mojoc/README.md"]
+blazeseq = ["_extension/*.so", "_extension/*.dylib", "py.typed", "*.pyi", "mojoc/*.mojoc", "mojoc/README.md"]

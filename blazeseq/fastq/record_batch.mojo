@@ -95,6 +95,9 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
     def __len__(self) -> Int:
         return self.num_records()
 
+    def write_repr_to(self, mut writer: Some[Writer]):
+        writer.write(self.__repr__())
+
     def __repr__(self) -> String:
         return (
             "FastqBatch(records="
@@ -118,6 +121,17 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
     ]:
         if index < 0 or index >= len(self):
             raise Error("FastqBatch index out of range")
+        return self._view(index)
+
+    def _view(
+        self, index: Int
+    ) -> FastqView[
+        origin=origin_of(
+            self._id_bytes.span()[0],
+            self._sequence_bytes.span()[0],
+            self._quality_bytes.span()[0],
+        )
+    ]:
         var a = 0 if index == 0 else Int(self._id_ends[index - 1])
         var b = 0 if index == 0 else Int(self._ends[index - 1])
         var c = Int(self._id_ends[index])
@@ -142,9 +156,9 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
             out.append(self.get_record(i))
         return out^
 
-    def write_to(self, mut w: Some[Writer]) raises:
+    def write_to(self, mut writer: Some[Writer]):
         for i in range(self.num_records()):
-            self.get_ref(i).write_to(w)
+            self._view(i).write_to(writer)
 
 
 @fieldwise_init

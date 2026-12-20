@@ -1,4 +1,4 @@
-"""Type stub for blazeseq: ensures 'parser' and other exports are known to type checkers."""
+"""Type stub for blazeseq: ensures 'reader' and other exports are known to type checkers."""
 
 from collections.abc import Iterator
 from typing import Protocol
@@ -48,75 +48,24 @@ class FastqBatchProtocol(Protocol):
         ...
 
 
-class ParserProtocol(Protocol):
-    """Protocol for the FASTQ parser returned by parser()."""
-
-    def has_more(self) -> bool:
-        """Return True if there may be more records to read."""
-        ...
-
-    def next_record(self) -> FastqRecordProtocol:
-        """Return the next record. Raises on EOF or parse error."""
-        ...
-
-    def next_ref_as_record(self) -> FastqRecordProtocol:
-        """Return the next record (from zero-copy ref) as an owned record. Raises on EOF or parse error."""
-        ...
-
-    def next_batch(self, max_records: int) -> FastqBatchProtocol:
-        """Return a batch of up to max_records records."""
-        ...
-
+class ReaderProtocol(Protocol):
+    def has_more(self) -> bool: ...
+    def next_record(self) -> FastqRecordProtocol: ...
+    def next_batch(self, max_records: int) -> FastqBatchProtocol: ...
+    def __iter__(self) -> Iterator[FastqRecordProtocol]: ...
+    def __next__(self) -> FastqRecordProtocol: ...
     @property
-    def records(self) -> Iterator[FastqRecordProtocol]:
-        """Iterable over records: for rec in parser.records."""
-        ...
-
+    def records(self) -> Iterator[FastqRecordProtocol]: ...
     @property
-    def batches(self) -> Iterator[FastqBatchProtocol]:
-        """Iterable over batches (default size 100): for batch in parser.batches."""
-        ...
+    def batches(self) -> Iterator[FastqBatchProtocol]: ...
+    def batches_with_size(self, batch_size: int) -> Iterator[FastqBatchProtocol]: ...
 
 
-def parser(
-    path: str,
-    quality_schema: str = "generic",
-    parallelism: int = 4,
-) -> ParserProtocol:
-    """Create a FASTQ parser for the given path and quality schema.
+class FastqBatch(FastqBatchProtocol): ...
+class FastqReader(ReaderProtocol):
+    def __init__(self, path: str, quality_schema: str = ..., threads: int = ...) -> None: ...
 
-    Supports plain (.fastq, .fq) and gzip-compressed (.fastq.gz, .fq.gz) files.
-    quality_schema defaults to "generic"; other options: "sanger", "solexa",
-    "illumina_1.3", "illumina_1.5", "illumina_1.8".
-    For gzip files, parallelism is the number of decompression threads (default 4).
-
-    Returns:
-        A parser supporting iteration over records and batches.
-    """
-    ...
-
-
-def create_parser(
-    path: str,
-    quality_schema: str = "generic",
-    parallelism: int = 4,
-) -> ParserProtocol:
-    """Create a FASTQ parser (alias for parser). Same signature and behavior as parser()."""
-    ...
-
-
-def mojoc_path() -> str:
-    """Return the directory containing the pre-built blazeseq.mojoc."""
-    ...
-
-
-def mojopkg_path() -> str:
-    """Compatibility alias for mojoc_path()."""
-    ...
-
-
-# Concrete types from the extension module (for runtime typing)
-FastqRecord: type[FastqRecordProtocol]  # Single FASTQ record
-FastqBatch: type[FastqBatchProtocol]  # Batch of FASTQ records
-FastqParser: type  # Parser for plain FASTQ files (.fastq, .fq)
-FastqGZParser: type  # Parser for gzip-compressed FASTQ (.fastq.gz, .fq.gz)
+def reader(path: str, quality_schema: str = ..., threads: int = ...) -> FastqReader: ...
+def mojoc_path() -> str: ...
+def mojopkg_path() -> str: ...
+FastqRecord: type[FastqRecordProtocol]
