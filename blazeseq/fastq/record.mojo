@@ -90,7 +90,7 @@ struct Validator(Copyable):
         var i = 0
         while i + simd_width <= n:
             var chunk = ptr.unsafe_load[width=simd_width](i)
-            var mask = (chunk - lower_v).ge(
+            var mask = (chunk - lower_v).gt(
                 span_v
             )  # Unsigned unsaturated substraction wraps on underflow.
             if mask.reduce_or():
@@ -136,7 +136,7 @@ struct Validator(Copyable):
         while i + simd_width <= n:
             var chunk = ptr.unsafe_load[width=simd_width](i)
             # unsigned subtraction wraps on underflow — out-of-range bytes produce value > span
-            var mask = (chunk - lower_v).ge(span_v)
+            var mask = (chunk - lower_v).gt(span_v)
             if mask.reduce_or():
                 return FastxErrorCode.QUALITY_OUT_OF_RANGE
             i += simd_width

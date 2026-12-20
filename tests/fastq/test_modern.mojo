@@ -44,3 +44,53 @@ def test_borrowing() raises:
         assert_equal(count, 2)
         return
     raise Error("missing late error")
+
+
+from blazeseq.CONSTS import simd_width
+from blazeseq.fastq.quality_schema import _parse_schema
+from blazeseq.fastq import FastqRecord, Validator
+from blazeseq.errors import FastxErrorCode
+
+
+def test_inclusive_quality() raises:
+    for name in [
+        "generic",
+        "sanger",
+        "solexa",
+        "illumina_1.3",
+        "illumina_1.5",
+        "illumina_1.8",
+    ]:
+        var schema = _parse_schema(name)
+        var validator = Validator(False, True, schema)
+        for size in [
+            simd_width - 1,
+            simd_width,
+            simd_width + 1,
+            2 * simd_width,
+        ]:
+            for code in [
+                schema.LOWER - 1,
+                schema.LOWER,
+                schema.UPPER,
+                schema.UPPER + 1,
+            ]:
+                var seq = String("")
+                var quality = String("")
+                for _ in range(size):
+                    seq += "A"
+                    quality += chr(Int(code))
+                var valid = schema.LOWER <= code and code <= schema.UPPER
+                var owned = FastqRecord("x", seq, quality, schema)
+                assert_equal(
+                    validator._validate(owned) == FastxErrorCode.OK, valid
+                )
+                var reader = FastqReader[MemoryReader, check_quality=True](
+                    MemoryReader("@x\n" + seq + "\n+\n" + quality + "\n"), name
+                )
+                var success = False
+                try:
+                    success = Bool(reader.next_view())
+                except e:
+                    assert_equal(e.record_number, 1)
+                assert_equal(success, valid)
