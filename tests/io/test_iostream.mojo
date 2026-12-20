@@ -8,9 +8,9 @@ from std.testing import (
 from std.pathlib import Path
 from std.os import remove
 from blazeseq.CONSTS import DEFAULT_CAPACITY
-from blazeseq.io.buffered import BufferedReader, BufferedWriter, LineIterator
+from blazeseq.io.buffered import BufferedReader, LineIterator
 from blazeseq.io.readers import FileReader, MemoryReader
-from blazeseq.io.writers import FileWriter
+from blazeseq import open_writer
 
 
 def create_test_file(path: Path, content: String) raises -> Path:
@@ -1037,19 +1037,19 @@ def test_buffered_writer_init() raises:
     var test_path = Path("tests/test_data") / Path(
         "test_buffered_writer_init.txt"
     )
-    var writer = BufferedWriter(FileWriter(test_path))
+    with open_writer(test_path) as writer:
+        assert_equal(
+            writer.capacity(), DEFAULT_CAPACITY, "Should use default capacity"
+        )
+        assert_equal(
+            writer.available_space(),
+            DEFAULT_CAPACITY,
+            "Should have full capacity available",
+        )
+        assert_equal(writer.bytes_written(), 0, "Should start with 0 bytes written")
 
-    assert_equal(
-        writer.capacity(), DEFAULT_CAPACITY, "Should use default capacity"
-    )
-    assert_equal(
-        writer.available_space(),
-        DEFAULT_CAPACITY,
-        "Should have full capacity available",
-    )
-    assert_equal(writer.bytes_written(), 0, "Should start with 0 bytes written")
+        writer.flush()
 
-    writer.flush()
     print("✓ test_buffered_writer_init passed")
 
 
@@ -1059,18 +1059,18 @@ def test_buffered_writer_init_custom_capacity() raises:
         "test_buffered_writer_init_custom.txt"
     )
     var custom_capacity = 1024
-    var writer = BufferedWriter(FileWriter(test_path), capacity=custom_capacity)
+    with open_writer(test_path, capacity=custom_capacity) as writer:
+        assert_equal(
+            writer.capacity(), custom_capacity, "Should use custom capacity"
+        )
+        assert_equal(
+            writer.available_space(),
+            custom_capacity,
+            "Should have full capacity available",
+        )
 
-    assert_equal(
-        writer.capacity(), custom_capacity, "Should use custom capacity"
-    )
-    assert_equal(
-        writer.available_space(),
-        custom_capacity,
-        "Should have full capacity available",
-    )
+        writer.flush()
 
-    writer.flush()
     print("✓ test_buffered_writer_init_custom_capacity passed")
 
 
@@ -1081,10 +1081,10 @@ def test_buffered_writer_init_invalid_capacity() raises:
     )
 
     with assert_raises(contains="capacity"):
-        _ = BufferedWriter(FileWriter(test_path), capacity=0)
+        _ = open_writer(test_path, capacity=0)
 
     with assert_raises(contains="capacity"):
-        _ = BufferedWriter(FileWriter(test_path), capacity=-1)
+        _ = open_writer(test_path, capacity=-1)
 
     print("✓ test_buffered_writer_init_invalid_capacity passed")
 
@@ -1094,36 +1094,35 @@ def test_buffered_writer_write_small() raises:
     var test_path = Path("tests/test_data") / Path(
         "test_buffered_writer_write_small.txt"
     )
-    var writer = BufferedWriter(FileWriter(test_path))
+    with open_writer(test_path) as writer:
+        var data = List[Byte]()
+        data.append(Byte(ord("H")))
+        data.append(Byte(ord("e")))
+        data.append(Byte(ord("l")))
+        data.append(Byte(ord("l")))
+        data.append(Byte(ord("o")))
 
-    var data = List[Byte]()
-    data.append(Byte(ord("H")))
-    data.append(Byte(ord("e")))
-    data.append(Byte(ord("l")))
-    data.append(Byte(ord("l")))
-    data.append(Byte(ord("o")))
+        writer.write_bytes(data)
 
-    writer.write_bytes(data)
+        assert_equal(
+            writer.available_space(),
+            DEFAULT_CAPACITY - 5,
+            "Should have 5 bytes less space",
+        )
+        assert_equal(
+            writer.bytes_written(), 0, "Should not have written to file yet"
+        )
 
-    assert_equal(
-        writer.available_space(),
-        DEFAULT_CAPACITY - 5,
-        "Should have 5 bytes less space",
-    )
-    assert_equal(
-        writer.bytes_written(), 0, "Should not have written to file yet"
-    )
+        writer.flush()
 
-    writer.flush()
-
-    assert_equal(
-        writer.bytes_written(), 5, "Should have written 5 bytes after flush"
-    )
-    assert_equal(
-        writer.available_space(),
-        DEFAULT_CAPACITY,
-        "Should have full capacity after flush",
-    )
+        assert_equal(
+            writer.bytes_written(), 5, "Should have written 5 bytes after flush"
+        )
+        assert_equal(
+            writer.available_space(),
+            DEFAULT_CAPACITY,
+            "Should have full capacity after flush",
+        )
 
     # Verify file contents
     var reader = FileReader(test_path)
@@ -1142,30 +1141,29 @@ def test_buffered_writer_write_large() raises:
         "test_buffered_writer_write_large.txt"
     )
     var buffer_size = 64
-    var writer = BufferedWriter(FileWriter(test_path), capacity=buffer_size)
+    with open_writer(test_path, capacity=buffer_size) as writer:
+        # Write more than buffer capacity
+        var data = List[Byte]()
+        for i in range(100):
+            data.append(Byte(i % 256))
 
-    # Write more than buffer capacity
-    var data = List[Byte]()
-    for i in range(100):
-        data.append(Byte(i % 256))
+        writer.write_bytes(data)
 
-    writer.write_bytes(data)
+        # Should have automatically flushed
+        assert_true(
+            writer.bytes_written() >= buffer_size,
+            "Should have flushed at least buffer_size bytes",
+        )
+        assert_true(
+            writer.available_space() > 0,
+            "Should have some space available after flush",
+        )
 
-    # Should have automatically flushed
-    assert_true(
-        writer.bytes_written() >= buffer_size,
-        "Should have flushed at least buffer_size bytes",
-    )
-    assert_true(
-        writer.available_space() > 0,
-        "Should have some space available after flush",
-    )
+        writer.flush()
 
-    writer.flush()
-
-    assert_equal(
-        writer.bytes_written(), 100, "Should have written all 100 bytes"
-    )
+        assert_equal(
+            writer.bytes_written(), 100, "Should have written all 100 bytes"
+        )
 
     # Verify file contents
     var reader = FileReader(test_path)
@@ -1186,21 +1184,20 @@ def test_buffered_writer_write_span() raises:
     var test_path = Path("tests/test_data") / Path(
         "test_buffered_writer_write_span.txt"
     )
-    var writer = BufferedWriter(FileWriter(test_path))
+    with open_writer(test_path) as writer:
+        var data_bytes = List[Byte]()
+        data_bytes.append(Byte(ord("T")))
+        data_bytes.append(Byte(ord("e")))
+        data_bytes.append(Byte(ord("s")))
+        data_bytes.append(Byte(ord("t")))
 
-    var data_bytes = List[Byte]()
-    data_bytes.append(Byte(ord("T")))
-    data_bytes.append(Byte(ord("e")))
-    data_bytes.append(Byte(ord("s")))
-    data_bytes.append(Byte(ord("t")))
+        var span = Span[Byte](
+            unsafe_ptr=data_bytes.unsafe_ptr(), length=len(data_bytes)
+        )
+        writer.write_bytes(span)
+        writer.flush()
 
-    var span = Span[Byte](
-        unsafe_ptr=data_bytes.unsafe_ptr(), length=len(data_bytes)
-    )
-    writer.write_bytes(span)
-    writer.flush()
-
-    assert_equal(writer.bytes_written(), 4, "Should have written 4 bytes")
+        assert_equal(writer.bytes_written(), 4, "Should have written 4 bytes")
 
     # Verify file contents
     var reader = FileReader(test_path)
@@ -1219,28 +1216,27 @@ def test_buffered_writer_explicit_flush() raises:
     var test_path = Path("tests/test_data") / Path(
         "test_buffered_writer_explicit_flush.txt"
     )
-    var writer = BufferedWriter(FileWriter(test_path))
+    with open_writer(test_path) as writer:
+        var data1 = List[Byte]()
+        data1.append(Byte(ord("A")))
+        writer.write_bytes(data1)
 
-    var data1 = List[Byte]()
-    data1.append(Byte(ord("A")))
-    writer.write_bytes(data1)
+        assert_equal(
+            writer.bytes_written(), 0, "Should not have written before flush"
+        )
 
-    assert_equal(
-        writer.bytes_written(), 0, "Should not have written before flush"
-    )
+        writer.flush()
 
-    writer.flush()
+        assert_equal(
+            writer.bytes_written(), 1, "Should have written 1 byte after flush"
+        )
 
-    assert_equal(
-        writer.bytes_written(), 1, "Should have written 1 byte after flush"
-    )
+        var data2 = List[Byte]()
+        data2.append(Byte(ord("B")))
+        writer.write_bytes(data2)
+        writer.flush()
 
-    var data2 = List[Byte]()
-    data2.append(Byte(ord("B")))
-    writer.write_bytes(data2)
-    writer.flush()
-
-    assert_equal(writer.bytes_written(), 2, "Should have written 2 bytes total")
+        assert_equal(writer.bytes_written(), 2, "Should have written 2 bytes total")
 
     # Verify file contents
     var reader = FileReader(test_path)
@@ -1252,10 +1248,10 @@ def test_buffered_writer_explicit_flush() raises:
     print("✓ test_buffered_writer_explicit_flush passed")
 
 
-def test_buffered_writer_destructor_flush() raises:
-    """Test that destructor flushes remaining data."""
+def test_buffered_writer_scope_exit() raises:
+    """Test that scope exit flushes remaining data."""
     var test_path = Path("tests/test_data") / Path(
-        "test_buffered_writer_destructor_flush.txt"
+        "test_buffered_writer_scope_exit.txt"
     )
 
     var data = List[Byte]()
@@ -1268,10 +1264,9 @@ def test_buffered_writer_destructor_flush() raises:
     data.append(Byte(ord("c")))
     data.append(Byte(ord("t")))
 
-    # Write without explicit flush, let destructor handle it
-    var writer = BufferedWriter(FileWriter(test_path))
-    writer.write_bytes(data)
-    # Writer goes out of scope here, destructor should flush
+    # Write without explicit flush, let scope exit handle it
+    with open_writer(test_path) as writer:
+        writer.write_bytes(data)
 
     # Verify file contents were written
     var reader = FileReader(test_path)
@@ -1286,7 +1281,7 @@ def test_buffered_writer_destructor_flush() raises:
     assert_equal(bytes_read[6], Byte(ord("c")), "Byte 6 should be 'c'")
     assert_equal(bytes_read[7], Byte(ord("t")), "Byte 7 should be 't'")
 
-    print("✓ test_buffered_writer_destructor_flush passed")
+    print("✓ test_buffered_writer_scope_exit passed")
 
 
 def test_buffered_writer_bytes_written_counter() raises:
@@ -1294,33 +1289,32 @@ def test_buffered_writer_bytes_written_counter() raises:
     var test_path = Path("tests/test_data") / Path(
         "test_buffered_writer_bytes_written.txt"
     )
-    var writer = BufferedWriter(FileWriter(test_path), capacity=32)
+    with open_writer(test_path, capacity=32) as writer:
+        # Write in chunks
+        var chunk1 = List[Byte]()
+        for i in range(10):
+            chunk1.append(Byte(i))
+        writer.write_bytes(chunk1)
+        writer.flush()
+        assert_equal(writer.bytes_written(), 10, "Should have written 10 bytes")
 
-    # Write in chunks
-    var chunk1 = List[Byte]()
-    for i in range(10):
-        chunk1.append(Byte(i))
-    writer.write_bytes(chunk1)
-    writer.flush()
-    assert_equal(writer.bytes_written(), 10, "Should have written 10 bytes")
+        var chunk2 = List[Byte]()
+        for i in range(20):
+            chunk2.append(Byte(i + 10))
+        writer.write_bytes(chunk2)
+        writer.flush()
+        assert_equal(
+            writer.bytes_written(), 30, "Should have written 30 bytes total"
+        )
 
-    var chunk2 = List[Byte]()
-    for i in range(20):
-        chunk2.append(Byte(i + 10))
-    writer.write_bytes(chunk2)
-    writer.flush()
-    assert_equal(
-        writer.bytes_written(), 30, "Should have written 30 bytes total"
-    )
-
-    var chunk3 = List[Byte]()
-    for i in range(5):
-        chunk3.append(Byte(i + 30))
-    writer.write_bytes(chunk3)
-    writer.flush()
-    assert_equal(
-        writer.bytes_written(), 35, "Should have written 35 bytes total"
-    )
+        var chunk3 = List[Byte]()
+        for i in range(5):
+            chunk3.append(Byte(i + 30))
+        writer.write_bytes(chunk3)
+        writer.flush()
+        assert_equal(
+            writer.bytes_written(), 35, "Should have written 35 bytes total"
+        )
 
     # Verify file contents
     var reader = FileReader(test_path)
@@ -1335,19 +1329,18 @@ def test_buffered_writer_empty_write() raises:
     var test_path = Path("tests/test_data") / Path(
         "test_buffered_writer_empty_write.txt"
     )
-    var writer = BufferedWriter(FileWriter(test_path))
+    with open_writer(test_path) as writer:
+        var empty_data = List[Byte]()
+        writer.write_bytes(empty_data)
 
-    var empty_data = List[Byte]()
-    writer.write_bytes(empty_data)
+        assert_equal(
+            writer.available_space(),
+            DEFAULT_CAPACITY,
+            "Available space should be unchanged",
+        )
+        assert_equal(writer.bytes_written(), 0, "Should not have written anything")
 
-    assert_equal(
-        writer.available_space(),
-        DEFAULT_CAPACITY,
-        "Available space should be unchanged",
-    )
-    assert_equal(writer.bytes_written(), 0, "Should not have written anything")
-
-    writer.flush()
+        writer.flush()
 
     # Verify file is empty
     var reader = FileReader(test_path)
@@ -1362,32 +1355,31 @@ def test_buffered_writer_multiple_flushes() raises:
     var test_path = Path("tests/test_data") / Path(
         "test_buffered_writer_multiple_flushes.txt"
     )
-    var writer = BufferedWriter(FileWriter(test_path))
+    with open_writer(test_path) as writer:
+        var data = List[Byte]()
+        data.append(Byte(ord("F")))
+        writer.write_bytes(data)
 
-    var data = List[Byte]()
-    data.append(Byte(ord("F")))
-    writer.write_bytes(data)
+        writer.flush()
+        var bytes_after_first = writer.bytes_written()
 
-    writer.flush()
-    var bytes_after_first = writer.bytes_written()
+        writer.flush()  # Flush again with no new data
+        assert_equal(
+            writer.bytes_written(),
+            bytes_after_first,
+            "Bytes written should not change",
+        )
 
-    writer.flush()  # Flush again with no new data
-    assert_equal(
-        writer.bytes_written(),
-        bytes_after_first,
-        "Bytes written should not change",
-    )
+        var data2 = List[Byte]()
+        data2.append(Byte(ord("L")))
+        writer.write_bytes(data2)
+        writer.flush()
 
-    var data2 = List[Byte]()
-    data2.append(Byte(ord("L")))
-    writer.write_bytes(data2)
-    writer.flush()
-
-    assert_equal(
-        writer.bytes_written(),
-        bytes_after_first + 1,
-        "Should have written one more byte",
-    )
+        assert_equal(
+            writer.bytes_written(),
+            bytes_after_first + 1,
+            "Should have written one more byte",
+        )
 
     print("✓ test_buffered_writer_multiple_flushes passed")
 
@@ -1413,7 +1405,7 @@ def cleanup_iostream_test_files() raises:
     names.append("test_buffered_writer_write_large.txt")
     names.append("test_buffered_writer_write_span.txt")
     names.append("test_buffered_writer_explicit_flush.txt")
-    names.append("test_buffered_writer_destructor_flush.txt")
+    names.append("test_buffered_writer_scope_exit.txt")
     names.append("test_buffered_writer_bytes_written.txt")
     names.append("test_buffered_writer_empty_write.txt")
     names.append("test_buffered_writer_multiple_flushes.txt")

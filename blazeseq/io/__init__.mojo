@@ -21,3 +21,6 @@ from blazeseq.io.buffered import (
     LineIterator,
 )
 from blazeseq.io.delimited import DelimitedRecord, DelimitedReader
+
+from blazeseq.io.output import Compression, open_writer
+from blazeseq.io.encode import GzipEncoder

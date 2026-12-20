@@ -3,11 +3,10 @@
 from std.testing import assert_equal, assert_raises, assert_true, TestSuite
 from std.pathlib import Path
 from std.os import remove
-from std.memory import unsafe_memcpy
 from blazeseq.io.readers import read_into_span, FileReader
 from blazeseq.io import GzipReader
-from blazeseq.io.writers import GZWriter
-from blazeseq.io.buffered import LineIterator, buffered_writer_for_gzip
+from blazeseq import open_writer
+from blazeseq.io.buffered import LineIterator
 from blazeseq.fastq.reader import FastqReader
 from blazeseq.fastq.record import FastqRecord
 
@@ -19,22 +18,13 @@ from blazeseq.fastq.record import FastqRecord
 
 def create_gz_file(path: String, content: List[Byte]) raises:
     """Create a gzip file with the given content."""
-    var writer = GZWriter(path)
-    var buf = unsafe_alloc[Byte](len(content))
-    unsafe_memcpy(dest=buf, src=content.unsafe_ptr(), count=len(content))
-    var span = Span[Byte, MutUntrackedOrigin](
-        unsafe_ptr=buf, length=len(content)
-    )
-    _ = writer.write_from_buffer(span, len(content), 0)
-    buf.unsafe_free()
+    with open_writer(path, compression=.gzip) as writer:
+        writer.write_bytes(content)
 
 
 def create_fastq_gz_file(path: String, content: String) raises:
-    """Create a .fastq.gz file with the given FASTQ content."""
-    var writer = buffered_writer_for_gzip(path)
-    var bytes = List(content.as_bytes())
-    writer.write_bytes(bytes)
-    writer.flush()
+    with open_writer(path, compression=.gzip) as writer:
+        writer.write(content)
 
 
 # ============================================================================

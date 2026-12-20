@@ -11,7 +11,7 @@ Key features:
 - Zero-copy parsing via `next_view()` / `views()`.
 - CPU and GPU batching with `FastqBatch`, `StagedFastqBatch`, and `DeviceFastqBatch`.
 - Multiple quality schemas: generic, sanger, solexa, illumina_1.3/1.5/1.8.
-- Readers: `FileReader`, `MemoryReader`, `GZFile`. Use `BufferedWriter` for output.
+- Readers: `FileReader`, `MemoryReader`, `GZFile`. Use `open_writer` for output.
 
 Checked FASTQ reads return None at EOF and raise ParseError on failure.
 Single-reader iterators report errors and stop.
@@ -78,6 +78,9 @@ from blazeseq.io import (
     WriterBackend,
     FileWriter,
     WriterHandle,
+    Compression,
+    GzipEncoder,
+    open_writer,
     DelimitedRecord,
     DelimitedReader,
 )

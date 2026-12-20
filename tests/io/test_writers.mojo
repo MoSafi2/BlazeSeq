@@ -1,3 +1,16 @@
+from blazeseq import (
+    open_writer,
+    GzipEncoder,
+    FaiRecord,
+    FastqRecord,
+    FastaRecord,
+)
+from blazeseq.byte_string import BString
+from blazeseq.io import GzipReader, MemoryReader, read_into_span
+from std.os import remove
+from std.pathlib import Path
+
+
 from std.testing import assert_equal, assert_raises, TestSuite
 from blazeseq import BufferedWriter, WriterBackend, WriterHandle
 
@@ -142,6 +155,79 @@ def test_scope_expiry() raises:
             again.write("late")
     assert_equal(t.writes, 0)
     assert_equal(t.closes, 1)
+
+
+def _decode(data: List[Byte], expected: Span[Byte, _]) raises:
+    var decoder = GzipReader(MemoryReader(data[:]), chunk=1024)
+    var buf = List[Byte](fill=0, length=len(expected) + 1)
+    var n = 0
+    while n < len(buf):
+        var got = Int(read_into_span(decoder, Span(buf), len(buf) - n, n))
+        if not got:
+            break
+        n += got
+    assert_equal(n, len(expected))
+    assert_equal(List(buf[:n]), List(expected))
+    assert_equal(Int(read_into_span(decoder, Span(buf), len(buf))), 0)
+
+
+def test_output_selection_and_file_ownership() raises:
+    var path = "tests/test_data/checked-output.gz"
+    with open_writer(Path(path), compression=.plain, level=45) as w:
+        w.write("keep")
+    for level in [-1, 10]:
+        with assert_raises(contains="level"):
+            _ = open_writer(path, level=level)
+    with assert_raises(contains="capacity"):
+        _ = open_writer(path, capacity=0)
+    with open(path, "r") as file:
+        assert_equal(file.read(), String("keep"))
+    with open(path, "w") as file:
+        with open_writer(file) as w:
+            w.write("abc")
+        assert_equal(file.write_once("def".as_bytes()), 3)
+    with open(path, "r") as file:
+        assert_equal(file.read(), String("abcdef"))
+    with open_writer(path) as w:
+        w.write("compressed")
+    with open(path, "r") as file:
+        _decode(file.read_bytes(), "compressed".as_bytes())
+    remove(path)
+
+
+def test_gzip_fragmentation_and_levels() raises:
+    var data = List[Byte](length=131099, fill=0)
+    var x: UInt32 = 41
+    for i in range(len(data)):
+        x = x * 1664525 + 1013904223
+        data[i] = Byte(x >> 24)
+    for level in [0, 1, 9]:
+        var t = Trace()
+        var encoder = GzipEncoder(Fragmented(Pointer(to=t), 7, 0), level=level)
+        with BufferedWriter(encoder^, capacity=32) as w:
+            w.write_bytes(data[:65535])
+            w.flush()
+            w.flush()
+            w.write_bytes(data[65535:])
+            assert_equal(w.bytes_written(), len(data))
+        assert_equal(t.flushes, 2)
+        assert_equal(t.closes, 1)
+        _decode(t.data, data[:])
+    var output = List[Byte]()
+    with open_writer(output, compression=.gzip) as w:
+        w.write("")
+    _decode(output, "".as_bytes())
+
+
+def test_gzip_terminal_failure() raises:
+    var t = Trace()
+    var encoder = GzipEncoder(Fragmented(Pointer(to=t), 1, 4))
+    with assert_raises(contains="unknown progress"):
+        _ = encoder.write_once("abc".as_bytes())
+    with assert_raises(contains="unknown progress"):
+        encoder.close()
+    assert_equal(t.writes, 2)
+    assert_equal(t.closes, 0)
 
 
 def main() raises:
