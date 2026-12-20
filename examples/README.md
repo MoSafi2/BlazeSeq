@@ -48,6 +48,12 @@ Check the exit status before using the output.
 
 ## GPU transfer
 
+Upload packed sequences and logical endpoints using the [device batch example](device_batches.mojo). The example requires a compatible GPU and uppercase ACGTN input.
+
+```bash
+pixi run mojo run -I . examples/device_batches.mojo tests/test_data/fastq_parser/example.fastq
+```
+
 The [alignment example](nw_gpu/README.md) shows how application code can
 use uploaded batches. Cross-compile with `pixi run check-gpu`. Running
 the example requires a compatible device.

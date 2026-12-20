@@ -6,6 +6,8 @@ All notable changes to BlazeSeq are documented here.
 
 ### Added
 
+- Stream FASTQ to two bounded pinned slots with `device_batches(ctx)`. Select columns at compile time, optionally encode uppercase DNA and reuse device destinations.
+
 - Use `open_writer` with paths, open files and byte lists. Select gzip by suffix or override it with `compression=.gzip` or `.plain`.
 - Compose `BufferedWriter` and `GzipEncoder` over custom backends. Checked writes retain the first failure and never replay pending output.
 - Read paired FASTQ files with `PairedFastqReader`. Use checked FASTQ methods to propagate errors and `read_into` to reuse records or batches.

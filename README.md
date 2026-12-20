@@ -52,6 +52,10 @@ Use checked reads for conversions. A malformed record raises an error and a heal
 
 Checked calls raise on failure. Ordinary single-reader loops print a diagnostic and stop. See the [access mode example](examples/example_parser.mojo) and [paired reader guide](docs/site/src/content/docs/reading.md#read-paired-files).
 
+## Stage FASTQ for a GPU
+
+Use `reader.device_batches(ctx)` for complete records or `reader.device_batches[Seq[Encoding.dna2n]](ctx)` to upload packed sequences and endpoints. The adapter owns two bounded pinned slots. Your application owns kernel execution and device reuse. See the [GPU lifecycle guide](docs/site/src/content/docs/device-batches.md) and [runnable example](examples/device_batches.mojo).
+
 ## Migrating to Mojo 1.3
 
 | Previous type | Import from `blazeseq` |

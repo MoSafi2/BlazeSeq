@@ -216,3 +216,37 @@ A moved handle shares state through `ArcPointer`. Scope exit removes the
 backend from that state. Expired handles and repeated entry are rejected
 at runtime. Callers must still leave borrowed files and lists alone until
 scope exit. No cross-thread sharing guarantee is provided.
+
+## Phase 11 GPU lifecycle verification
+
+Tested with Mojo 1.3.0 on Linux x86-64 and an NVIDIA RTX 4070. No throughput
+measurements were taken.
+
+| Check | Result |
+|---|---|
+| CPU suite and package build | 580 CPU tests passed. The precompiled package built with warnings treated as errors. |
+| Compiler rejection checks | 22 passed. New controls cover an invalidated reader borrow, stale packed words, missing fields, wrong element and destination types, encoding on quality and both download methods on partial batches. |
+| GPU verification | All 17 tests passed on hardware. Compute Sanitizer memcheck reported zero errors for the 11 streaming tests. Both GPU examples and all hardware tests cross-compiled for SM 89. |
+| Documentation | The packed example and both guide snippets ran on the three-record fixture. The site built 164 pages with 1,106 distinct internal links and anchors checked. |
+
+The default adapter creates independently owned `Full[Encoding.raw]`
+batches. This keeps the existing synchronous `DeviceFastqBatch` contract
+separate. Reuse starts with an owned result of the same layout. The
+adapter borrows a source through a pointer narrowed to the reader's owned
+storage origin. A plain source pointer allowed an intervening reader
+advance in the compiler probe. The negative control now rejects that use.
+
+A 24-byte slot could hold two one-base sequences and endpoints at rest,
+but replacing the endpoint array required a peak of 25 bytes. The tests
+confirm one row at 24 bytes and two at 25. These limits account for requested
+column payloads, excluding allocator overhead and pageable packing scratch.
+
+For raw and packed batches, the retry test limits available device memory
+so the first replacement succeeds and the second fails twice. The original
+destination and input position remain unchanged. The next successful
+delivery consumes the staged prefix once. A separate range fault after
+the endpoint submission checks stream cleanup and terminal failure.
+These deterministic tests did not exhaust physical memory, provoke a
+driver failure or verify other GPU vendors. A destructor cannot report
+a delayed failure to its caller. Use explicit context synchronization
+when a host-visible completion check is required.

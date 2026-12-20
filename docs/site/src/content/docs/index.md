@@ -26,6 +26,7 @@ pixi run mojo run -I . examples/example_fastq_writer.mojo tests/test_data/fastq_
 
 - [Read FASTQ](./reading/) with borrowed views, owned records, reusable batches or paired inputs. Each FASTQ record must occupy four lines.
 - [Write records](./writing/) with automatic compression, checked completion and custom backends.
+- [Stage FASTQ for a GPU](./device-batches/) with bounded pinned storage and optional DNA packing.
 - [Browse the source examples](https://github.com/MoSafi2/BlazeSeq/tree/main/examples).
 
 ## Migrating to Mojo 1.3
