@@ -1,3 +1,4 @@
+from blazeseq.fastq.storage import Store
 from blazeseq.fastq.record import FastqRecord, FastqView
 from blazeseq.byte_string import BString
 from std.memory import Pointer, unsafe_memcpy
@@ -9,68 +10,70 @@ comptime DEFAULT_BATCH_SIZE = 4096
 
 
 struct FastqBatch(Copyable, Deinitable, Sized, Writable):
-    var _id_bytes: List[UInt8]
-    var _quality_bytes: List[UInt8]
-    var _sequence_bytes: List[UInt8]
-    var _id_ends: List[Int64]
-    var _ends: List[Int64]
-    var _quality_offset: UInt8
+    var _id_bytes: Store[Byte]
+    var _sequence_bytes: Store[Byte]
+    var _quality_bytes: Store[Byte]
+    var _id_ends: Store[Int64]
+    var _ends: Store[Int64]
+    var _quality_offset: Byte
 
     def __init__(
         out self,
-        batch_size: Int = DEFAULT_BATCH_SIZE,
-        avg_record_size: Int = 150,
-        quality_offset: UInt8 = 33,
-    ):
-        self._id_bytes = List[UInt8](capacity=avg_record_size * batch_size)
-        self._id_ends = List[Int64](capacity=batch_size)
-        self._quality_bytes = List[UInt8](capacity=avg_record_size * batch_size)
-        self._sequence_bytes = List[UInt8](
-            capacity=avg_record_size * batch_size
-        )
-        self._ends = List[Int64](capacity=batch_size)
-        self._quality_offset = quality_offset
-
-    def __init__(
-        out self,
-        records: List[FastqRecord],
-        avg_record_size: Int = 150,
-        quality_offset: UInt8 = 33,
+        *,
+        capacity: Int = DEFAULT_BATCH_SIZE,
+        avg_id_length: Int = 64,
+        avg_read_length: Int = 160,
+        quality_offset: Byte = 33,
     ) raises:
-        if len(records) == 0:
-            raise Error("FastqBatch cannot be empty")
-
-        var batch_size = len(records)
-        self._id_bytes = List[UInt8](capacity=avg_record_size * batch_size)
-        self._id_ends = List[Int64](capacity=batch_size)
-        self._quality_bytes = List[UInt8](capacity=avg_record_size * batch_size)
-        self._sequence_bytes = List[UInt8](
-            capacity=avg_record_size * batch_size
-        )
-        self._ends = List[Int64](capacity=batch_size)
+        var width = max(8, max(avg_id_length, avg_read_length))
+        if (
+            min(capacity, min(avg_id_length, avg_read_length)) < 0
+            or capacity > Int.max // width
+        ):
+            raise Error("Invalid batch allocation hints")
+        self._id_bytes = Store[Byte](capacity * avg_id_length)
+        self._sequence_bytes = Store[Byte](capacity * avg_read_length)
+        self._quality_bytes = Store[Byte](capacity * avg_read_length)
+        self._id_ends = Store[Int64](capacity)
+        self._ends = Store[Int64](capacity)
         self._quality_offset = quality_offset
-        for i in range(batch_size):
-            self.add(records[i])
 
-    def add(mut self, record: FastqRecord):
+    def __init__(out self, records: List[FastqRecord]) raises:
+        if not len(records):
+            raise Error("FastqBatch cannot be empty")
+        self = Self(
+            capacity=len(records), quality_offset=Byte(records[0]._phred_offset)
+        )
+        for record in records:
+            self.add(record)
+
+    def clear(mut self):
+        self._id_bytes.used = 0
+        self._sequence_bytes.used = 0
+        self._quality_bytes.used = 0
+        self._id_ends.used = 0
+        self._ends.used = 0
+
+    def add(mut self, record: FastqRecord) raises:
         self.add(record.view())
 
-    def add(mut self, record: FastqView):
-        self._quality_bytes.extend(record._quality)
-        self._sequence_bytes.extend(record._sequence)
+    def add(mut self, record: FastqView) raises:
+        # Validate every row before touching lengths, capacities or endpoints.
+        if len(record._sequence) != len(record._quality):
+            raise Error("Sequence and quality lengths differ")
+        if record._phred_offset != self._quality_offset:
+            raise Error("Quality offset mismatch")
+        if (
+            len(self) >= Int.max // 8
+            or len(record._id) > Int.max - len(self._id_bytes)
+            or len(record) > Int.max - len(self._sequence_bytes)
+        ):
+            raise Error("Batch size overflow")
         self._id_bytes.extend(record._id)
-
-        if self.num_records() == 0:
-            self._id_ends.append(Int64(len(record._id)))
-            self._ends.append(Int64(len(record._quality)))
-        else:
-            var last_idx = len(self._id_ends) - 1
-            self._id_ends.append(
-                Int64(len(record._id)) + self._id_ends[last_idx]
-            )
-            self._ends.append(
-                Int64(len(record._quality)) + self._ends[len(self._ends) - 1]
-            )
+        self._sequence_bytes.extend(record._sequence)
+        self._quality_bytes.extend(record._quality)
+        self._id_ends.push(Int64(len(self._id_bytes)))
+        self._ends.push(Int64(len(self._sequence_bytes)))
 
     def to_device(self, ctx: DeviceContext) raises -> DeviceFastqBatch:
         """Upload all batch buffers; the transfer completes before returning."""
@@ -84,7 +87,7 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         return len(self._ends)
 
     def seq_len(self) -> Int:
-        return Int(self._ends[len(self._ends) - 1])
+        return len(self._sequence_bytes)
 
     def quality_offset(self) -> UInt8:
         return self._quality_offset
@@ -102,84 +105,34 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         )
 
     def get_record(self, index: Int) raises -> FastqRecord:
-        var n = self.num_records()
-        if index < 0 or index >= n:
-            raise Error("FastqBatch.get_record index out of range")
+        return FastqRecord(self.get_ref(index))
 
-        def get_offsets(ends: List[Int64], idx: Int) -> Tuple[Int, Int]:
-            var start = Int(0) if idx == 0 else Int(ends[idx - 1])
-            var end = Int(ends[idx])
-            return start, end
-
-        def unsafe_span_to_ascii_string[
-            origin: Origin
-        ](bs: Span[Byte, origin]) -> BString:
-            var len_bs = len(bs)
-            var new_ptr = (
-                bs.unsafe_ptr()
-                .unsafe_mut_cast[True]()
-                .unsafe_origin_cast[MutUntrackedOrigin]()
+    def get_ref(
+        self, index: Int
+    ) raises -> FastqView[
+        origin=origin_of(
+            self._id_bytes.span()[0],
+            self._sequence_bytes.span()[0],
+            self._quality_bytes.span()[0],
+        )
+    ]:
+        if index < 0 or index >= len(self):
+            raise Error("FastqBatch index out of range")
+        var a = 0 if index == 0 else Int(self._id_ends[index - 1])
+        var b = 0 if index == 0 else Int(self._ends[index - 1])
+        var c = Int(self._id_ends[index])
+        var d = Int(self._ends[index])
+        return FastqView[
+            origin=origin_of(
+                self._id_bytes.span()[0],
+                self._sequence_bytes.span()[0],
+                self._quality_bytes.span()[0],
             )
-            var span = Span[Byte, MutUntrackedOrigin](
-                unsafe_ptr=new_ptr, length=len_bs
-            )
-            return BString(span)
-
-        var id_range = get_offsets(self._id_ends, index)
-        var id_bs = self._id_bytes[id_range[0] : id_range[1]]
-
-        var range = get_offsets(self._ends, index)
-        var seq_bs = self._sequence_bytes[range[0] : range[1]]
-        var qual_bs = self._quality_bytes[range[0] : range[1]]
-
-        var id_str = unsafe_span_to_ascii_string(id_bs)
-        var seq = unsafe_span_to_ascii_string(seq_bs)
-        var qual = unsafe_span_to_ascii_string(qual_bs)
-
-        return FastqRecord(
-            id_str^,
-            seq^,
-            qual^,
-            Int8(self._quality_offset),
-        )
-
-    def get_ref(self, index: Int) raises -> FastqView[origin_of(self)]:
-        var n = self.num_records()
-        if index < 0 or index >= n:
-            raise Error("FastqBatch.get_ref index out of range")
-
-        def get_offsets(ends: List[Int64], idx: Int) -> Tuple[Int, Int]:
-            var start = Int(0) if idx == 0 else Int(ends[idx - 1])
-            var end = Int(ends[idx])
-            return start, end
-
-        var id_range = get_offsets(self._id_ends, index)
-        var range = get_offsets(self._ends, index)
-
-        var id_span = Span[Byte, origin_of(self)](
-            unsafe_ptr=self._id_bytes.unsafe_ptr()
-            .unsafe_origin_cast[origin_of(self)]()
-            .unsafe_offset(id_range[0]),
-            length=id_range[1] - id_range[0],
-        )
-        var seq_span = Span[Byte, origin_of(self)](
-            unsafe_ptr=self._sequence_bytes.unsafe_ptr()
-            .unsafe_origin_cast[origin_of(self)]()
-            .unsafe_offset(range[0]),
-            length=range[1] - range[0],
-        )
-        var qual_span = Span[Byte, origin_of(self)](
-            unsafe_ptr=self._quality_bytes.unsafe_ptr()
-            .unsafe_origin_cast[origin_of(self)]()
-            .unsafe_offset(range[0]),
-            length=range[1] - range[0],
-        )
-
-        return FastqView[origin=origin_of(self)](
-            id_span,
-            seq_span,
-            qual_span,
-            UInt8(self._quality_offset),
+        ](
+            self._id_bytes.span()[a:c],
+            self._sequence_bytes.span()[b:d],
+            self._quality_bytes.span()[b:d],
+            self._quality_offset,
         )
 
     def to_records(self) raises -> List[FastqRecord]:
@@ -211,17 +164,10 @@ struct DeviceFastqBatch(Deinitable, Movable):
 
     def copy_to_host(self, ctx: DeviceContext) raises -> FastqBatch:
         var staged = download_device_batch_to_staged(self, ctx)
-        var batch = FastqBatch(quality_offset=self.quality_offset, batch_size=0)
-        batch._quality_bytes = List[UInt8](capacity=Int(staged.total_seq_bytes))
-        batch._ends = List[Int64](capacity=staged.num_records)
+        var batch = FastqBatch(quality_offset=self.quality_offset, capacity=0)
         batch._quality_bytes.extend(staged.quality_data.as_span())
         batch._ends.extend(staged.ends.as_span())
-        batch._sequence_bytes = List[UInt8](
-            capacity=Int(staged.total_seq_bytes)
-        )
         batch._sequence_bytes.extend(staged.sequence_data.as_span())
-        batch._id_bytes = List[UInt8](capacity=Int(staged.total_id_bytes))
-        batch._id_ends = List[Int64](capacity=staged.num_records)
         batch._id_bytes.extend(staged.id_data.as_span())
         batch._id_ends.extend(staged.id_ends.as_span())
         return batch^
@@ -300,25 +246,27 @@ def stage_batch_to_host(
     ctx.synchronize()
     unsafe_memcpy(
         dest=quality_data.as_span().unsafe_ptr(),
-        src=batch._quality_bytes.unsafe_ptr(),
+        src=batch._quality_bytes.span().unsafe_ptr(),
         count=total_bytes,
     )
     unsafe_memcpy(
-        dest=ends.as_span().unsafe_ptr(), src=batch._ends.unsafe_ptr(), count=n
+        dest=ends.as_span().unsafe_ptr(),
+        src=batch._ends.span().unsafe_ptr(),
+        count=n,
     )
     unsafe_memcpy(
         dest=sequence_data.as_span().unsafe_ptr(),
-        src=batch._sequence_bytes.unsafe_ptr(),
+        src=batch._sequence_bytes.span().unsafe_ptr(),
         count=total_bytes,
     )
     unsafe_memcpy(
         dest=id_data.as_span().unsafe_ptr(),
-        src=batch._id_bytes.unsafe_ptr(),
+        src=batch._id_bytes.span().unsafe_ptr(),
         count=total_id_bytes,
     )
     unsafe_memcpy(
         dest=id_ends.as_span().unsafe_ptr(),
-        src=batch._id_ends.unsafe_ptr(),
+        src=batch._id_ends.span().unsafe_ptr(),
         count=n,
     )
     return StagedFastqBatch(

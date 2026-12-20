@@ -115,3 +115,28 @@ def test_packed() raises:
     assert_equal(count, 2)
     assert_true(not reader.read_into(moved))
     assert_equal(String(moved.sequence()), "AT")
+
+
+from blazeseq.fastq import FastqBatch
+from std.testing import assert_raises
+
+
+def test_batch_columns() raises:
+    var batch = FastqBatch(capacity=0)
+    for i in range(17):
+        batch.add(FastqRecord(String(i), "AT", "II"))
+    assert_equal(len(batch._ends.a), 32)
+    assert_equal(len(batch._sequence_bytes.a), 64)
+    assert_equal(String(batch.get_ref(16).id()), "16")
+    with assert_raises(contains="length"):
+        batch.add(FastqRecord("invalid", "AT", "!"))
+    with assert_raises(contains="offset"):
+        batch.add(FastqRecord("x", "AT", "II", _parse_schema("solexa")))
+    assert_equal(len(batch), 17)
+    assert_equal(len(batch._sequence_bytes.a), 64)
+    assert_equal(String(batch.get_record(0).sequence()), "AT")
+    batch.clear()
+    assert_equal(batch.seq_len(), 0)
+    assert_equal(len(batch._ends.a), 32)
+    with assert_raises(contains="allocation"):
+        _ = FastqBatch(capacity=Int.max)

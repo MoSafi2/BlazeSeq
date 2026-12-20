@@ -66,3 +66,6 @@ struct Store[T: TrivialRegisterPassable](Copyable, Movable, Sized):
             self.grow(self.used + 1)
         self.a.unsafe_ptr().unsafe_offset(self.used).unsafe_write(x)
         self.used += 1
+
+    def __getitem__(self, index: Int) -> Self.T:
+        return self.span()[index]
