@@ -1,3 +1,5 @@
+from std.memory import MaybeUninit
+from std.memory.alloc import alloc, Layout, ManagedAllocation
 from std.memory.alloc import unsafe_alloc
 from std.memory import unsafe_memcpy, Pointer
 from std.pathlib import Path
@@ -123,7 +125,7 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
     o"""
 
     var source: Self.R
-    var _ptr: Pointer[Byte, origin=MutUntrackedOrigin]
+    var _storage: ManagedAllocation[Byte]
     var _len: Int  # Buffer capacity
     var _head: Int
     var _end: Int
@@ -136,12 +138,15 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
         """Wrap a Reader with a buffer of given capacity. Reads once to fill buffer.
         """
         self.source = reader^
-        self._ptr = unsafe_alloc[Byte](capacity)
+        if capacity < 0:
+            raise Error("Negative buffer capacity")
+        self._storage = alloc(Layout[Byte](length=capacity)).into_managed()
         self._len = capacity
         self._head = 0
         self._end = 0
         self._is_eof = False
         self._stream_position = 0
+        self._initialize_tail()
         _ = self._fill_buffer()
 
     @inline(.always)
@@ -155,7 +160,7 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
         Advance read position by `size`. Must not exceed `available()`.
         Does not compact; caller must call `compact_from()` when needed.
         """
-        var cons_size = min(size, self.available())
+        var cons_size = max(0, min(size, self.available()))
         self._head += cons_size
         return cons_size
 
@@ -167,7 +172,7 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
         ASSERT=all to catch violations.
         """
         debug_assert(size <= self._head, "unconsume exceeds head position")
-        self._head -= size
+        self._head -= max(0, min(size, self._head))
 
     @inline(.always)
     def stream_position(self) -> Int:
@@ -200,7 +205,7 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
         Use case: Parser encounters line longer than buffer, needs more space.
         """
         self._compact_from(self._head)
-        var new_capacity = min(self.capacity() + additional, max_capacity)
+        var new_capacity = self.capacity() + min(max(0, additional), max(0, max_capacity) - self.capacity())
         _ = self._resize_internal(new_capacity)
 
     @inline(.always)
@@ -209,29 +214,29 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
         Resize buffer by `additional` bytes, not exceeding max_capacity.
         Does nott compact the buffer before resizing.
         """
-        var new_capacity = min(self.capacity() + additional, max_capacity)
+        var new_capacity = self.capacity() + min(max(0, additional), max(0, max_capacity) - self.capacity())
         _ = self._resize_internal(new_capacity)
 
     @inline(.always)
-    def view(ref[_] self) -> Span[Byte, MutUntrackedOrigin]:
-        """View of all unconsumed bytes. Valid until next mutating call."""
-        return Span[Byte, MutUntrackedOrigin](
-            unsafe_ptr=self._ptr.unsafe_offset(self._head),
-            length=self._end - self._head,
-        )
+    def _initialize_tail(mut self):
+        # FileHandle.read requires initialized bytes. Growth preserves [0, end).
+        comptime if Self.R.requires_init:
+            var raw = self._storage.unsafe_ptr().unsafe_bitcast[MaybeUninit[Byte]]()
+            var tail = Span(unsafe_ptr=raw.unsafe_offset(self._end), length=self._len-self._end)
+            _ = tail.unsafe_init_with(lambda (i: Int) -> Byte: Byte(0))
+
+    @inline(.always)
+    def view(self) -> Span[Byte, type_of(self._storage.unsafe_span()).origin]:
+        """Borrow only the initialized, unread prefix."""
+        var raw = self._storage.unsafe_ptr().unsafe_bitcast[MaybeUninit[Byte]]()
+        return Span(unsafe_ptr=raw.unsafe_offset(self._head), length=len(self)).unsafe_assume_init()
 
     def write_to[w: Writer](self, mut writer: w):
         writer.write_string(StringSpan(unsafe_from_utf8=self.view()))
 
     @inline(.always)
-    def peek(ref self, amt: Int) -> Span[Byte, MutUntrackedOrigin]:
-        """
-        Peek at the next `amt` bytes in the buffer without consuming them.
-        """
-        var peek_amt = min(amt, self.available())
-        return Span[Byte, MutUntrackedOrigin](
-            unsafe_ptr=self._ptr.unsafe_offset(self._head), length=peek_amt
-        )
+    def peek(self, amt: Int) -> type_of(self.view()):
+        return self.view()[:max(0, min(amt, len(self)))]
 
     @inline(.always)
     def _compact_from(mut self, from_pos: Int = 0):
@@ -239,7 +244,7 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
         Discard bytes [0, from_pos) and shift remaining data to [0, end - from_pos).
         Resets head if it was before from_pos (parser record-boundary use case).
         """
-        if from_pos == 0:
+        if from_pos <= 0:
             return
         if from_pos >= self._end:
             self._stream_position += self._end
@@ -249,11 +254,9 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
 
         self._stream_position += from_pos
         var remaining = self._end - from_pos
-        memmove(
-            dest=self._ptr,
-            src=self._ptr.unsafe_offset(from_pos),
-            count=remaining,
-        )
+        var ptr = self._storage.unsafe_ptr()
+        # Source and destination can overlap inside this single allocation.
+        llvm_intrinsic["llvm.memmove", NoneType](ptr, ptr.unsafe_offset(from_pos), remaining, False)
         if self._head < from_pos:
             self._head = 0
         else:
@@ -292,40 +295,24 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
 
     @inline(.always)
     def _resize_internal(mut self, new_len: Int) -> Bool:
-        var new_ptr = unsafe_alloc[Byte](new_len)
-        unsafe_memcpy(dest=new_ptr, src=self._ptr, count=self._len)
-        self._ptr.unsafe_free()
-        self._ptr = new_ptr
+        if new_len <= self._len:
+            return False
+        var replacement = alloc(Layout[Byte](length=new_len)).into_managed()
+        if self._end:
+            unsafe_memcpy(dest=replacement.unsafe_ptr(), src=self._storage.unsafe_ptr(), count=self._end)
+        self._storage = replacement^
         self._len = new_len
+        self._initialize_tail()
         return True
 
-    @inline(.always)
     def __len__(self) -> Int:
         return self._end - self._head
 
-    @inline(.always)
     def __getitem__(self, index: Int) -> Byte:
-        """Index into unconsumed bytes; index is relative to current position (0 = first unconsumed).
-        Indices are not validated; out-of-bounds access is undefined behavior.
-        """
-        return self._ptr[unsafe_offset=self._head + index]
+        return self.view()[index]
 
-    @inline(.always)
-    def __getitem__(
-        ref self, sl: ContiguousSlice
-    ) -> Span[Byte, MutUntrackedOrigin]:
-        """
-        Slice unconsumed bytes. Indices are relative to current position:
-        buf[0] = first unconsumed byte, buf[:] = all unconsumed, buf[0:n] = first n unconsumed.
-        """
-        var avail = self.available()
-        var start_offset = sl.start.or_else(0)
-        var end_offset = sl.end.or_else(avail)
-        var start = self._head + start_offset
-        var end = self._head + end_offset
-        return Span[Byte, MutUntrackedOrigin](
-            unsafe_ptr=self._ptr.unsafe_offset(start), length=end - start
-        )
+    def __getitem__(self, sl: ContiguousSlice) -> type_of(self.view()):
+        return self.view()[sl]
 
 
 struct BufferedWriter[W: WriterBackend](Deinitable, Movable, Writer):

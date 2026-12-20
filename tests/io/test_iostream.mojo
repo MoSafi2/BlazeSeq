@@ -1427,3 +1427,16 @@ def cleanup_iostream_test_files() raises:
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()
     cleanup_iostream_test_files()
+
+
+def test_managed_growth_move_and_reuse() raises:
+    for _ in range(64):
+        var src = BufferedReader(MemoryReader("abcdefgh"), capacity=4)
+        _ = src.consume(3)
+        src.grow_buffer(Int.max, 6)
+        var moved = src^
+        assert_equal(moved.capacity(), 6)
+        assert_equal(moved.stream_position(), 3)
+        assert_equal(moved[0], Byte(100))
+        _ = moved.compact_and_fill()
+        assert_equal(String(unsafe_from_utf8=moved.view()), "defgh")
