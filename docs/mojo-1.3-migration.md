@@ -260,3 +260,16 @@ extra separators. Only an explicit flush synchronizes gzip. Healthy exit
 finishes the stream once, including on early return or a body exception.
 Preserve the body exception if completion also fails. Once output fails,
 stop immediately and never replay pending bytes or attempt a trailer.
+
+## Phase 11 — GPU lifecycle and staging
+
+Keep `FastqBatch` and its synchronous upload path available. The streaming
+adapter owns two pinned slots and borrows the reader. Applications own
+device work after handoff. Defer performance comparisons and optimization.
+
+| Unit | Implementation | Acceptance checks |
+|---|---|---|
+| 11A | Select full, sequence, quality or sequence plus quality at compile time. Support raw bytes, DNA2 and DNA2N. | Check CPU and GPU decoding, partial words and unaligned records. Reject omitted columns, wrong encodings and invalid borrows. |
+| 11B | Stage complete rows into two lazy pinned slots with a shared 32 MiB default budget split equally. Validate before committing a row. | Verify exact limits, pending rows, nonseekable input, partial prefixes, invalid symbols and retry after increasing the limit. |
+| 11C | Enqueue live columns on the context stream. Record an event per slot. Grow reusable device destinations before submitting copies. | Verify retained independent batches, retry after allocation failure without rereading, early exit and terminal submission failures. |
+| 11D | Decode complete batches on download and document the caller's ownership and ordering obligations. | Check raw and packed round trips, reject partial reconstruction, run CPU and hardware tests, and cross-compile the examples. |
