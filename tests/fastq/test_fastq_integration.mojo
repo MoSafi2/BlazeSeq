@@ -13,14 +13,9 @@ from std.os import remove
 from std.os.path import exists
 from std.testing import assert_equal, TestSuite
 from blazeseq.fastq.record import FastqRecord
-from blazeseq.fastq.parser import FastqParser
+from blazeseq.fastq.reader import FastqReader
 from blazeseq.io.readers import FileReader, GZFile
-from blazeseq.io.writers import WriterBackend
-from blazeseq.io.buffered import (
-    BufferedWriter,
-    buffered_writer_for_file,
-    buffered_writer_for_gzip,
-)
+from blazeseq import open_writer
 from blazeseq.fastq.synthetic import generate_synthetic_fastq_buffer
 
 comptime EXAMPLE_FASTQ = "tests/test_data/fastq_parser/example.fastq"
@@ -51,18 +46,18 @@ def assert_fastq_records_equal(
 ) raises:
     """Assert two FastqRecords are equal on all fields (not just sequence)."""
     assert_equal(
-        a._id.to_string(),
-        b._id.to_string(),
+        String(a.id()),
+        String(b.id()),
         "id mismatch" + (" " + msg) if msg.byte_length() else "",
     )
     assert_equal(
-        a._sequence.to_string(),
-        b._sequence.to_string(),
+        String(a.sequence()),
+        String(b.sequence()),
         "sequence mismatch" + (" " + msg) if msg.byte_length() else "",
     )
     assert_equal(
-        a._quality.to_string(),
-        b._quality.to_string(),
+        String(a.quality()),
+        String(b.quality()),
         "quality mismatch" + (" " + msg) if msg.byte_length() else "",
     )
     assert_equal(
@@ -73,22 +68,6 @@ def assert_fastq_records_equal(
 
 
 # ---------------------------------------------------------------------------
-# Helper: write records to a BufferedWriter
-# ---------------------------------------------------------------------------
-
-
-def write_fastq_records[
-    W: WriterBackend
-](mut writer: BufferedWriter[W], records: List[FastqRecord]) raises:
-    """Write FASTQ records to a BufferedWriter (4 lines per record)."""
-    for i in range(len(records)):
-        var s = String(records[i])
-        var bytes = List(s.as_bytes())
-        writer.write_bytes(bytes)
-    writer.flush()
-
-
-# ---------------------------------------------------------------------------
 # Helper: parse all records from a plain file
 # ---------------------------------------------------------------------------
 
@@ -96,7 +75,7 @@ def write_fastq_records[
 def parse_plain_fastq(path: String) raises -> List[FastqRecord]:
     """Parse a plain FASTQ file into a list of FastqRecords."""
     var records = List[FastqRecord]()
-    var parser = FastqParser[FileReader](FileReader(Path(path)), SCHEMA)
+    var parser = FastqReader[FileReader](FileReader(Path(path)), SCHEMA)
     for record in parser.records():
         records.append(record.copy())
     return records^
@@ -119,12 +98,10 @@ def generate_synthetic_fastq_fixtures() raises:
         SYNTHETIC_MAX_PHRED,
         SCHEMA,
     )
-    var plain_writer = buffered_writer_for_file(Path(SYNTHETIC_PLAIN_PATH))
-    plain_writer.write_bytes(buf)
-    plain_writer.flush()
-    var gz_writer = buffered_writer_for_gzip(SYNTHETIC_GZ_PATH)
-    gz_writer.write_bytes(buf)
-    gz_writer.flush()
+    with open_writer(Path(SYNTHETIC_PLAIN_PATH)) as writer:
+        writer.write_bytes(buf)
+    with open_writer(SYNTHETIC_GZ_PATH) as writer:
+        writer.write_bytes(buf)
 
 
 # ---------------------------------------------------------------------------
@@ -135,7 +112,7 @@ def generate_synthetic_fastq_fixtures() raises:
 def parse_gzip_fastq(path: String) raises -> List[FastqRecord]:
     """Parse a gzipped FASTQ file into a list of FastqRecords."""
     var records = List[FastqRecord]()
-    var parser = FastqParser[GZFile](GZFile(path, "rb"), SCHEMA)
+    var parser = FastqReader[GZFile](GZFile(path, "rb"), SCHEMA)
     for record in parser.records():
         records.append(record.copy())
     return records^
@@ -149,8 +126,9 @@ def parse_gzip_fastq(path: String) raises -> List[FastqRecord]:
 def test_plain_roundtrip() raises:
     var original = parse_plain_fastq(EXAMPLE_FASTQ)
     var out_path = Path("tests/test_data/fastq_integration_plain.fastq")
-    var writer = buffered_writer_for_file(out_path)
-    write_fastq_records(writer, original)
+    with open_writer(out_path) as writer:
+        for record in original:
+            writer.write(record)
 
     var reread = parse_plain_fastq(
         "tests/test_data/fastq_integration_plain.fastq"
@@ -171,8 +149,9 @@ def test_plain_roundtrip() raises:
 def test_plain_to_gzip_roundtrip() raises:
     var original = parse_plain_fastq(EXAMPLE_FASTQ)
     var gz_path = "tests/test_data/fastq_integration_plain2gz.fastq.gz"
-    var writer = buffered_writer_for_gzip(gz_path)
-    write_fastq_records(writer, original)
+    with open_writer(gz_path) as writer:
+        for record in original:
+            writer.write(record)
 
     var reread = parse_gzip_fastq(gz_path)
     assert_equal(len(original), len(reread), "Record count mismatch")
@@ -191,13 +170,15 @@ def test_plain_to_gzip_roundtrip() raises:
 def test_gzip_roundtrip() raises:
     var original = parse_plain_fastq(EXAMPLE_FASTQ)
     var gz_path = "tests/test_data/fastq_integration_roundtrip.fastq.gz"
-    var gz_writer = buffered_writer_for_gzip(gz_path)
-    write_fastq_records(gz_writer, original)
+    with open_writer(gz_path) as writer:
+        for record in original:
+            writer.write(record)
 
     var from_gz = parse_gzip_fastq(gz_path)
     var plain_path = "tests/test_data/fastq_integration_from_gz_plain.fastq"
-    var plain_writer = buffered_writer_for_file(Path(plain_path))
-    write_fastq_records(plain_writer, from_gz)
+    with open_writer(Path(plain_path)) as writer:
+        for record in from_gz:
+            writer.write(record)
 
     var reread = parse_plain_fastq(plain_path)
     assert_equal(len(from_gz), len(reread), "Record count mismatch")
@@ -214,13 +195,15 @@ def test_gzip_roundtrip() raises:
 def test_gzip_to_gzip_roundtrip() raises:
     var original = parse_plain_fastq(EXAMPLE_FASTQ)
     var gz_in_path = "tests/test_data/fastq_integration_input.fastq.gz"
-    var gz_in_writer = buffered_writer_for_gzip(gz_in_path)
-    write_fastq_records(gz_in_writer, original)
+    with open_writer(gz_in_path) as writer:
+        for record in original:
+            writer.write(record)
 
     var from_gz = parse_gzip_fastq(gz_in_path)
     var gz_out_path = "tests/test_data/fastq_integration_gz2gz.fastq.gz"
-    var gz_out_writer = buffered_writer_for_gzip(gz_out_path)
-    write_fastq_records(gz_out_writer, from_gz)
+    with open_writer(gz_out_path) as writer:
+        for record in from_gz:
+            writer.write(record)
 
     var reread = parse_gzip_fastq(gz_out_path)
     assert_equal(len(from_gz), len(reread), "Record count mismatch")
@@ -242,8 +225,9 @@ def test_synthetic_plain_roundtrip() raises:
     var out_path = Path(
         "tests/test_data/fastq_integration_synthetic_plain_out.fastq"
     )
-    var writer = buffered_writer_for_file(out_path)
-    write_fastq_records(writer, original)
+    with open_writer(out_path) as writer:
+        for record in original:
+            writer.write(record)
     var reread = parse_plain_fastq(
         "tests/test_data/fastq_integration_synthetic_plain_out.fastq"
     )
@@ -269,8 +253,9 @@ def test_synthetic_plain_to_gzip_roundtrip() raises:
     var gz_path = (
         "tests/test_data/fastq_integration_synthetic_plain2gz_out.fastq.gz"
     )
-    var writer = buffered_writer_for_gzip(gz_path)
-    write_fastq_records(writer, original)
+    with open_writer(gz_path) as writer:
+        for record in original:
+            writer.write(record)
     var reread = parse_gzip_fastq(gz_path)
     assert_equal(
         len(original),
@@ -294,8 +279,9 @@ def test_synthetic_gzip_roundtrip() raises:
     var plain_path = (
         "tests/test_data/fastq_integration_synthetic_gz2plain_out.fastq"
     )
-    var writer = buffered_writer_for_file(Path(plain_path))
-    write_fastq_records(writer, original)
+    with open_writer(Path(plain_path)) as writer:
+        for record in original:
+            writer.write(record)
     var reread = parse_plain_fastq(plain_path)
     assert_equal(
         len(original), len(reread), "Record count mismatch (synthetic gzip)"
@@ -317,8 +303,9 @@ def test_synthetic_gzip_to_gzip_roundtrip() raises:
     var gz_out_path = (
         "tests/test_data/fastq_integration_synthetic_gz2gz_out.fastq.gz"
     )
-    var writer = buffered_writer_for_gzip(gz_out_path)
-    write_fastq_records(writer, original)
+    with open_writer(gz_out_path) as writer:
+        for record in original:
+            writer.write(record)
     var reread = parse_gzip_fastq(gz_out_path)
     assert_equal(
         len(original),

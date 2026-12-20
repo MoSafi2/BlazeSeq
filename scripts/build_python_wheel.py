@@ -19,6 +19,10 @@ def main():
         default_platform = "macosx_13_0_arm64"
     wheel_platform = arguments[0] if arguments else default_platform
     extension = root / "python/blazeseq/_extension/blazeseq_parser.so"
+    extension.parent.mkdir(parents=True, exist_ok=True)
+    suffix = "dylib" if sys.platform == "darwin" else "so"
+    shim = Path(sys.prefix) / "lib" / f"librapidgzip_shim.{suffix}"
+    shutil.copy2(shim, extension.parent / shim.name)
     mojo = ["pixi", "run", "--frozen", "-e", "dev", "mojo"]
     target_flags = (
         ["--target-triple=arm64-apple-macosx13.0"] if sys.platform == "darwin" else []
@@ -43,7 +47,7 @@ def main():
     if sys.platform == "linux":
         # The required mojo-compiler wheel installs its runtime under modular/lib.
         subprocess.run(
-            ["patchelf", "--set-rpath", "$ORIGIN/../../modular/lib", str(extension)],
+            ["patchelf", "--set-rpath", "$ORIGIN:$ORIGIN/../../modular/lib", str(extension)],
             check=True,
         )
         versions = subprocess.check_output(

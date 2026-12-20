@@ -14,17 +14,13 @@ from std.sys import argv
 from std.pathlib import Path
 from blazeseq.CONSTS import KB
 from blazeseq.io.readers import FileReader
-from blazeseq.fastq.parser import FastqParser, ParserConfig
+from blazeseq.fastq.reader import FastqReader
 
 
 def run_mode_none(path: String, mode: String) raises -> Tuple[Int, Int]:
-    comptime config = ParserConfig(
-        check_ascii=False,
-        check_quality=False,
-        buffer_capacity=64 * KB,
-        buffer_growth_enabled=False,
-    )
-    var parser = FastqParser[FileReader, config](FileReader(Path(path)))
+    var parser = FastqReader[
+        FileReader, check_ascii=False, check_quality=False
+    ](FileReader(Path(path)), capacity=64 * KB)
     var total_reads: Int = 0
     var total_base_pairs: Int = 0
 
@@ -49,13 +45,9 @@ def run_mode_none(path: String, mode: String) raises -> Tuple[Int, Int]:
 
 
 def run_mode_ascii(path: String, mode: String) raises -> Tuple[Int, Int]:
-    comptime config = ParserConfig(
-        check_ascii=True,
-        check_quality=False,
-        buffer_capacity=64 * KB,
-        buffer_growth_enabled=False,
+    var parser = FastqReader[FileReader, check_ascii=True, check_quality=False](
+        FileReader(Path(path)), capacity=64 * KB
     )
-    var parser = FastqParser[FileReader, config](FileReader(Path(path)))
     var total_reads: Int = 0
     var total_base_pairs: Int = 0
 
@@ -82,14 +74,9 @@ def run_mode_ascii(path: String, mode: String) raises -> Tuple[Int, Int]:
 def run_mode_ascii_quality(
     path: String, mode: String
 ) raises -> Tuple[Int, Int]:
-    comptime config = ParserConfig(
-        check_ascii=True,
-        check_quality=True,
-        quality_schema="generic",
-        buffer_capacity=64 * KB,
-        buffer_growth_enabled=False,
+    var parser = FastqReader[FileReader, check_ascii=True, check_quality=True](
+        FileReader(Path(path)), capacity=64 * KB
     )
-    var parser = FastqParser[FileReader, config](FileReader(Path(path)))
     var total_reads: Int = 0
     var total_base_pairs: Int = 0
 

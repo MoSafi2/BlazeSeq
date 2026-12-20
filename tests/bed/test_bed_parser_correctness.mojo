@@ -1,10 +1,10 @@
-"""Correctness tests for BedParser using Biopython BLAT BED test files.
+"""Correctness tests for BedReader using Biopython BLAT BED test files.
 
 Test data from Biopython Tests/Blat.
 URL: https://github.com/biopython/biopython/tree/master/Tests/Blat
 """
 
-from blazeseq import BedParser, BedWriter, FileReader
+from blazeseq import BedReader, BedWriter, FileReader, open_writer
 from blazeseq.bed.record import Strand
 from blazeseq.io import MemoryReader
 from std.collections import List
@@ -43,7 +43,7 @@ def _sniff_bed_first_line(content: String) raises -> Bool:
         return False
 
     # BED is tab-delimited; require at least one tab.
-    if first.find("\t") < 0:
+    if first.find("\t").or_else(-1) < 0:
         return False
 
     var fields = first.split("\t")
@@ -70,7 +70,7 @@ def _read_text_if_possible(path: String) -> Optional[String]:
     try:
         var f = open(path, "r")
         var content = String(f.read())
-        f.close()
+        f^.close()
         return Optional(content)
     except:
         return None
@@ -78,14 +78,14 @@ def _read_text_if_possible(path: String) -> Optional[String]:
 
 def _parse_bed_file(path: String) raises:
     var reader = FileReader(Path(path))
-    var parser = BedParser[FileReader](reader^)
+    var parser = BedReader[FileReader](reader^)
     for _ in parser.views():
         pass
 
 
 def _assert_invariants_for_file(path: String, expected_fields: Int) raises:
     var reader = FileReader(Path(path))
-    var parser = BedParser[FileReader](reader^)
+    var parser = BedReader[FileReader](reader^)
     var count: Int = 0
     for view in parser.views():
         count += 1
@@ -168,7 +168,7 @@ def test_track_line_skipped() raises:
     """UCSC 'track name=...' header lines are skipped; data line is yielded."""
     var data = 'track name=myTrack description="test"\nchr1\t0\t100\n'
     var reader = MemoryReader(data)
-    var parser = BedParser[MemoryReader](reader^)
+    var parser = BedReader[MemoryReader](reader^)
     assert_true(parser.has_more())
     var rec = parser.next_record()
     assert_equal(rec.chrom(), "chr1")
@@ -181,7 +181,7 @@ def test_browser_line_skipped() raises:
     """UCSC 'browser position ...' lines are skipped."""
     var data = "browser position chr1:1-1000\nchr1\t0\t500\n"
     var reader = MemoryReader(data)
-    var parser = BedParser[MemoryReader](reader^)
+    var parser = BedReader[MemoryReader](reader^)
     var rec = parser.next_record()
     assert_equal(rec.chrom(), "chr1")
     assert_equal(rec.ChromEnd, 500)
@@ -194,7 +194,7 @@ def test_track_and_browser_before_data() raises:
         " all\nchr1\t10\t20\nchr2\t30\t40\n"
     )
     var reader = MemoryReader(data)
-    var parser = BedParser[MemoryReader](reader^)
+    var parser = BedReader[MemoryReader](reader^)
     var count = 0
     for _ in parser:
         count += 1
@@ -213,7 +213,7 @@ def test_extra_fields_stored_in_bed6_plus() raises:
         "chr1\t0\t1000\texon\t0\t+\t100\t900\t0\t2\t400,400,\t0,600,\t1.5e-10\n"
     )
     var reader = MemoryReader(data)
-    var parser = BedParser[MemoryReader](reader^)
+    var parser = BedReader[MemoryReader](reader^)
     var rec = parser.next_record()
     assert_equal(rec.NumFields, 13)
     assert_true(rec.OtherFields)
@@ -226,7 +226,7 @@ def test_extra_fields_beyond_bed12() raises:
     """Columns beyond 12 land in OtherFields and round-trip correctly."""
     var data = "chr1\t0\t1000\texon\t0\t+\t100\t900\t0\t2\t400,400,\t0,600,\tp_value\t0.001\n"
     var reader = MemoryReader(data)
-    var parser = BedParser[MemoryReader](reader^)
+    var parser = BedReader[MemoryReader](reader^)
     var rec = parser.next_record()
     assert_true(rec.OtherFields)
     var extras = rec.OtherFields.value().copy()
@@ -240,7 +240,7 @@ def test_bed10_accepted_as_bed9_plus_extra() raises:
     """
     var data = "chr1\t0\t100\tname\t0\t+\t0\t0\t0\textra_col\n"
     var reader = MemoryReader(data)
-    var parser = BedParser[MemoryReader](reader^)
+    var parser = BedReader[MemoryReader](reader^)
     var rec = parser.next_record()
     assert_equal(rec.NumFields, 10)
     assert_true(rec.OtherFields)
@@ -253,7 +253,7 @@ def test_bed11_accepted_as_bed9_plus_extras() raises:
     """BED11 is accepted; columns 10-11 go to OtherFields."""
     var data = "chr1\t0\t100\tname\t0\t+\t0\t0\t0\textra1\textra2\n"
     var reader = MemoryReader(data)
-    var parser = BedParser[MemoryReader](reader^)
+    var parser = BedReader[MemoryReader](reader^)
     var rec = parser.next_record()
     assert_equal(rec.NumFields, 11)
     var extras = rec.OtherFields.value().copy()
@@ -271,7 +271,7 @@ def test_strand_absent_is_none_for_bed3() raises:
     """BED3 has no strand field; strand is None (absent), not Unknown."""
     var data = "chr1\t0\t100\n"
     var reader = MemoryReader(data)
-    var parser = BedParser[MemoryReader](reader^)
+    var parser = BedReader[MemoryReader](reader^)
     var rec = parser.next_record()
     assert_true(not rec.Strand, "strand absent → None")
 
@@ -281,7 +281,7 @@ def test_strand_dot_is_unknown_for_bed6() raises:
     """
     var data = "chr1\t0\t100\tname\t0\t.\n"
     var reader = MemoryReader(data)
-    var parser = BedParser[MemoryReader](reader^)
+    var parser = BedReader[MemoryReader](reader^)
     var rec = parser.next_record()
     assert_true(rec.Strand, "strand present (dot) → not None")
     assert_equal(rec.Strand.value(), Strand.Unknown)
@@ -291,7 +291,7 @@ def test_strand_plus_minus_round_trip() raises:
     """Plus and Minus strands parse and are distinguishable."""
     var data = "chr1\t0\t100\tpos\t0\t+\nchr1\t0\t100\tneg\t0\t-\n"
     var reader = MemoryReader(data)
-    var parser = BedParser[MemoryReader](reader^)
+    var parser = BedReader[MemoryReader](reader^)
     var r1 = parser.next_record()
     var r2 = parser.next_record()
     assert_equal(r1.Strand.value(), Strand.Plus)
@@ -307,7 +307,7 @@ def test_score_type_is_uint16() raises:
     """Score field is parsed as UInt16 and still validates [0, 1000]."""
     var data = "chr1\t0\t100\tname\t750\n"
     var reader = MemoryReader(data)
-    var parser = BedParser[MemoryReader](reader^)
+    var parser = BedReader[MemoryReader](reader^)
     var rec = parser.next_record()
     assert_true(rec.Score)
     assert_equal(rec.Score.value(), 750)
@@ -317,13 +317,13 @@ def test_score_out_of_range_rejected() raises:
     """Score > 1000 is rejected."""
     var data = "chr1\t0\t100\tname\t1001\n"
     var reader = MemoryReader(data)
-    var parser = BedParser[MemoryReader](reader^)
+    var parser = BedReader[MemoryReader](reader^)
     var saw_error = False
     try:
         _ = parser.next_record()
     except e:
         assert_true(
-            String(e).find("score") != -1 or String(e).find("1000") != -1
+            String(e).find("score").or_else(-1) != -1 or String(e).find("1000").or_else(-1) != -1
         )
         saw_error = True
     assert_true(saw_error)
@@ -340,12 +340,16 @@ def test_bedwriter_round_trip_bed6() raises:
 
     # Parse → record
     var reader = MemoryReader(data)
-    var parser = BedParser[MemoryReader](reader^)
+    var parser = BedReader[MemoryReader](reader^)
     var rec = parser.next_record()
 
     # BedWriter must construct and write without raising
     var bw = BedWriter[String](String())
     bw.write_record(rec)
+    var output = List[Byte]()
+    with open_writer(output) as writer:
+        writer.write(rec)
+    assert_equal(output, List(data.as_bytes()))
 
     # Field values are correct (writer produces output; parsing was already tested above)
     assert_equal(rec.chrom(), "chr1")
@@ -366,14 +370,14 @@ def test_overlapping_blocks_rejected() raises:
     # blocks: [0, 100), [50, 200) — overlap
     var data = "chr1\t0\t200\tname\t0\t+\t0\t200\t0\t2\t100,150,\t0,50,\n"
     var reader = MemoryReader(data)
-    var parser = BedParser[MemoryReader](reader^)
+    var parser = BedReader[MemoryReader](reader^)
     var saw_error = False
     try:
         _ = parser.next_record()
     except e:
         assert_true(
-            String(e).find("non-overlapping") != -1
-            or String(e).find("sorted") != -1
+            String(e).find("non-overlapping").or_else(-1) != -1
+            or String(e).find("sorted").or_else(-1) != -1
         )
         saw_error = True
     assert_true(saw_error)
@@ -383,7 +387,7 @@ def test_non_overlapping_blocks_accepted() raises:
     """BED12 with valid non-overlapping sorted blocks parses correctly."""
     var data = "chr1\t0\t1000\texon\t0\t+\t100\t900\t0\t2\t400,400,\t0,600,\n"
     var reader = MemoryReader(data)
-    var parser = BedParser[MemoryReader](reader^)
+    var parser = BedReader[MemoryReader](reader^)
     var rec = parser.next_record()
     assert_true(rec.BlockSizes)
     assert_equal(len(rec.BlockSizes.value()), 2)

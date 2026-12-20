@@ -15,12 +15,15 @@ export default defineConfig({
           items: [
             { label: 'Overview', link: '/' },
             { label: 'Quick Start', link: '/#quick-start' },
-            { label: 'Access Modes', link: '/#access-modes' },
           ],
         },
         {
           label: 'User Guide',
-          items: [{ label: 'Parser Workflows', link: '/#parser-workflows' }],
+          items: [
+            { label: 'Read FASTQ', link: '/reading/' },
+            { label: 'Write records', link: '/writing/' },
+            { label: 'Stage FASTQ for a GPU', link: '/device-batches/' },
+          ],
         },
         { label: 'API Reference', autogenerate: { directory: 'api' } },
       ],

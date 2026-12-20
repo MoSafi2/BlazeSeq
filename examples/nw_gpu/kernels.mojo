@@ -1,93 +1,48 @@
-"""GPU and CPU Needleman-Wunsch kernels for the needlemann-wunsh_gpu_alignment example.
+"""Needleman-Wunsch scoring with match +1, mismatch −1 and gap −1."""
 
-  - nw_kernel: GPU kernel runs one block per read. Each block computes
-    the global alignment score (Needleman-Wunsch)     for one (reference, query) pair
-    using two-row DP and writes the score to scores[block_idx]. Uses ref_ptr
-    for the reference, and seq_ptr + seq_ends to get the query for this record.
-  - needleman_wunsch_cpu: host-side reference implementation with the same
-    scoring (match +1, mismatch -1, gap -1) for correctness and CPU benchmarking.
-"""
+from max.gpu import global_idx
+from blazeseq import PackedDnaView, Encoding
 
-from max.gpu import block_idx
-from std.memory import Pointer
-
-# Max reference and query length for the NW kernel (avoids dynamic unsafe_alloc on device).
-comptime MAX_REF_LEN: Int = 256
-comptime MAX_QUERY_LEN: Int = 256
-# Two rows of (MAX_REF_LEN+1) Int32 per record for DP; each block uses one "slot."
-comptime ROW_STRIDE: Int = 2 * (MAX_REF_LEN + 1)
+comptime MAX_REF_LEN = 256
 
 
 def nw_kernel(
-    ref_ptr: Pointer[UInt8, MutAnyOrigin],
+    reference: ImmPointer[Byte, ImmUntrackedOrigin],
     ref_len: Int32,
-    seq_ptr: Pointer[UInt8, MutAnyOrigin],
-    seq_ends: Pointer[Int64, MutAnyOrigin],
-    num_records: Int32,
-    scores: Pointer[Int32, MutAnyOrigin],
-    row_scratch: Pointer[Int32, MutAnyOrigin],
-) -> None:
-    """Needleman-Wunsch global alignment: one block per record.
-
-    Block index identifies the read. Query is seq_ptr[q_start:q_end] with
-    q_start/q_end from seq_ends. Fills two rows of DP (prev/curr), then
-    writes the final cell (ref_len, query_len) to scores[block_idx].
-    Scoring: match +1, mismatch -1, gap -1.
-    """
-    var rec_idx = Int(block_idx.x)
-    var ref_len_int = Int(ref_len)
-    if rec_idx >= Int(num_records):
+    words: ImmPointer[UInt32, ImmUntrackedOrigin],
+    word_count: Int64,
+    ends: ImmPointer[Int64, ImmUntrackedOrigin],
+    count: Int32,
+    scores: MutPointer[Int32, MutUntrackedOrigin],
+):
+    """One thread per read. Adjacent reads can share a packed word."""
+    var tid = global_idx.x
+    if tid >= Int(count):
         return
-
-    # Query bounds for this record (concatenated sequences, seq_ends are boundaries).
-    var q_start: Int = 0
-    if rec_idx > 0:
-        q_start = Int(seq_ends[unsafe_offset=rec_idx - 1])
-    var q_end = Int(seq_ends[unsafe_offset=rec_idx])
-    var query_len = q_end - q_start
-    if query_len > MAX_QUERY_LEN or ref_len_int > MAX_REF_LEN:
-        scores[unsafe_offset=rec_idx] = 0
-        return
-
-    # This block's slice of row_scratch: two rows of (MAX_REF_LEN+1) Int32.
-    var scratch_base = row_scratch.unsafe_offset(rec_idx * ROW_STRIDE)
-    var dp_prev = scratch_base
-    var dp_curr = scratch_base.unsafe_offset(MAX_REF_LEN + 1)
-
-    var match_score: Int32 = 1
-    var mismatch_score: Int32 = -1
-    var gap_score: Int32 = -1
-
-    # Initialize first row: gap penalties along reference.
-    for i in range(ref_len_int + 1):
-        dp_prev.unsafe_store(i, gap_score * Int32(i))
-
-    # Fill DP by column (query position j); only two rows kept.
-    for j in range(1, query_len + 1):
-        dp_curr.unsafe_store(0, gap_score * Int32(j))
-        for i in range(1, ref_len_int + 1):
-            var im1 = i - 1
-            var diag = (dp_prev.unsafe_load(im1))[0]
-            var ref_byte = ref_ptr[unsafe_offset=im1]
-            var q_byte = seq_ptr[unsafe_offset=q_start + j - 1]
-            if ref_byte == q_byte:
-                diag += match_score
-            else:
-                diag += mismatch_score
-            var del_score = dp_prev.unsafe_load(i)[0] + gap_score
-            var ins_score = dp_curr.unsafe_load(im1)[0] + gap_score
-            var best = diag
-            if del_score > best:
-                best = del_score
-            if ins_score > best:
-                best = ins_score
-            dp_curr.unsafe_store(i, best)
-        # Swap rows for next j.
-        var tmp = dp_prev
-        dp_prev = dp_curr
-        dp_curr = tmp
-
-    scores[unsafe_offset=rec_idx] = dp_prev.unsafe_load(ref_len_int)[0]
+    var offsets = Span(unsafe_ptr=ends, length=Int(count))
+    var start = Int(offsets[tid - 1]) if tid else 0
+    var query = PackedDnaView[Encoding.dna2n, _](
+        Span(unsafe_ptr=words, length=Int(word_count)),
+        Int(offsets[tid]) - start,
+        start=start,
+    )
+    var bases = Span(unsafe_ptr=reference, length=Int(ref_len))
+    # Keep one row. Save the diagonal before overwriting each cell.
+    var row = Array[Int32, MAX_REF_LEN + 1](fill=0)
+    for i in range(len(bases) + 1):
+        row[i] = -Int32(i)
+    for j in range(len(query)):
+        var base = query[j]
+        var diagonal = row[0]
+        row[0] = -Int32(j + 1)
+        for i in range(1, len(bases) + 1):
+            var above = row[i]
+            var score = diagonal + (
+                Int32(1) if bases[i - 1] == base else Int32(-1)
+            )
+            row[i] = max(score, max(above, row[i - 1]) - 1)
+            diagonal = above
+    scores[unsafe_offset=tid] = row[len(bases)]
 
 
 def needleman_wunsch_cpu(
@@ -96,9 +51,7 @@ def needleman_wunsch_cpu(
     """Host-side NW taking a raw byte span for the query (avoids String null-terminator issues).
     """
     var r_len = reference.byte_length()
-    var q_len = len(query_bytes)  # ← exact byte count, no null terminator
-    if r_len == 0 or q_len == 0:
-        return 0
+    var q_len = len(query_bytes)
     var match_score: Int32 = 1
     var mismatch_score: Int32 = -1
     var gap_score: Int32 = -1

@@ -80,7 +80,8 @@ struct GtfErrorCode(Copyable, Equatable, TrivialRegisterPassable):
                     "GTF: transcript_id attribute is missing (required by"
                     " GTF2.2)"
                 )
-        return "GTF: parse error"
+            case _:
+                return "GTF: parse error"
 
 
 # ---------------------------------------------------------------------------
@@ -171,10 +172,9 @@ def _parse_phase_span(
     return GtfErrorCode.OK
 
 
-def _parse_gtf_row(
-    view: DelimitedView[MutUntrackedOrigin, 16],
-    ctx: ParseContext,
-) raises -> GtfView[MutUntrackedOrigin]:
+def _parse_gtf_row[
+    O: ImmOrigin
+](view: DelimitedView[O, 16], ctx: ParseContext,) raises -> GtfView[O]:
     """Parse one 9-field GTF row into GtfView."""
     if view.num_fields() != GTF_NUM_FIELDS:
         raise_parse_error(ctx, GtfErrorCode.FIELD_COUNT.message())
@@ -205,7 +205,7 @@ def _parse_gtf_row(
     if pc != GtfErrorCode.OK:
         raise_parse_error(ctx, pc.message())
     var attrs_span = view.get_span(8)
-    return GtfView[MutUntrackedOrigin](
+    return GtfView[O](
         _seqid=seqid,
         _source=source,
         _type=ftype,
@@ -219,11 +219,11 @@ def _parse_gtf_row(
 
 
 # ---------------------------------------------------------------------------
-# GtfParser
+# GtfReader
 # ---------------------------------------------------------------------------
 
 
-struct GtfParser[R: Reader](Movable):
+struct GtfReader[R: Reader](Movable):
     """Streaming GTF2.2 parser. Yields GtfView / GtfRecord.
 
     Pass `strict_mandatory_attrs=True` to raise an error when gene_id or
@@ -252,10 +252,23 @@ struct GtfParser[R: Reader](Movable):
     def _parse_context(ref self) -> ParseContext:
         return self._rows._parse_context()
 
-    def next_view(mut self) raises -> GtfView[MutUntrackedOrigin]:
-        if not self.has_more():
-            raise EOFError()
-        var view = self._rows.next_view()
+    def next_view(
+        mut self,
+    ) raises -> GtfView[type_of(self._rows.lines.buffer.view()).origin]:
+        var row = self.read_view()
+        if row:
+            return row.take()
+        raise EOFError()
+
+    def read_view(
+        mut self,
+    ) raises -> Optional[
+        GtfView[type_of(self._rows.lines.buffer.view()).origin]
+    ]:
+        var row = self._rows.read_view()
+        if not row:
+            return None
+        var view = row.take()
         return _parse_gtf_row(view, self._parse_context())
 
     def next_record(mut self) raises -> GtfRecord:
@@ -267,27 +280,25 @@ struct GtfParser[R: Reader](Movable):
                 raise Error(GtfErrorCode.MISSING_TRANSCRIPT_ID.message())
         return rec^
 
-    def views(ref self) -> _GtfParserViewIter[Self.R, origin_of(self)]:
-        return _GtfParserViewIter[Self.R, origin_of(self)](Pointer(to=self))
+    def views(mut self) -> _GtfReaderViewIter[Self.R, origin_of(self)]:
+        return _GtfReaderViewIter[Self.R, origin_of(self)](Pointer(to=self))
 
-    def records(ref self) -> _GtfParserRecordIter[Self.R, origin_of(self)]:
-        return _GtfParserRecordIter[Self.R, origin_of(self)](Pointer(to=self))
+    def records(mut self) -> _GtfReaderRecordIter[Self.R, origin_of(self)]:
+        return _GtfReaderRecordIter[Self.R, origin_of(self)](Pointer(to=self))
 
-    def __iter__(ref self) -> _GtfParserRecordIter[Self.R, origin_of(self)]:
+    def __iter__(mut self) -> _GtfReaderRecordIter[Self.R, origin_of(self)]:
         return self.records()
 
 
 # ---------------------------------------------------------------------------
-# Iterators — GtfParser
+# Iterators — GtfReader
 # ---------------------------------------------------------------------------
 
 
-struct _GtfParserViewIter[R: Reader, origin: Origin]:
-    comptime Element = GtfView[MutUntrackedOrigin]
+struct _GtfReaderViewIter[R: Reader, origin: MutOrigin]:
+    var _src: Pointer[GtfReader[Self.R], Self.origin]
 
-    var _src: Pointer[GtfParser[Self.R], Self.origin]
-
-    def __init__(out self, src: Pointer[GtfParser[Self.R], Self.origin]):
+    def __init__(out self, src: Pointer[GtfReader[Self.R], Self.origin]):
         self._src = src
 
     def __iter__(ref self) -> Self:
@@ -297,13 +308,11 @@ struct _GtfParserViewIter[R: Reader, origin: Origin]:
     def __has_next__(self) -> Bool:
         return self._src[].has_more()
 
-    @inline(.always)
-    def __next__(mut self) raises -> Self.Element:
-        var mut_ptr = rebind[Pointer[GtfParser[Self.R], MutUntrackedOrigin]](
-            self._src
-        )
+    # Forcing this boundary inline crashes optimized iteration on Mojo 1.3.0.
+    @inline(.never)
+    def __next__(mut self) raises -> type_of(self._src[].next_view()):
         try:
-            return mut_ptr[].next_view()
+            return self._src[].next_view()
         except e:
             var msg = String(e)
             if msg == EOF or msg.startswith(EOF):
@@ -312,12 +321,12 @@ struct _GtfParserViewIter[R: Reader, origin: Origin]:
                 raise e
 
 
-struct _GtfParserRecordIter[R: Reader, origin: Origin]:
+struct _GtfReaderRecordIter[R: Reader, origin: MutOrigin]:
     comptime Element = GtfRecord
 
-    var _src: Pointer[GtfParser[Self.R], Self.origin]
+    var _src: Pointer[GtfReader[Self.R], Self.origin]
 
-    def __init__(out self, src: Pointer[GtfParser[Self.R], Self.origin]):
+    def __init__(out self, src: Pointer[GtfReader[Self.R], Self.origin]):
         self._src = src
 
     def __iter__(ref self) -> Self:
@@ -327,13 +336,11 @@ struct _GtfParserRecordIter[R: Reader, origin: Origin]:
     def __has_next__(self) -> Bool:
         return self._src[].has_more()
 
-    @inline(.always)
+    # Forcing this boundary inline crashes optimized iteration on Mojo 1.3.0.
+    @inline(.never)
     def __next__(mut self) raises -> Self.Element:
-        var mut_ptr = rebind[Pointer[GtfParser[Self.R], MutUntrackedOrigin]](
-            self._src
-        )
         try:
-            return mut_ptr[].next_record()
+            return self._src[].next_record()
         except e:
             var msg = String(e)
             if msg == EOF or msg.startswith(EOF):

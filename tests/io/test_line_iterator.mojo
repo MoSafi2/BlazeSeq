@@ -22,7 +22,7 @@ def create_memory_reader(content: String) -> MemoryReader:
     return MemoryReader(content_bytes)
 
 
-def span_to_string(span: Span[Byte, MutUntrackedOrigin]) -> String:
+def span_to_string(span: Span[Byte, _]) -> String:
     """Convert a span to a string for comparison."""
     return String(StringSpan(unsafe_from_utf8=span))
 
@@ -501,28 +501,30 @@ def test_next_line_exceeds_capacity() raises:
     print("✓ test_next_line_exceeds_capacity passed")
 
 
-# Buffer growth disabled until stable; this test expected growth to succeed.
-# def test_next_line_exceeds_capacity_with_growth() raises:
-#     """Line longer than capacity but growth enabled (should grow buffer)."""
-#     var long_line = String("")
-#     for _ in range(100):
-#         long_line += "A"
-#     var content = long_line + "\n"
+def test_exact_limit_final_line() raises:
+    for size in [1, 3]:
+        var lines = LineIterator(
+            MemoryReader("x\nabc"), capacity=size, growth_enabled=size == 1,
+            max_capacity=3,
+        )
+        assert_equal(span_to_string(lines.next_line()), "x")
+        assert_equal(span_to_string(lines.next_line()), "abc")
+        assert_equal(lines.get_line_number(), 2)
+        assert_equal(lines.get_file_position(), 2)
+        assert_false(Bool(lines.read_line()))
+        assert_false(Bool(lines.read_line()))
 
-#     var reader = create_memory_reader(content)
-#     var line_iter = LineIterator(
-#         reader^, capacity=64, growth_enabled=True, max_capacity=200
-#     )
 
-#     var line = line_iter.next_line()
-#     assert_equal(len(line), 100, "Line should have 100 chars")
-
-#     print("✓ test_next_line_exceeds_capacity_with_growth passed")
+def test_line_limit_retry_preserves_error() raises:
+    var lines = LineIterator(MemoryReader("abcd"), capacity=3)
+    for _ in range(2):
+        with assert_raises(contains="Line exceeds buffer capacity"):
+            _ = lines.read_line()
+    assert_equal(lines.get_line_number(), 0)
 
 
 def test_next_line_exceeds_max_capacity() raises:
-    """Line longer than buffer capacity raises (with growth disabled, raises at initial capacity 64).
-    """
+    """Growth stops at the configured maximum."""
     var long_line = String("")
     for _ in range(200):
         long_line += "A"
@@ -533,8 +535,9 @@ def test_next_line_exceeds_max_capacity() raises:
         reader^, capacity=64, growth_enabled=True, max_capacity=150
     )
 
-    # With buffer growth disabled we raise at initial capacity; message says 64 bytes.
-    with assert_raises(contains="Line exceeds buffer capacity of 64 bytes"):
+    with assert_raises(
+        contains="Line exceeds max buffer capacity of 150 bytes"
+    ):
         _ = line_iter.next_line()
 
     print("✓ test_next_line_exceeds_max_capacity passed")
@@ -814,3 +817,31 @@ def test_next_complete_line_raises_eof_when_empty_buffer_at_eof() raises:
 
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()
+
+
+def test_checked_lines_keep_empty_and_resume_growth() raises:
+    var lines = LineIterator(
+        MemoryReader("\nabcdef\r\nlast"),
+        capacity=2,
+        growth_enabled=True,
+        max_capacity=16,
+    )
+    var result = List[String]()
+    while case .some(line) = lines.read_line():
+        result.append(span_to_string(line))
+    assert_equal(len(result), 3)
+    assert_equal(result[0], "")
+    assert_equal(result[1], "abcdef")
+    assert_equal(result[2], "last")
+
+
+def test_exact_limit_file_eof_probe() raises:
+    from blazeseq.io import FileReader
+    from std.pathlib import Path
+
+    var lines = LineIterator(
+        FileReader(Path("tests/test_data/line_exact_eof.txt")),
+        capacity=2,
+    )
+    assert_equal(span_to_string(lines.next_line()), "ab")
+    assert_false(Bool(lines.read_line()))

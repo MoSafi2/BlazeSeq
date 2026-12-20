@@ -1,10 +1,9 @@
 """Tests for FileReader and MemoryReader from blazeseq.readers module."""
 
-from std.memory.alloc import unsafe_alloc
 from std.testing import assert_equal, assert_raises, assert_true, assert_false
 from std.pathlib import Path
 from std.os import remove
-from blazeseq.io.readers import FileReader, MemoryReader
+from blazeseq.io.readers import read_into_span, FileReader, MemoryReader
 from std.testing import TestSuite
 
 
@@ -45,14 +44,13 @@ def test_memory_reader_init_from_list() raises:
     assert_equal(reader.position, 0, "Position should start at 0")
 
     # Verify we can read the data
-    var buf = unsafe_alloc[Byte](5)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=5)
-    var bytes_read = reader.read_to_buffer(span, 5)
+    var buf = Array[Byte, 5](fill=0)
+    var span = Span(buf)
+    var bytes_read = read_into_span(reader, span, 5)
 
     assert_equal(bytes_read, 5, "Should read 5 bytes")
     assert_equal(reader.position, 5, "Position should advance to 5")
 
-    buf.unsafe_free()
     print("✓ test_memory_reader_init_from_list passed")
 
 
@@ -65,14 +63,13 @@ def test_memory_reader_init_from_span() raises:
     assert_equal(reader.position, 0, "Position should start at 0")
 
     # Verify we can read the data
-    var buf = unsafe_alloc[Byte](11)
-    var read_span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=11)
-    var bytes_read = reader.read_to_buffer(read_span, 11)
+    var buf = Array[Byte, 11](fill=0)
+    var read_span = Span(buf)
+    var bytes_read = read_into_span(reader, read_span, 11)
 
     assert_equal(bytes_read, 11, "Should read 11 bytes")
     assert_equal(reader.position, 11, "Position should advance to 11")
 
-    buf.unsafe_free()
     print("✓ test_memory_reader_init_from_span passed")
 
 
@@ -94,13 +91,12 @@ def test_memory_reader_init_empty() raises:
     assert_equal(reader.position, 0, "Position should start at 0")
 
     # Reading should return 0 (EOF)
-    var buf = unsafe_alloc[Byte](10)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=10)
-    var bytes_read = reader.read_to_buffer(span, 10)
+    var buf = Array[Byte, 10](fill=0)
+    var span = Span(buf)
+    var bytes_read = read_into_span(reader, span, 10)
 
     assert_equal(bytes_read, 0, "Should return 0 bytes at EOF")
 
-    buf.unsafe_free()
     print("✓ test_memory_reader_init_empty passed")
 
 
@@ -114,9 +110,9 @@ def test_memory_reader_read_to_buffer_basic() raises:
     var content = "Hello World"
     var reader = create_memory_reader_from_string(content)
 
-    var buf = unsafe_alloc[Byte](11)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=11)
-    var bytes_read = reader.read_to_buffer(span, 11)
+    var buf = Array[Byte, 11](fill=0)
+    var span = Span(buf)
+    var bytes_read = read_into_span(reader, span, 11)
 
     assert_equal(bytes_read, 11, "Should read 11 bytes")
     assert_equal(reader.position, 11, "Position should be at end")
@@ -125,7 +121,6 @@ def test_memory_reader_read_to_buffer_basic() raises:
     assert_equal(span[0], 72, "First byte should be 'H'")
     assert_equal(span[4], 111, "Fifth byte should be 'o'")
 
-    buf.unsafe_free()
     print("✓ test_memory_reader_read_to_buffer_basic passed")
 
 
@@ -134,9 +129,9 @@ def test_memory_reader_read_to_buffer_partial() raises:
     var content = "Hello World"
     var reader = create_memory_reader_from_string(content)
 
-    var buf = unsafe_alloc[Byte](5)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=5)
-    var bytes_read = reader.read_to_buffer(span, 5)
+    var buf = Array[Byte, 5](fill=0)
+    var span = Span(buf)
+    var bytes_read = read_into_span(reader, span, 5)
 
     assert_equal(bytes_read, 5, "Should read 5 bytes")
     assert_equal(reader.position, 5, "Position should be at 5")
@@ -145,7 +140,6 @@ def test_memory_reader_read_to_buffer_partial() raises:
     assert_equal(span[0], 72, "First byte should be 'H'")
     assert_equal(span[4], 111, "Fifth byte should be 'o'")
 
-    buf.unsafe_free()
     print("✓ test_memory_reader_read_to_buffer_partial passed")
 
 
@@ -154,11 +148,11 @@ def test_memory_reader_read_to_buffer_with_pos() raises:
     var content = "Hello World"
     var reader = create_memory_reader_from_string(content)
 
-    var buf = unsafe_alloc[Byte](11)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=11)
+    var buf = Array[Byte, 11](fill=0)
+    var span = Span(buf)
 
     # Read with position offset
-    var bytes_read = reader.read_to_buffer(span, 5, pos=3)
+    var bytes_read = read_into_span(reader, span, 5, pos=3)
 
     assert_equal(bytes_read, 5, "Should read 5 bytes")
     assert_equal(reader.position, 5, "Position should advance")
@@ -167,7 +161,6 @@ def test_memory_reader_read_to_buffer_with_pos() raises:
     assert_equal(span[3], 72, "Byte at position 3 should be 'H'")
     assert_equal(span[4], 101, "Byte at position 4 should be 'e'")
 
-    buf.unsafe_free()
     print("✓ test_memory_reader_read_to_buffer_with_pos passed")
 
 
@@ -176,20 +169,19 @@ def test_memory_reader_read_to_buffer_multiple_reads() raises:
     var content = "Hello World"
     var reader = create_memory_reader_from_string(content)
 
-    var buf = unsafe_alloc[Byte](11)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=11)
+    var buf = Array[Byte, 11](fill=0)
+    var span = Span(buf)
 
     # First read
-    var bytes_read1 = reader.read_to_buffer(span, 5)
+    var bytes_read1 = read_into_span(reader, span, 5)
     assert_equal(bytes_read1, 5, "First read should return 5 bytes")
     assert_equal(reader.position, 5, "Position should be at 5")
 
     # Second read
-    var bytes_read2 = reader.read_to_buffer(span, 6)
+    var bytes_read2 = read_into_span(reader, span, 6)
     assert_equal(bytes_read2, 6, "Second read should return 6 bytes")
     assert_equal(reader.position, 11, "Position should be at 11")
 
-    buf.unsafe_free()
     print("✓ test_memory_reader_read_to_buffer_multiple_reads passed")
 
 
@@ -198,20 +190,19 @@ def test_memory_reader_read_to_buffer_eof() raises:
     var content = "Hello"
     var reader = create_memory_reader_from_string(content)
 
-    var buf = unsafe_alloc[Byte](10)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=10)
+    var buf = Array[Byte, 10](fill=0)
+    var span = Span(buf)
 
     # Read more than available
-    var bytes_read = reader.read_to_buffer(span, 10)
+    var bytes_read = read_into_span(reader, span, 10)
 
     assert_equal(bytes_read, 5, "Should only read 5 bytes (available)")
     assert_equal(reader.position, 5, "Position should be at end")
 
     # Next read should return 0 (EOF)
-    var bytes_read2 = reader.read_to_buffer(span, 10)
+    var bytes_read2 = read_into_span(reader, span, 10)
     assert_equal(bytes_read2, 0, "Should return 0 at EOF")
 
-    buf.unsafe_free()
     print("✓ test_memory_reader_read_to_buffer_eof passed")
 
 
@@ -223,19 +214,18 @@ def test_memory_reader_read_to_buffer_large_content() raises:
 
     var reader = create_memory_reader_from_string(content)
 
-    var buf = unsafe_alloc[Byte](500)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=500)
+    var buf = Array[Byte, 500](fill=0)
+    var span = Span(buf)
 
-    var bytes_read = reader.read_to_buffer(span, 500)
+    var bytes_read = read_into_span(reader, span, 500)
     assert_equal(bytes_read, 500, "Should read 500 bytes")
     assert_equal(reader.position, 500, "Position should be at 500")
 
     # Read remaining
-    var bytes_read2 = reader.read_to_buffer(span, 500)
+    var bytes_read2 = read_into_span(reader, span, 500)
     assert_equal(bytes_read2, 500, "Should read remaining 500 bytes")
     assert_equal(reader.position, 1000, "Position should be at 1000")
 
-    buf.unsafe_free()
     print("✓ test_memory_reader_read_to_buffer_large_content passed")
 
 
@@ -249,13 +239,12 @@ def test_memory_reader_read_to_buffer_invalid_pos() raises:
     var content = "Hello"
     var reader = create_memory_reader_from_string(content)
 
-    var buf = unsafe_alloc[Byte](5)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=5)
+    var buf = Array[Byte, 5](fill=0)
+    var span = Span(buf)
 
     with assert_raises(contains="Position is outside the buffer"):
-        _ = reader.read_to_buffer(span, 3, pos=10)
+        _ = read_into_span(reader, span, 3, pos=10)
 
-    buf.unsafe_free()
     print("✓ test_memory_reader_read_to_buffer_invalid_pos passed")
 
 
@@ -264,13 +253,12 @@ def test_memory_reader_read_to_buffer_negative_amt() raises:
     var content = "Hello"
     var reader = create_memory_reader_from_string(content)
 
-    var buf = unsafe_alloc[Byte](5)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=5)
+    var buf = Array[Byte, 5](fill=0)
+    var span = Span(buf)
 
     with assert_raises(contains="The amount to be read should be positive"):
-        _ = reader.read_to_buffer(span, -1)
+        _ = read_into_span(reader, span, -1)
 
-    buf.unsafe_free()
     print("✓ test_memory_reader_read_to_buffer_negative_amt passed")
 
 
@@ -279,15 +267,14 @@ def test_memory_reader_read_to_buffer_amt_too_large() raises:
     var content = "Hello"
     var reader = create_memory_reader_from_string(content)
 
-    var buf = unsafe_alloc[Byte](5)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=5)
+    var buf = Array[Byte, 5](fill=0)
+    var span = Span(buf)
 
     with assert_raises(
         contains="Number of elements to read is bigger than the available space"
     ):
-        _ = reader.read_to_buffer(span, 10, pos=0)
+        _ = read_into_span(reader, span, 10, pos=0)
 
-    buf.unsafe_free()
     print("✓ test_memory_reader_read_to_buffer_amt_too_large passed")
 
 
@@ -296,15 +283,14 @@ def test_memory_reader_read_to_buffer_amt_too_large_with_pos() raises:
     var content = "Hello"
     var reader = create_memory_reader_from_string(content)
 
-    var buf = unsafe_alloc[Byte](10)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=10)
+    var buf = Array[Byte, 10](fill=0)
+    var span = Span(buf)
 
     with assert_raises(
         contains="Number of elements to read is bigger than the available space"
     ):
-        _ = reader.read_to_buffer(span, 8, pos=5)
+        _ = read_into_span(reader, span, 8, pos=5)
 
-    buf.unsafe_free()
     print("✓ test_memory_reader_read_to_buffer_amt_too_large_with_pos passed")
 
 
@@ -322,13 +308,12 @@ def test_file_reader_init() raises:
     var reader = FileReader(test_path)
 
     # Verify file was opened successfully by reading from it
-    var buf = unsafe_alloc[Byte](12)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=12)
-    var bytes_read = reader.read_to_buffer(span, 12)
+    var buf = Array[Byte, 12](fill=0)
+    var span = Span(buf)
+    var bytes_read = read_into_span(reader, span, 12)
 
     assert_equal(bytes_read, 12, "Should read 12 bytes")
 
-    buf.unsafe_free()
     print("✓ test_file_reader_init passed")
 
 
@@ -430,9 +415,9 @@ def test_file_reader_read_to_buffer_basic() raises:
 
     var reader = FileReader(test_path)
 
-    var buf = unsafe_alloc[Byte](12)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=12)
-    var bytes_read = reader.read_to_buffer(span, 12)
+    var buf = Array[Byte, 12](fill=0)
+    var span = Span(buf)
+    var bytes_read = read_into_span(reader, span, 12)
 
     assert_equal(bytes_read, 12, "Should read 12 bytes")
 
@@ -440,7 +425,6 @@ def test_file_reader_read_to_buffer_basic() raises:
     assert_equal(span[0], 72, "First byte should be 'H'")
     assert_equal(span[4], 111, "Fifth byte should be 'o'")
 
-    buf.unsafe_free()
     print("✓ test_file_reader_read_to_buffer_basic passed")
 
 
@@ -453,9 +437,9 @@ def test_file_reader_read_to_buffer_partial() raises:
 
     var reader = FileReader(test_path)
 
-    var buf = unsafe_alloc[Byte](5)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=5)
-    var bytes_read = reader.read_to_buffer(span, 5)
+    var buf = Array[Byte, 5](fill=0)
+    var span = Span(buf)
+    var bytes_read = read_into_span(reader, span, 5)
 
     assert_equal(bytes_read, 5, "Should read 5 bytes")
 
@@ -463,7 +447,6 @@ def test_file_reader_read_to_buffer_partial() raises:
     assert_equal(span[0], 72, "First byte should be 'H'")
     assert_equal(span[4], 111, "Fifth byte should be 'o'")
 
-    buf.unsafe_free()
     print("✓ test_file_reader_read_to_buffer_partial passed")
 
 
@@ -476,22 +459,17 @@ def test_file_reader_read_to_buffer_with_pos() raises:
 
     var reader = FileReader(test_path)
 
-    var buf = unsafe_alloc[Byte](12)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=12)
+    var buf = Array[Byte, 12](fill=0)
+    var span = Span(buf)
 
-    # Read with position offset - FileReader reads into the entire available buffer space
-    # starting at pos, not limited by amt parameter
-    var bytes_read = reader.read_to_buffer(span, 5, pos=3)
-
-    # FileReader reads as much as fits in the buffer (12 - 3 = 9 bytes available)
-    assert_true(bytes_read >= 5, "Should read at least 5 bytes")
-    assert_equal(bytes_read, 9, "Should read 9 bytes (remaining buffer space)")
+    var bytes_read = read_into_span(reader, span, 5, pos=3)
+    assert_equal(bytes_read, 5)
+    assert_equal(span[8], Byte(0))
 
     # Verify content was written at offset position
     assert_equal(span[3], 72, "Byte at position 3 should be 'H'")
     assert_equal(span[4], 101, "Byte at position 4 should be 'e'")
 
-    buf.unsafe_free()
     print("✓ test_file_reader_read_to_buffer_with_pos passed")
 
 
@@ -504,20 +482,14 @@ def test_file_reader_read_to_buffer_multiple_reads() raises:
 
     var reader = FileReader(test_path)
 
-    var buf = unsafe_alloc[Byte](12)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=12)
+    var buf = Array[Byte, 12](fill=0)
+    var span = Span(buf)
 
-    # First read - FileReader reads into entire buffer (12 bytes)
-    var bytes_read1 = reader.read_to_buffer(span, 5)
-    assert_equal(
-        bytes_read1, 12, "First read should return 12 bytes (entire file)"
-    )
+    assert_equal(read_into_span(reader, span, 5), 5)
+    assert_equal(read_into_span(reader, span, 7, pos=5), 7)
+    assert_equal(String(unsafe_from_utf8=span), content)
+    assert_equal(read_into_span(reader, span, 1), 0)
 
-    # Second read - should return 0 (EOF)
-    var bytes_read2 = reader.read_to_buffer(span, 7)
-    assert_equal(bytes_read2, 0, "Second read should return 0 bytes (EOF)")
-
-    buf.unsafe_free()
     print("✓ test_file_reader_read_to_buffer_multiple_reads passed")
 
 
@@ -533,17 +505,16 @@ def test_file_reader_read_to_buffer_large_file() raises:
 
     var reader = FileReader(test_path)
 
-    var buf = unsafe_alloc[Byte](1000)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=1000)
+    var buf = Array[Byte, 1000](fill=0)
+    var span = Span(buf)
 
-    var bytes_read = reader.read_to_buffer(span, 1000)
+    var bytes_read = read_into_span(reader, span, 1000)
     assert_equal(bytes_read, 1000, "Should read 1000 bytes")
 
     # Read remaining
-    var bytes_read2 = reader.read_to_buffer(span, 1000)
+    var bytes_read2 = read_into_span(reader, span, 1000)
     assert_equal(bytes_read2, 1000, "Should read remaining 1000 bytes")
 
-    buf.unsafe_free()
     print("✓ test_file_reader_read_to_buffer_large_file passed")
 
 
@@ -561,13 +532,12 @@ def test_file_reader_read_to_buffer_invalid_pos() raises:
 
     var reader = FileReader(test_path)
 
-    var buf = unsafe_alloc[Byte](5)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=5)
+    var buf = Array[Byte, 5](fill=0)
+    var span = Span(buf)
 
     with assert_raises(contains="Position is outside the buffer"):
-        _ = reader.read_to_buffer(span, 3, pos=10)
+        _ = read_into_span(reader, span, 3, pos=10)
 
-    buf.unsafe_free()
     print("✓ test_file_reader_read_to_buffer_invalid_pos passed")
 
 
@@ -580,13 +550,12 @@ def test_file_reader_read_to_buffer_negative_amt() raises:
 
     var reader = FileReader(test_path)
 
-    var buf = unsafe_alloc[Byte](5)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=5)
+    var buf = Array[Byte, 5](fill=0)
+    var span = Span(buf)
 
     with assert_raises(contains="The amount to be read should be positive"):
-        _ = reader.read_to_buffer(span, -1)
+        _ = read_into_span(reader, span, -1)
 
-    buf.unsafe_free()
     print("✓ test_file_reader_read_to_buffer_negative_amt passed")
 
 
@@ -599,15 +568,14 @@ def test_file_reader_read_to_buffer_amt_too_large() raises:
 
     var reader = FileReader(test_path)
 
-    var buf = unsafe_alloc[Byte](5)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=5)
+    var buf = Array[Byte, 5](fill=0)
+    var span = Span(buf)
 
     with assert_raises(
         contains="Number of elements to read is bigger than the available space"
     ):
-        _ = reader.read_to_buffer(span, 10, pos=0)
+        _ = read_into_span(reader, span, 10, pos=0)
 
-    buf.unsafe_free()
     print("✓ test_file_reader_read_to_buffer_amt_too_large passed")
 
 
@@ -622,15 +590,14 @@ def test_file_reader_read_to_buffer_amt_too_large_with_pos() raises:
 
     var reader = FileReader(test_path)
 
-    var buf = unsafe_alloc[Byte](10)
-    var span = Span[Byte, MutUntrackedOrigin](unsafe_ptr=buf, length=10)
+    var buf = Array[Byte, 10](fill=0)
+    var span = Span(buf)
 
     with assert_raises(
         contains="Number of elements to read is bigger than the available space"
     ):
-        _ = reader.read_to_buffer(span, 8, pos=5)
+        _ = read_into_span(reader, span, 8, pos=5)
 
-    buf.unsafe_free()
     print("✓ test_file_reader_read_to_buffer_amt_too_large_with_pos passed")
 
 
@@ -674,3 +641,32 @@ def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()
     cleanup_reader_test_files()
     print("\n✓ All tests passed!")
+
+
+from blazeseq.io import ByteSink, Reader, BufferedReader
+
+
+@fieldwise_init
+struct FailingSource(Reader):
+    comptime requires_init = False
+    var started: Bool
+
+    def read_into(mut self, mut dst: Some[ByteSink]) raises:
+        dst.append(7)
+        if self.started:
+            raise Error("injected failure")
+        dst.generate(2, lambda (i: Int) -> Byte: Byte(8 + i))
+        self.started = True
+
+
+def test_sink_commits_only_successful_reads() raises:
+    var buffer = BufferedReader(FailingSource(False), capacity=4)
+    with assert_raises(contains="injected failure"):
+        _ = buffer.compact_and_fill()
+    assert_equal(len(buffer), 3)
+    assert_equal(buffer[2], Byte(9))
+    assert_false(buffer.is_eof())
+    var tiny = Array[Byte, 1](fill=0)
+    var source = FailingSource(False)
+    with assert_raises(contains="capacity"):
+        _ = read_into_span(source, Span(tiny), 1)

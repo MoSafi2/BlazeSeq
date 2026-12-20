@@ -20,7 +20,7 @@ from blazeseq.errors import FastxErrorCode
 struct RecordOffsets(Copyable, Movable, TrivialRegisterPassable, Writable):
     """
     Byte offsets into the buffer for one FASTQ record, all **relative to
-    view()[0]** (i.e. relative to buf._ptr + buf._head) at the moment
+    view()[0]** (i.e. relative to the current unread start) at the moment
     _scan_record was first called for this record.
 
     Mirrors Rust BufferPosition fields:
@@ -40,6 +40,7 @@ struct RecordOffsets(Copyable, Movable, TrivialRegisterPassable, Writable):
     var sep_start: Int  # set after SEQ phase newline is found
     var qual_start: Int  # set after SEP phase newline is found
     var record_end: Int  # set after QUAL phase newline is found (or EOF)
+    var _bases: Int  # Validated sequence and quality length excluding CR.
 
     @inline(.always)
     def __init__(
@@ -61,8 +62,9 @@ struct RecordOffsets(Copyable, Movable, TrivialRegisterPassable, Writable):
             qual_start   (Int): Offset to the quality line start. Default is 0.
             record_end   (Int): Offset to one past the last quality byte (end of record). Default is 0.
 
-        All offsets are relative to buf._ptr + buf._head at the time of scan.
+        All offsets are relative to the current unread start at the time of scan.
         """
+        self._bases = 0
         self.header_start = header_start
         self.seq_start = seq_start
         self.sep_start = sep_start
@@ -107,73 +109,6 @@ struct SearchPhase(
 
     def write_to(self, mut writer: Some[Writer]):
         writer.write(self.value)
-
-
-@inline(.always)
-def _check_end_qual(
-    buf: BufferedReader,
-    base: Int,
-    mut offsets: RecordOffsets,
-) raises -> Tuple[Bool, RecordOffsets]:
-    """
-    Handle EOF with no trailing newline on quality line.
-    If there is non-whitespace data from qual_start to buf._end, treat
-    buf._end - base as record_end (no newline = last byte of file).
-    Mirrors Rust check_end() QUAL branch: end = self.get_buf().len()
-    """
-    var rest_start = base + offsets.qual_start
-    var rest = Span[Byte, MutUntrackedOrigin](
-        unsafe_ptr=buf._ptr.unsafe_offset(rest_start),
-        length=buf._end - rest_start,
-    )
-
-    # Allow file to end with blank lines (mirrors Rust check_end blank-line check)
-    var all_blank = True
-    for i in range(len(rest)):
-        var b = rest[i]
-        if (
-            b != new_line
-            and b != carriage_return
-            and b != Byte(ord(" "))
-            and b != Byte(ord("\t"))
-        ):
-            all_blank = False
-            break
-
-    if all_blank:
-        return (False, offsets)  # EOF with only whitespace → no more records
-
-    # Non-blank quality data with no trailing newline → valid last record
-    offsets.record_end = buf._end - base
-    return (True, offsets)
-
-
-@inline(.always)
-def _phase_start_offset(offsets: RecordOffsets, phase: SearchPhase) -> Int:
-    """Return the relative-to-base offset at which to resume scanning.
-
-    When resuming a partially-scanned record (phase > HEADER), we start from
-    the field that the current phase is *seeking the end of*, not from the
-    beginning of the record. This avoids re-scanning already-processed bytes.
-
-    HEADER → scan from header_start (always 0 for a fresh record)
-    SEQ    → scan from seq_start    (header newline already found)
-    SEP    → scan from sep_start    (sequence newline already found)
-    QUAL   → scan from qual_start   (separator newline already found)
-    """
-    if phase == SearchPhase.HEADER:
-        return offsets.header_start
-    elif phase == SearchPhase.SEQ:
-        return offsets.seq_start
-    elif phase == SearchPhase.SEP:
-        return offsets.sep_start
-    else:  # QUAL
-        return offsets.qual_start
-
-
-# ---------------------------------------------------------------------------
-# Helper: _phase_to_count
-# ---------------------------------------------------------------------------
 
 
 @inline(.always)
@@ -233,7 +168,7 @@ def _store_newline_offset(
     found == 1 → seq_start   (byte after end-of-header newline)
     found == 2 → sep_start   (byte after end-of-sequence newline)
     found == 3 → qual_start  (byte after end-of-separator newline)
-    found == 4 → record_end  (last byte of quality, i.e. abs_pos - 1)
+    found == 4 → record_end  (exclusive quality end, i.e. abs_pos - 1)
     """
     if found == 1:
         offsets.seq_start = abs_pos
@@ -242,9 +177,7 @@ def _store_newline_offset(
     elif found == 3:
         offsets.qual_start = abs_pos
     else:  # found == 4
-        offsets.record_end = (
-            abs_pos - 1
-        )  # record_end is inclusive last qual byte
+        offsets.record_end = abs_pos - 1  # record_end is exclusive quality end
 
 
 def _record_snippet[
@@ -262,10 +195,10 @@ def _record_snippet[
 @inline(.always)
 def _validate_fastq_structure_fast[
     o: Origin
-](view: Span[Byte, o], offsets: RecordOffsets,) -> FastxErrorCode:
-    """Validate scanner-complete records without bounds-check overhead.
+](view: Span[Byte, o], mut offsets: RecordOffsets,) -> FastxErrorCode:
+    """Validate a completed record and retain its normalized base count.
 
-    The scanner calls this only after finding all four line terminators, so
+    The scanner has found all four lines, including a possible EOF tail, so
     every offset below is within ``view``. Raw pointer access avoids emitting
     the large bounds-check and diagnostic machinery in the hot path.
     """
@@ -276,8 +209,13 @@ def _validate_fastq_structure_fast[
         return FastxErrorCode.SEP_NO_PLUS
     var seq_len = offsets.sep_start - offsets.seq_start - 1
     var qual_len = offsets.record_end - offsets.qual_start
-    if seq_len != qual_len:
+    if seq_len and view[offsets.sep_start - 2] == carriage_return:
+        seq_len -= 1
+    if qual_len and view[offsets.record_end - 1] == carriage_return:
+        qual_len -= 1
+    if not seq_len or seq_len != qual_len:
         return FastxErrorCode.SEQ_QUAL_LEN_MISMATCH
+    offsets._bases = seq_len
     return FastxErrorCode.OK
 
 
@@ -291,7 +229,7 @@ def _drain_newline_mask(
     found_in: Int,
     start_rel: Int,
     base_i: Int,
-    mut mask: UInt64,
+    var mask: UInt64,
 ) -> Int:
     """Drain a precomputed newline bitmask (1 bit per byte chunk) into offsets.
     """
@@ -312,6 +250,7 @@ def _scan_record_masks[
     view: Span[Byte, o],
     mut offsets: RecordOffsets,
     phase: SearchPhase,
+    start_rel: Int = 0,
 ) -> Tuple[Bool, RecordOffsets, SearchPhase, FastxErrorCode]:
     """Grouped 4x SIMD scan with hoisted bitmask packing.
 
@@ -324,7 +263,6 @@ def _scan_record_masks[
     comptime GROUP_W = 4 * W
     comptime nl_splat = SIMD[.uint8, W](new_line)
 
-    var start_rel = _phase_start_offset(offsets, phase)
     var scan_span = view[start_rel:]
     var ptr = scan_span.unsafe_ptr()
     var avail = len(scan_span)
@@ -350,23 +288,36 @@ def _scan_record_masks[
         var m3 = UInt64(pack_bits(v3.eq(nl_splat)))
 
         if (m0 | m1 | m2 | m3) != 0:
-            found = _drain_newline_mask(offsets, found, start_rel, i, m0)
-            if found == 4:
-                break
+            # Combine adjacent masks when two SIMD vectors fit in one word.
+            comptime if W <= 32:
+                found = _drain_newline_mask(
+                    offsets, found, start_rel, i, m0 | (m1 << UInt64(W))
+                )
+                if found == 4:
+                    break
+                found = _drain_newline_mask(
+                    offsets, found, start_rel, i + 2 * W, m2 | (m3 << UInt64(W))
+                )
+            else:
+                found = _drain_newline_mask(offsets, found, start_rel, i, m0)
+                if found == 4:
+                    break
 
-            found = _drain_newline_mask(offsets, found, start_rel, i + W, m1)
-            if found == 4:
-                break
+                found = _drain_newline_mask(
+                    offsets, found, start_rel, i + W, m1
+                )
+                if found == 4:
+                    break
 
-            found = _drain_newline_mask(
-                offsets, found, start_rel, i + 2 * W, m2
-            )
-            if found == 4:
-                break
+                found = _drain_newline_mask(
+                    offsets, found, start_rel, i + 2 * W, m2
+                )
+                if found == 4:
+                    break
 
-            found = _drain_newline_mask(
-                offsets, found, start_rel, i + 3 * W, m3
-            )
+                found = _drain_newline_mask(
+                    offsets, found, start_rel, i + 3 * W, m3
+                )
 
         i += GROUP_W
 
@@ -408,53 +359,3 @@ def _scan_record_masks[
         return (True, offsets, SearchPhase.HEADER, code)
 
     return (False, offsets, _count_to_phase(found), FastxErrorCode.OK)
-
-
-comptime SCAN_MODE_MASKS: Int8 = 0
-comptime SCAN_MODE_MEMCHR_SEQ: Int8 = 1
-
-
-@inline(.always)
-def _scan_by_mode[
-    mode: Int8,
-    o: Origin,
-](
-    view: Span[Byte, o],
-    mut offsets: RecordOffsets,
-    phase: SearchPhase,
-) -> Tuple[Bool, RecordOffsets, SearchPhase, FastxErrorCode]:
-    """Comptime dispatch to a `_scan_record_*` variant by scan mode id."""
-    comptime if mode == SCAN_MODE_MEMCHR_SEQ:
-        return _scan_record_memchr_seq(view, offsets, phase)
-    else:
-        return _scan_record_masks(view, offsets, phase)
-
-
-@inline(.always)
-def _scan_record_memchr_seq[
-    o: Origin
-](
-    view: Span[Byte, o],
-    mut offsets: RecordOffsets,
-    phase: SearchPhase,
-) -> Tuple[Bool, RecordOffsets, SearchPhase, FastxErrorCode]:
-    """Locate FASTQ record newlines using sequential memchr calls.
-
-    Mirrors `_scan_record_masks` semantics but searches for each remaining
-    newline one-by-one with `memchr`.
-    """
-    var search_from = _phase_start_offset(offsets, phase)
-    var found = _phase_to_count(phase)
-
-    while found < 4:
-        var pos = memchr(haystack=view, chr=new_line, start=search_from)
-        if pos < 0:
-            return (False, offsets, _count_to_phase(found), FastxErrorCode.OK)
-
-        var abs_pos = pos + 1
-        found += 1
-        _store_newline_offset(offsets, found, abs_pos)
-        search_from = abs_pos
-
-    var code = _validate_fastq_structure_fast(view, offsets)
-    return (True, offsets, SearchPhase.HEADER, code)

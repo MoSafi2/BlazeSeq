@@ -1,0 +1,107 @@
+"""Detect gzip by content, including nonseekable sources."""
+
+from blazeseq.io.inflate import Engine
+from blazeseq.io.readers import Reader, ByteSink, FileReader
+from blazeseq.io.parallel import Parallel, open_parallel, seekable, budget
+from std.pathlib import Path
+from blazeseq.io.buffered import BufferedReader
+
+
+struct GzipReader[R: Reader](Reader):
+    """Streaming inflate with pass-through for uncompressed inputs."""
+
+    comptime requires_init = Self.R.requires_init
+    var input: BufferedReader[Self.R]
+    var engine: Optional[Engine]
+    var multi: Optional[Parallel]
+    var finished: Bool
+    var failed: Bool
+    var boundary: Bool
+
+    def __init__(out self, var source: Self.R, chunk: Int = 65536) raises:
+        if chunk < 2:
+            raise Error("Compressed buffer requires two bytes")
+        self.input = BufferedReader(source^, 2)
+        self.engine = None
+        self.multi = None
+        self.finished = False
+        self.failed = False
+        self.boundary = False
+        self._fill(2)
+        if self.compressed():
+            self.input.resize_buffer(chunk - 2, chunk)
+            self.engine = Engine()
+
+    def __init__(
+        out self: GzipReader[FileReader], path: String, *, threads: Int = 1
+    ) raises:
+        self = GzipReader[FileReader](FileReader(Path(path)))
+        if threads < 0 or threads > 4294967295:
+            raise Error("Invalid thread count")
+        if threads != 1 and self.eligible():
+            self.enable(budget(threads))
+
+    def eligible(self) raises -> Bool where Self.R == FileReader:
+        return Bool(self.engine) and seekable(
+            rebind[FileReader](self.input.source).handle
+        )
+
+    def enable(mut self, workers: Int) raises where Self.R == FileReader:
+        if workers > 1:
+            self.multi = open_parallel(
+                rebind[FileReader](self.input.source).handle, workers
+            )
+            if self.multi:
+                self.engine = None
+
+    def compressed(self) -> Bool:
+        return (
+            len(self.input) >= 2
+            and self.input[0] == 31
+            and self.input[1] == 139
+        )
+
+    def _fill(mut self, n: Int) raises:
+        while len(self.input) < n and not self.input.is_eof():
+            _ = self.input.compact_and_fill()
+
+    def read_into(mut self, mut dst: Some[ByteSink]) raises:
+        if self.failed:
+            raise Error("Input previously failed")
+        if self.finished or not dst.remaining():
+            return
+        self.failed = True
+        self._pump(dst)
+        self.failed = False
+
+    def _pump(mut self, mut dst: Some[ByteSink]) raises:
+        if self.multi:
+            dst.parallel(self.multi.value())
+            return
+        if not self.engine:
+            if len(self.input):
+                var n = min(len(self.input), dst.remaining())
+                dst.extend(self.input.take(n))
+            if dst.remaining() and not self.input.is_eof():
+                self.input.source.read_into(dst)
+            return
+        var initial = dst.remaining()
+        while dst.remaining() == initial:
+            if self.boundary:
+                self._fill(2)
+                if not len(self.input):
+                    self.finished = True
+                    return
+                if not self.compressed():
+                    raise Error("Invalid gzip trailer")
+                self.engine.value().reset()
+                self.boundary = False
+            self._fill(1)
+            var (used, ended) = dst.inflate(
+                self.engine.value(), self.input.view()
+            )
+            _ = self.input.consume(used)
+            if ended:
+                self.boundary = True
+            elif not used and dst.remaining() == initial:
+                raise Error("Truncated gzip stream")

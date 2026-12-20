@@ -16,7 +16,7 @@ from blazeseq.fastq.synthetic import (
     generate_synthetic_fastq_to_writer,
     compute_num_reads_for_size,
 )
-from blazeseq.io.buffered import buffered_writer_for_file
+from blazeseq import open_writer
 
 
 def main() raises:
@@ -36,9 +36,8 @@ def main() raises:
     var target_size = Int(size_gb * Float64(GB))
     var num_reads = compute_num_reads_for_size(target_size, 100, 100)
     print(t"Generating {num_reads} reads (~{size_gb} GB)...")
-    var writer = buffered_writer_for_file(Path(output_path))
-    generate_synthetic_fastq_to_writer(
-        writer, num_reads, 100, 100, 33, 73, "generic"
-    )
-    writer.flush()
+    with open_writer(Path(output_path)) as writer:
+        generate_synthetic_fastq_to_writer(
+            writer, num_reads, 100, 100, 33, 73, "generic"
+        )
     print(t"Wrote {output_path}")

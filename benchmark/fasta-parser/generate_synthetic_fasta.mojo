@@ -16,7 +16,7 @@ from blazeseq.utils import (
     generate_synthetic_fasta_buffer,
     compute_num_fasta_reads_for_size,
 )
-from blazeseq.io.buffered import buffered_writer_for_file
+from blazeseq import open_writer
 
 
 def main() raises:
@@ -54,9 +54,8 @@ def main() raises:
     )
     print("Buffer size:", len(data), "bytes")
 
-    var writer = buffered_writer_for_file(
+    with open_writer(
         Path(output_path), capacity=4 * 1024 * 1024
-    )
-    writer.write_bytes(data)
-    writer.flush()
+    ) as writer:
+        writer.write_bytes(data)
     print("Wrote", output_path)

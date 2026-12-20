@@ -81,7 +81,7 @@ def plot_results(groups, path: Path, *, warmups: int, runs: int, cpu: int):
         axis.spines[["top", "right"]].set_visible(False)
         axis.grid(axis="x", alpha=0.2)
         axis.set_axisbelow(True)
-    figure.suptitle("BlazeSeq · Mojo 1.2.0 / MAX 26.7.0 vs C and Rust", fontsize=16)
+    figure.suptitle("BlazeSeq vs C and Rust", fontsize=16)
     figure.supxlabel(
         f"Local Linux CPU {cpu} · {warmups} warmups, {runs} samples · error bars: IQR · blue: BlazeSeq, gray: competitors",
         fontsize=10,
@@ -187,8 +187,7 @@ def main():
             "title": "Plain FASTQ",
             "input": fastq,
             "commands": {
-                "BlazeSeq masks": [binaries / "plain", fastq, "masks"],
-                "BlazeSeq memchr-seq": [binaries / "plain", fastq, "memchr-seq"],
+                "BlazeSeq": [binaries / "plain", fastq],
                 "needletail": [rust / "needletail_runner", fastq],
                 "seq_io": [rust / "seq_io_runner", fastq],
                 "kseq (C)": [binaries / "kseq", fastq],
@@ -229,7 +228,11 @@ def main():
         versions[command] = subprocess.check_output(
             [command, "--version"], text=True
         ).splitlines()[0]
-    versions["max"] = "26.7.0"
+    versions["max"] = next(
+        pkg["version"] for pkg in json.loads(subprocess.check_output(
+            ["pixi", "list", "-e", "benchmark", "--json"]
+        )) if pkg["name"] == "max"
+    )
     libraries = {}
     for relative in RUST_RUNNERS:
         lock = tomllib.loads((ROOT / "benchmark" / relative / "Cargo.lock").read_text())
@@ -291,7 +294,7 @@ def main():
             "BlazeSeq ASCII/quality validation disabled; libraries retain their structural checks.",
             "BlazeSeq batches copy into SoA buffers; Rust RecordSets retain views into buffers.",
             "seq_io's requested record-set size uses an approximate byte capacity.",
-            "Gzip throughput uses uncompressed input bytes. RapidgzipReader currently delegates to single-threaded GZFile.",
+            "Gzip throughput uses uncompressed input bytes. The worker budget selects serial zlib or parallel rapidgzip.",
             "Synthetic warm-cache CPU parsing measurements, not disk or invalid-input benchmarks.",
         ],
     }

@@ -152,3 +152,4 @@ struct FaiRecord(Copyable, Movable, Sized, Writable):
         if self.QualOffset:
             writer.write("\t")
             writer.write(String(self.QualOffset.value()))
+        writer.write("\n")

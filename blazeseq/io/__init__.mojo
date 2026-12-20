@@ -1,16 +1,17 @@
+from blazeseq.io.compression import GzipReader
 from blazeseq.io.readers import (
     Reader,
+    ByteSink,
+    read_into_span,
     FileReader,
     MemoryReader,
     GZFile,
-    RapidgzipReader,
 )
 from blazeseq.io.writers import (
     Writer,
     WriterBackend,
     FileWriter,
-    MemoryWriter,
-    GZWriter,
+    WriterHandle,
 )
 from blazeseq.io.buffered import (
     EOFError,
@@ -20,3 +21,6 @@ from blazeseq.io.buffered import (
     LineIterator,
 )
 from blazeseq.io.delimited import DelimitedRecord, DelimitedReader
+
+from blazeseq.io.output import Compression, open_writer
+from blazeseq.io.encode import GzipEncoder

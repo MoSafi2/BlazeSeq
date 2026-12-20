@@ -35,50 +35,164 @@ comptime c_uint = UInt32
 comptime c_int = Int32
 
 
+from std.memory import MaybeUninit
+
+comptime Destination[needs_init: Bool] = Byte if needs_init else MaybeUninit[
+    Byte
+]
+
+
+from blazeseq.io.inflate import Engine
+
+
+from blazeseq.io.parallel import Parallel
+
+
+trait ByteSink:
+    def parallel(mut self, mut stream: Parallel) raises:
+        ...
+
+    def inflate(
+        mut self, mut stream: Engine, src: Span[Byte, _]
+    ) raises -> Tuple[Int, Bool]:
+        ...
+
+    comptime initialized: Bool
+
+    def remaining(self) -> Int:
+        ...
+
+    def append(mut self, value: Byte) raises:
+        ...
+
+    def extend(mut self, src: Span[Byte, _]) raises:
+        ...
+
+    def generate(mut self, n: Int, f: Some[def(Int) -> Byte]) raises:
+        ...
+
+    def read_from(mut self, h: FileHandle) raises:
+        ...
+
+    def decompress(mut self, mut stream: GZFile) raises:
+        ...
+
+
 trait Reader(Deinitable, Movable):
-    """Trait for reading bytes from a source (file, memory, gzip, etc.).
+    def exhausted(self) -> Bool:
+        """True only if no further bytes can be delivered without probing."""
+        return False
 
-    Implement this trait to provide a custom data source to `FastqParser` via
-    `BufferedReader`. `read_to_buffer()` fills the given buffer span and returns
-    the number of bytes read (0 at EOF). The parser uses this with
-    `LineIterator` / `BufferedReader` for efficient line-based parsing.
+    comptime requires_init: Bool
 
-    Example:
-        ```mojo
-        from blazeseq.io.readers import Reader
-        struct MyReader(Reader):
-            def read_to_buffer(mut self, mut buf: Span[Byte, MutUntrackedOrigin], amt: Int, pos: Int) raises -> UInt64:
-                # ... copy up to amt bytes from your source into buf starting at pos
-                var bytes_read: Int = 0
-                return UInt64(bytes_read)
-            def __init__(out self, *, deinit move: Self): ...
-        ```
-    """
-
-    def read_to_buffer(
-        mut self, mut buf: Span[Byte, MutUntrackedOrigin], amt: Int, pos: Int
-    ) raises -> UInt64:
-        """Read up to amt bytes into buf at offset pos. Returns bytes read (0 at EOF).
-        """
-        ...
-
-    def __init__(out self, *, deinit move: Self):
+    def read_into(mut self, mut dst: Some[ByteSink]) raises:
         ...
 
 
-# Implement functionality from: Buffer-Reudx rust cate allowing for BufferedReader that supports partial reading and filling ,
-# https://github.com/dignifiedquire/buffer-redux
+@fieldwise_init
+struct _Tail[init: Bool, o: MutOrigin](ByteSink, Movable):
+    comptime initialized = Self.init
+    var _dst: Span[Destination[Self.init], Self.o]
+    var _written: Int
+
+    @inline(.always)
+    def remaining(self) -> Int:
+        return len(self._dst) - self._written
+
+    @inline(.always)
+    def append(mut self, value: Byte) raises:
+        self.generate(1, lambda (i: Int) -> Byte: value)
+
+    @inline(.always)
+    def generate(mut self, n: Int, f: Some[def(Int) -> Byte]) raises:
+        if n < 0 or n > self.remaining():
+            raise Error("capacity")
+        var chunk = self._dst[self._written : self._written + n]
+        comptime if Self.init:
+            var bytes = rebind[Span[Byte, Self.o]](chunk)
+            for i in range(n):
+                bytes[i] = f(i)
+        else:
+            _ = rebind[Span[MaybeUninit[Byte], Self.o]](chunk).unsafe_init_with(
+                f
+            )
+        self._written += n
+
+    @inline(.always)
+    def extend(mut self, src: Span[Byte, _]) raises:
+        var n = len(src)
+        if n > self.remaining():
+            raise Error("capacity")
+        var chunk = self._dst[self._written : self._written + n]
+        comptime if Self.init:
+            rebind[Span[Byte, Self.o]](chunk).copy_from(src)
+        else:
+            _ = rebind[Span[MaybeUninit[Byte], Self.o]](
+                chunk
+            ).unsafe_init_copy_from(src)
+        self._written += n
+
+    @inline(.always)
+    def read_from(mut self, h: FileHandle) raises:
+        comptime assert Self.init, "FileHandle needs initialized storage"
+        var n = h.read(
+            buffer=rebind[Span[Byte, Self.o]](self._dst)[self._written :]
+        )
+        if n < 0 or n > self.remaining():
+            raise Error("count")
+        self._written += n
+
+    @inline(.always)
+    def decompress(mut self, mut stream: GZFile) raises:
+        var n = stream._read_bytes(self._dst[self._written :])
+        if n < 0 or n > self.remaining():
+            raise Error("count")
+        self._written += n
+
+    def inflate(
+        mut self, mut stream: Engine, src: Span[Byte, _]
+    ) raises -> Tuple[Int, Bool]:
+        var (used, n, ended) = stream.step(src, self._dst[self._written :])
+        if n < 0 or n > self.remaining():
+            raise Error("count")
+        self._written += n
+        return (used, ended)
+
+    def parallel(mut self, mut stream: Parallel) raises:
+        self._written += stream.read(self._dst[self._written :])
+
+
+def read_into_span[
+    o: MutOrigin
+](
+    mut reader: Some[Reader], buf: Span[Byte, o], amt: Int, pos: Int = 0
+) raises -> UInt64:
+    """Read into a bounded subrange of caller-initialized memory."""
+    if pos < 0 or pos > len(buf):
+        raise Error("Position is outside the buffer")
+    if amt < 0:
+        raise Error("The amount to be read should be positive")
+    if amt > len(buf) - pos:
+        raise Error(
+            "Number of elements to read is bigger than the available space in"
+            " the buffer"
+        )
+    if not amt:
+        return 0
+    var sink = _Tail[True, o](buf[pos : pos + amt], 0)
+    reader.read_into(sink)
+    return UInt64(sink._written)
 
 
 struct FileReader(Movable, Reader):
-    """Reader that reads from a file on disk. Use with `FastqParser` for .fastq files.
+    """Reader that reads from a file on disk. Use with `FastqReader` for .fastq files.
 
     Example:
         ```mojo
-        from blazeseq import FileReader, FastqParser
+        from blazeseq import FileReader, FastqReader
         from std.pathlib import Path
         var r = FileReader(Path("data.fastq"))
-        var parser = FastqParser[FileReader](r^, "generic")
+        var parser = FastqReader[FileReader](r^, "generic")
         for record in parser.records():
             _ = record.id()
         ```
@@ -102,30 +216,10 @@ struct FileReader(Movable, Reader):
         """Read up to amt bytes (or all if amt < 0) as a list of bytes."""
         return self.handle.read_bytes(amt)
 
-    @inline(.always)
-    def read_to_buffer(
-        mut self,
-        mut buf: Span[Byte, MutUntrackedOrigin],
-        amt: Int,
-        pos: Int = 0,
-    ) raises -> UInt64:
-        """Read up to amt bytes from the file into buf at offset pos. Returns bytes read.
-        """
-        if pos > len(buf):
-            raise Error("Position is outside the buffer")
-        var s = Span[Byte, MutUntrackedOrigin](
-            unsafe_ptr=buf.unsafe_ptr().unsafe_offset(pos),
-            length=len(buf) - pos,
-        )
-        if amt > len(s):
-            raise Error(
-                "Number of elements to read is bigger than the available space"
-                " in the buffer"
-            )
-        if amt < 0:
-            raise Error("The amount to be read should be positive")
-        var read = self.handle.read(buffer=s)
-        return UInt64(read)
+    comptime requires_init = True
+
+    def read_into(mut self, mut dst: Some[ByteSink]) raises:
+        dst.read_from(self.handle)
 
 
 struct MemoryReader(Movable, Reader):
@@ -157,55 +251,15 @@ struct MemoryReader(Movable, Reader):
         self.data = List(content.as_bytes())
         self.position = 0
 
-    @inline(.always)
-    def read_to_buffer(
-        mut self,
-        mut buf: Span[Byte, MutUntrackedOrigin],
-        amt: Int,
-        pos: Int = 0,
-    ) raises -> UInt64:
-        """Read bytes from the memory buffer into the destination buffer.
+    comptime requires_init = False
 
-        Args:
-            buf: The destination buffer to write into.
-            amt: The number of bytes to read.
-            pos: The position in the destination buffer to start writing.
+    def read_into(mut self, mut dst: Some[ByteSink]) raises:
+        var n = min(dst.remaining(), len(self.data) - self.position)
+        dst.extend(self.data[self.position : self.position + n])
+        self.position += n
 
-        Returns:
-            The number of bytes actually read (0 if EOF).
-        """
-        if pos > len(buf):
-            raise Error("Position is outside the buffer")
-        var s = Span[Byte, MutUntrackedOrigin](
-            unsafe_ptr=buf.unsafe_ptr().unsafe_offset(pos),
-            length=len(buf) - pos,
-        )
-        if amt > len(s):
-            raise Error(
-                "Number of elements to read is bigger than the available space"
-                " in the buffer"
-            )
-        if amt < 0:
-            raise Error("The amount to be read should be positive")
-
-        # Check if we've reached EOF
-        if self.position >= len(self.data):
-            return 0
-
-        # Calculate how many bytes we can actually read
-        var available = len(self.data) - self.position
-        var bytes_to_read = min(amt, available)
-
-        # Copy bytes from data to destination buffer using unsafe_memcpy
-        if bytes_to_read > 0:
-            unsafe_memcpy(
-                dest=s.unsafe_ptr(),
-                src=self.data.unsafe_ptr().unsafe_offset(self.position),
-                count=bytes_to_read,
-            )
-            self.position += bytes_to_read
-
-        return UInt64(bytes_to_read)
+    def exhausted(self) -> Bool:
+        return self.position == len(self.data)
 
     def reset(mut self):
         """Reset the read position to the start. Use to re-read the same buffer (e.g. for benchmarking).
@@ -234,7 +288,10 @@ struct ZLib(Movable):
 
     def __init__(out self) raises:
         """Initialize zlib wrapper."""
-        self.lib_handle = OwnedDLHandle(Self._get_libname())
+        comptime if CompilationTarget.is_linux():
+            self.lib_handle = OwnedDLHandle("libz.so.1", flags=2 | 8)
+        else:
+            self.lib_handle = OwnedDLHandle(Self._get_libname())
 
     def gzopen(
         self, mut filename: String, mut mode: String
@@ -275,15 +332,15 @@ struct ZLib(Movable):
 struct GZFile(Movable, Reader):
     """Reader for gzip-compressed files (.gz). Implements the `Reader` trait like `FileReader`.
 
-    Use for .fastq.gz files with `FastqParser`. Some builds auto-detect uncompressed
+    Use for .fastq.gz files with `FastqReader`. Some builds auto-detect uncompressed
     files and pass through; see module docstring. Same interface as `FileReader`
     for drop-in use with parsers.
 
     Example:
         ```mojo
-        from blazeseq import GZFile, FastqParser
+        from blazeseq import GZFile, FastqReader
         var r = GZFile("data.fastq.gz", "rb")
-        var parser = FastqParser[GZFile](r^, "illumina_1.8")
+        var parser = FastqReader[GZFile](r^, "illumina_1.8")
         for record in parser.records():
             _ = record.id()
         ```
@@ -324,77 +381,24 @@ struct GZFile(Movable, Reader):
         self.filename = move.filename^
         self.mode = move.mode^
 
-    def read_to_buffer(
-        mut self, mut buf: Span[Byte, MutUntrackedOrigin], amt: Int, pos: Int
-    ) raises -> UInt64:
-        """Read decompressed bytes into buf at offset pos. Returns bytes read (0 at EOF).
-        """
-        if pos > len(buf):
-            raise Error("Position is outside the buffer")
-        var s = Span[Byte, MutUntrackedOrigin](
-            unsafe_ptr=buf.unsafe_ptr().unsafe_offset(pos),
-            length=len(buf) - pos,
+    comptime requires_init = False
+
+    def read_into(mut self, mut dst: Some[ByteSink]) raises:
+        dst.decompress(self)
+
+    def _read_bytes[
+        T: AnyType, o: MutOrigin
+    ](mut self, dst: Span[T, o]) raises -> Int:
+        comptime assert T == Byte or T == MaybeUninit[Byte]
+        if not len(dst):
+            return 0
+        var n = self.lib.lib_handle.call[
+            "gzread", Int32, c_void_ptr, Int, UInt32
+        ](
+            self.handle.value(),
+            Int(dst.unsafe_ptr()),
+            UInt32(min(len(dst), 2147483647)),
         )
-        if amt > len(s):
-            raise Error(
-                "Number of elements to read is bigger than the available space"
-                " in the buffer"
-            )
-        if amt < 0:
-            raise Error("The amount to be read should be positive")
-
-        var bytes_read = self.lib.gzread(
-            self.handle.value(), s.unsafe_ptr(), c_uint(amt)
-        )
-
-        return UInt64(bytes_read)
-
-    @doc_hidden
-    def unbuffered_read[](
-        mut self, buffer: Span[UInt8, MutUntrackedOrigin]
-    ) raises -> Int:
-        """Read data from the gzip file.
-
-        Args:
-            buffer: The buffer to read data into, attempts to fill the buffer.
-
-        Returns:
-            The number of bytes read, or an error code if it's less than zero.
-        """
-
-        var bytes_read = self.lib.gzread(
-            self.handle.value(), buffer.unsafe_ptr(), c_uint(len(buffer))
-        )
-
-        if bytes_read < 0:
-            raise Error("Error reading from gzip file: " + String(bytes_read))
-        return Int(bytes_read)
-
-
-struct RapidgzipReader(Movable, Reader):
-    """Compatibility gzip reader while the rapidgzip dependency is disabled.
-
-    The public `RapidgzipReader` API is preserved for callers and tests, but it
-    currently delegates to `GZFile` instead of the external `rapidgzip`
-    package. `parallelism` is accepted for API compatibility and ignored.
-    """
-
-    var _fallback: GZFile
-    var parallelism: UInt32
-
-    def __init__(out self, path: String, parallelism: UInt32 = 0) raises:
-        self._fallback = GZFile(path, "rb")
-        self.parallelism = parallelism
-
-    def __init__(out self, path: Path, parallelism: UInt32 = 0) raises:
-        self._fallback = GZFile(path.path, "rb")
-        self.parallelism = parallelism
-
-    def __init__(out self, *, deinit move: Self):
-        self._fallback = move._fallback^
-        self.parallelism = move.parallelism
-
-    def read_to_buffer(
-        mut self, mut buf: Span[Byte, MutUntrackedOrigin], amt: Int, pos: Int
-    ) raises -> UInt64:
-        return self._fallback.read_to_buffer(buf, amt, pos)
+        if n < 0:
+            raise Error("Gzip read failed")
+        return Int(n)

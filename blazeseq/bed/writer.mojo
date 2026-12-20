@@ -1,4 +1,4 @@
-"""BED writer — symmetric counterpart to BedParser.
+"""BED writer — symmetric counterpart to BedReader.
 
 BedWriter[W] wraps any movable Writer and serialises BedRecord / BedView
 values as tab-delimited BED lines, preserving the original column count.

@@ -22,7 +22,7 @@ jobs:
             runner: ubuntu-latest
             plat-name: manylinux_2_34_x86_64
           - platform: macos-arm64
-            runner: macos-14
+            runner: macos-15
             plat-name: macosx_13_0_arm64
 
     steps:

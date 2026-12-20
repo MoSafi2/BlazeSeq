@@ -9,7 +9,7 @@ source:
   path: .
 
 build:
-  number: 0
+  number: 1
   # Let pixi-build-mojo handle the script internally 
   # OR if using rattler-build directly, keep it simple:
   script:
@@ -19,27 +19,30 @@ build:
 requirements:
   build:
     - ${{ compiler('cxx') }} # Needed if any shim logic is triggered
-    - mojo ==1.2.0
-    - max ==26.7.0
+    - mojo >=1.3
+    - max >=26.8
   host:
-    - mojo ==1.2.0
-    - max ==26.7.0
+    - mojo >=1.3
+    - max >=26.8
   run:
-    - mojo ==1.2.0
-    - max ==26.7.0
+    - mojo >=1.3
+    - max >=26.8
+    - rapidgzip-mojo ==0.2.0
 
 tests:
   - script:
       - test -f $PREFIX/lib/mojo/blazeseq.mojoc
       - mojo --version
+      - test -f $PREFIX/lib/librapidgzip_shim.so || test -f $PREFIX/lib/librapidgzip_shim.dylib
       - |
         cat > package_smoke.mojo <<'MOJO'
-        from blazeseq import FastqBatch, FastqParser, MemoryReader, DeviceFastqBatch, StagedFastqBatch
+        from blazeseq import FastqBatch, FastqReader, MemoryReader, DeviceFastqBatch, StagedFastqBatch
         from std.testing import assert_equal
 
         def main() raises:
-            var parser = FastqParser(MemoryReader("@a\nAC\n+\nII\n"))
-            var batch = parser.next_batch()
+            var parser = FastqReader(MemoryReader("@a\nAC\n+\nII\n"))
+            var result = parser.next_batch()
+            var batch = result.take()
             assert_equal(batch.num_records(), 1)
             assert_equal(batch.get_record(0).sequence(), "AC")
         MOJO

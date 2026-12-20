@@ -9,6 +9,13 @@ Public API:
 - buffer_capacity_error: build buffer-capacity message for callers that raise Error(...)
 """
 
+from std.sys import stderr
+
+
+def _report_diagnostic(message: Some[Writable]):
+    print(message, file=stderr)
+
+
 # ---------------------------------------------------------------------------
 # ParseContext: parser position passed to error helpers
 # ---------------------------------------------------------------------------
@@ -88,7 +95,8 @@ def _message_for_code(code: FastxErrorCode) -> String:
             return "FASTQ record exceeds buffer capacity"
         case == FastxErrorCode.BUFFER_AT_MAX:
             return "FASTQ record exceeds maximum buffer capacity"
-    return "Parse or validation error"
+        case _:
+            return "Parse or validation error"
 
 
 def format_parse_error_from_code(

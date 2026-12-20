@@ -1,36 +1,29 @@
-"""BlazeSeq: fast FASTX parsing and GPU batching for Mojo.
+"""Read and write sequencing records with BlazeSeq.
 
-BlazeSeq provides high-performance FASTQ parsing with configurable validation
-and GPU-oriented batch types. It supports multiple parsing modes:
-zero-copy views (`FastqView`), owned records (`FastqRecord`), and
-Structure-of-Arrays batches (`FastqBatch`) for GPU upload.
+Read FASTQ, FASTA, FAI, BED, GFF3 and GTF. Use a FASTQ view for the
+current record, an owned record to keep its fields or a columnar batch
+for reuse and GPU transfer. Checked FASTQ reads return None at EOF
+and raise ParseError on failure. Single-reader iterators report errors
+and stop.
 
-Key features:
-- High-throughput parsing (targets several GB/s from disk).
-- Configurable validation: ASCII and quality-schema checks (can be disabled for speed).
-- Zero-copy parsing via `next_view()` / `views()`.
-- CPU and GPU batching with `FastqBatch`, `StagedFastqBatch`, and `DeviceFastqBatch`.
-- Multiple quality schemas: generic, sanger, solexa, illumina_1.3/1.5/1.8.
-- Readers: `FileReader`, `MemoryReader`, `GZFile`, `RapidgzipReader`. Writers: `FileWriter`, `MemoryWriter`, `GZWriter`.
+Write plain or gzip output with a scoped writer. Consume each view
+before advancing the reader.
 
-Exceptions:
-- The public API (e.g. `FastqParser.next_view()`, `next_record()`) raises only Mojo `Error` and `EOFError`. Parse and buffer-capacity failures use `Error` with consistent messages; end-of-input uses `EOFError`. Iterators (`records()`, `views()`, `batches()`) catch `EOFError` and raise `StopIteration` instead.
+```mojo
+from blazeseq import FastqReader, open_writer
 
-Example:
-    ```mojo
-    from blazeseq import FastqParser, FileReader
-    from std.pathlib import Path
-
-    var parser = FastqParser[FileReader](FileReader(Path("data.fastq")), "generic")
-    for record in parser.records():
-        print(record.id())
-    ```
+def main() raises:
+    var reader = FastqReader("input.fastq")
+    with open_writer("output.fastq.gz") as writer:
+        while case .some(row) = reader.next_view():
+            writer.write(row)
+```
 """
 
 from blazeseq.fastq.record import FastqRecord, FastqView
-from blazeseq.fastq.parser import FastqParser, ParserConfig
-from blazeseq.fasta import FastaRecord, FastaParser
-from blazeseq.fai import FaiRecord, FaiView, FaiParser
+from blazeseq.fastq.reader import FastqReader
+from blazeseq.fasta import FastaRecord, FastaReader
+from blazeseq.fai import FaiRecord, FaiView, FaiReader
 from blazeseq.fastq.record_batch import (
     FastqBatch,
     DeviceFastqBatch,
@@ -41,7 +34,7 @@ from blazeseq.fastq.record_batch import (
     download_device_batch_to_staged,
 )
 from blazeseq.bed import (
-    BedParser,
+    BedReader,
     BedRecord,
     BedView,
     BedWriter,
@@ -49,14 +42,14 @@ from blazeseq.bed import (
     ItemRgb,
 )
 from blazeseq.gtf import (
-    GtfParser,
+    GtfReader,
     GtfRecord,
     GtfView,
     GtfStrand,
     GtfAttributes,
 )
 from blazeseq.gff import (
-    Gff3Parser,
+    Gff3Reader,
     Gff3Record,
     Gff3View,
     Gff3Strand,
@@ -68,7 +61,6 @@ from blazeseq.io import (
     FileReader,
     MemoryReader,
     GZFile,
-    RapidgzipReader,
     Reader,
     EOFError,
     LineIteratorError,
@@ -78,8 +70,15 @@ from blazeseq.io import (
     Writer,
     WriterBackend,
     FileWriter,
-    MemoryWriter,
-    GZWriter,
+    WriterHandle,
+    Compression,
+    GzipEncoder,
+    open_writer,
     DelimitedRecord,
     DelimitedReader,
 )
+from blazeseq.fastq.paired import PairedFastqReader, PairError
+
+from blazeseq.fastq.device import Full, Seq, Qual, Both
+from blazeseq.fastq.packed import PackedDnaView, Encoding
+from blazeseq.fastq.device_reader import DeviceBatches

@@ -4,9 +4,24 @@ All notable changes to BlazeSeq are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Stream FASTQ to two bounded pinned slots with `device_batches(ctx)`. Select columns at compile time, optionally encode uppercase DNA and reuse device destinations.
+
+- Use `open_writer` with paths, open files and byte lists. Select gzip by suffix or override it with `compression=.gzip` or `.plain`.
+- Compose `BufferedWriter` and `GzipEncoder` over custom backends. Checked writes retain the first failure and never replay pending output.
+- Read paired FASTQ files with `PairedFastqReader`. Use checked FASTQ methods to propagate errors and `read_into` to reuse records or batches.
+
+### Fixed
+
+- Preserve short writes and report failures at scope exit, including gzip trailer errors.
+- Terminate FAI rows, preserve a literal leading FASTQ ID marker on round trips and emit tabular BED, GFF3 and GTF through generic writers.
+
 ### Changed
 
-- Upgrade the compiler and runtime to Mojo 1.2.0 and MAX 26.7.0, pinned consistently across Pixi, Mojo packages, and Python wheels.
+- Require Mojo 1.3 or newer and MAX 26.8 or newer.
+- Rename format parsers to readers and replace `ParserConfig` with named options. See the [migration guide](README.md#migrating-to-mojo-13).
+- Use a single-use `with` scope for buffered output. Custom backends implement `write_once` instead of `write_from_buffer`.
 - Restore GPU batching to the core library: `FastqBatch.to_device()` and `.stage()`, consuming `StagedFastqBatch.to_device()`, device/staged batch types, and transfer helpers are available from `blazeseq` and `blazeseq.fastq`.
 - Remove the separate `blazeseq_gpu` namespace, `blazeseq-gpu` recipe, and optional GPU environment. Replace `from blazeseq_gpu import ...` with `from blazeseq import ...`.
 - MAX is now required for Python wheels as well as Mojo consumers. CPU parsing still works without GPU hardware. Python support is 3.10–3.14, with Linux glibc 2.34+ and Apple Silicon macOS 13+ platform requirements.
@@ -17,7 +32,8 @@ All notable changes to BlazeSeq are documented here.
 
 ### Removed
 
-- Remove the experimental memory-mapped FASTQ parser, file-mapping I/O, and associated benchmark mode. Use `FastqParser` with `FileReader` for plain files.
+- Remove the experimental memory-mapped FASTQ parser, file-mapping I/O, and associated benchmark mode. Use `FastqReader(path)` for plain files.
+- Replace `MemoryWriter`, `GZWriter` and the `buffered_writer_for_*` constructors with `open_writer`.
 
 ## [0.4] - 2026-08-24
 

@@ -24,5 +24,6 @@ comptime U8: DType = .uint8
 
 # Buffer and capacity
 comptime DEFAULT_CAPACITY = 256 * KB
+comptime FASTQ_MAX_CAPACITY = 256 * MB
 comptime MAX_SHIFT = 30
 comptime MAX_CAPACITY = 2**MAX_SHIFT

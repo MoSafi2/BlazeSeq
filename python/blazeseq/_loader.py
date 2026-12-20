@@ -14,21 +14,9 @@ def _get_extension_module():
         return _extension_module
 
     ext_dir = Path(__file__).resolve().parent / "_extension"
-    so_files = list(ext_dir.glob("*.so"))
-    if not so_files:
-        raise ImportError(
-            "No pre-built BlazeSeq extension found for this platform. "
-            "Install a wheel from PyPI: pip install blazeseq"
-        )
-    if len(so_files) > 1:
-        # Prefer exact name blazeseq_parser.so if present
-        exact = ext_dir / "blazeseq_parser.so"
-        if exact.exists():
-            so_path = exact
-        else:
-            so_path = so_files[0]
-    else:
-        so_path = so_files[0]
+    so_path = ext_dir / "blazeseq_parser.so"
+    if not so_path.is_file():
+        raise ImportError(f"Missing BlazeSeq extension at {so_path}")
 
     spec = importlib.util.spec_from_file_location("blazeseq_parser", so_path)
     if spec is None or spec.loader is None:

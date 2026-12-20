@@ -314,10 +314,9 @@ case "${BENCH_WORKER_MODE}" in
         # --- Optional: verify all parsers agree on record/base count (non-fatal) ---
         echo "Verifying parser outputs..."
         ref=""
-        for cmd_label in "BlazeSeq_memchr_seq" "BlazeSeq_masks" "needletail" "seq_io" "kseq"; do
+        for cmd_label in "BlazeSeq" "needletail" "seq_io" "kseq"; do
             case "$cmd_label" in
-                BlazeSeq_memchr_seq) out=$("$BLAZESEQ_BIN" "$BENCH_FILE" memchr-seq 2>/dev/null) || out="" ;;
-                BlazeSeq_masks)      out=$("$BLAZESEQ_BIN" "$BENCH_FILE" masks 2>/dev/null) || out="" ;;
+                BlazeSeq)      out=$("$BLAZESEQ_BIN" "$BENCH_FILE" 2>/dev/null) || out="" ;;
                 needletail)   out=$("$SCRIPT_DIR/needletail_runner/target/release/needletail_runner" "$BENCH_FILE" 2>/dev/null) || out="" ;;
                 seq_io)       out=$("$SCRIPT_DIR/seq_io_runner/target/release/seq_io_runner" "$BENCH_FILE" 2>/dev/null) || out="" ;;
                 kseq)         out=$("$SCRIPT_DIR/kseq_runner/kseq_runner" "$BENCH_FILE" 2>/dev/null) || out="" ;;
@@ -343,8 +342,7 @@ case "${BENCH_WORKER_MODE}" in
             --warmup "${WARMUP_RUNS}" \
             --runs "${HYPERFINE_RUNS}" \
             --export-json "$hyperfine_json_path" \
-            -n BlazeSeq_memchr_seq "$BLAZESEQ_BIN $BENCH_FILE memchr-seq" \
-            -n BlazeSeq_masks "$BLAZESEQ_BIN $BENCH_FILE masks" \
+            -n BlazeSeq "$BLAZESEQ_BIN $BENCH_FILE" \
             -n needletail "$SCRIPT_DIR/needletail_runner/target/release/needletail_runner $BENCH_FILE" \
             -n seq_io "$SCRIPT_DIR/seq_io_runner/target/release/seq_io_runner $BENCH_FILE" \
             -n kseq "$SCRIPT_DIR/kseq_runner/kseq_runner $BENCH_FILE"

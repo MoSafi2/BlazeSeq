@@ -1,112 +1,45 @@
 ---
-title: Introduction
-description: High-performance bioinformatics I/O for Mojo with zero-copy parsing and GPU-ready data flows.
+title: BlazeSeq
+description: Stream bioinformatics records with Mojo.
 ---
 
-## High-Performance Bioinformatics I/O for Mojo
+BlazeSeq reads FASTQ, FASTA, FAI, BED, GFF3 and GTF. Use a single checked writer to send records to files, memory or gzip streams.
 
-[GitHub](https://github.com/MoSafi2/BlazeSeq) · [API Reference](/api/blazeseq/) · [PyPI](https://pypi.org/project/blazeseq/)
+[GitHub](https://github.com/MoSafi2/BlazeSeq) · [API reference](./api/blazeseq/) · [PyPI](https://pypi.org/project/blazeseq/)
 
-BlazeSeq is a cohesive parsing stack for genomics formats in Mojo. It is designed for the full path from local files to accelerated compute with high throughput, explicit data ownership, and GPU-ready batch layouts.
+## Quick start
 
-## Why BlazeSeq
+Use Mojo 1.3 or newer and MAX 26.8 or newer. From a checkout, run the supplied example with Pixi.
 
-- **One stack, multiple formats**: FASTQ, FASTA, FAI, and BED in one library.
-- **Performance by default**: SIMD-oriented parsing and low-allocation APIs.
-- **CPU to GPU bridge**: Batch APIs and upload utilities for accelerator workflows.
-- **Ergonomic interfaces**: Stream views, owned records, or batch iteration from the same parser.
-
-## Supported Formats
-
-| Format | Parser | Typical use |
-| --- | --- | --- |
-| `FASTQ` | `FastqParser` | Read sequencing reads with quality scores |
-| `FASTA` | `FastaParser` | Reference and assembly sequence parsing |
-| `FAI` | `FaiParser` | FASTA/FASTQ index metadata access |
-| `BED` | `BedParser` | Genomic interval and region processing |
-
-## Quick Start
-
-Install via [pixi](https://prefix.dev/docs/pixi/) by adding BlazeSeq to your `pixi.toml`:
-
-```toml
-[dependencies]
-blazeseq = { git = "https://github.com/MoSafi2/BlazeSeq", branch = "main" }
+```bash
+pixi install
+pixi run mojo run -I . examples/checked_fastq.mojo tests/test_data/fastq_parser/example.fastq
 ```
 
-Then run `pixi install` and parse FASTQ data:
+The sample contains three reads of 25 bases each. To write them to a new gzip file, run the [streaming writer example](./writing/).
 
-```mojo
-from blazeseq import FastqParser, FileReader
-from std.pathlib import Path
-
-def main() raises:
-    var parser = FastqParser[FileReader](FileReader(Path("reads.fastq")), "sanger")
-    for view in parser.views():
-        _ = view.id()
-        _ = len(view)
+```bash
+pixi run mojo run -I . examples/example_fastq_writer.mojo tests/test_data/fastq_parser/example.fastq copy.fastq.gz
 ```
 
-## Parser Workflows
+## Next steps
 
-### FASTA
+- [Read FASTQ](./reading/) with borrowed views, owned records, reusable batches or paired inputs. Each FASTQ record must occupy four lines.
+- [Write records](./writing/) with automatic compression, checked completion and custom backends.
+- [Stage FASTQ for a GPU](./device-batches/) with bounded pinned storage and optional DNA packing.
+- [Browse the source examples](https://github.com/MoSafi2/BlazeSeq/tree/main/examples).
 
-```mojo
-from blazeseq import FastaParser, FileReader
-from std.pathlib import Path
+## Migrating to Mojo 1.3
 
-def main() raises:
-    var parser = FastaParser[FileReader](FileReader(Path("ref.fa")))
-    for record in parser:
-        print(record.id(), len(record))
-```
+| Previous type | Import from `blazeseq` |
+| --- | --- |
+| FastqParser | FastqReader |
+| FastaParser | FastaReader |
+| FaiParser | FaiReader |
+| BedParser | BedReader |
+| Gff3Parser | Gff3Reader |
+| GtfParser | GtfReader |
 
-### FAI
+Format modules now end in `.reader`. The byte-source trait is still `Reader`. Both FASTQ and FASTA drop `ParserConfig`. Use named compile-time flags such as `check_ascii=True`. FASTQ also accepts `check_quality` and `grow`. Pass size limits and the quality schema at runtime.
 
-```mojo
-from blazeseq import FaiParser, FileReader
-from std.pathlib import Path
-
-def main() raises:
-    var parser = FaiParser[FileReader](FileReader(Path("ref.fa.fai")))
-    for rec in parser:
-        print(rec.name(), rec.length(), rec.offset())
-```
-
-### BED
-
-```mojo
-from blazeseq import BedParser, FileReader
-from std.pathlib import Path
-
-def main() raises:
-    var parser = BedParser[FileReader](FileReader(Path("regions.bed")))
-    for interval in parser.views():
-        print(interval.chrom(), interval.chrom_start, interval.chrom_end)
-```
-
-## GPU Pipeline Example
-
-`RapidgzipReader` currently preserves the older API but falls back to `GZFile`
-internally while the external `rapidgzip` dependency is disabled.
-
-```mojo
-from blazeseq import FastqParser, RapidgzipReader
-from blazeseq import upload_batch_to_device
-from max.gpu.host import DeviceContext
-from std.pathlib import Path
-
-def main() raises:
-    var reader = RapidgzipReader(Path("reads.fastq.gz"), parallelism=4)
-    var parser = FastqParser[RapidgzipReader](reader^, "illumina_1.8")
-    var ctx = DeviceContext()
-    for batch in parser.batches(1024):
-        var device_batch = upload_batch_to_device(batch, ctx)
-        _ = device_batch
-```
-
-## Next Steps
-
-- Explore the complete [API Reference](/api/blazeseq/).
-- Run end-to-end examples in [`examples/`](https://github.com/MoSafi2/BlazeSeq/tree/main/examples).
-- Review benchmark tooling in [`benchmark/`](https://github.com/MoSafi2/BlazeSeq/tree/main/benchmark).
+Use `with open_writer(destination) as writer` in place of the old `buffered_writer_for_*` constructors, `MemoryWriter` and `GZWriter`. Custom backends implement `write_once`. See the [writer guide](./writing/) for memory output, custom backends and error handling.

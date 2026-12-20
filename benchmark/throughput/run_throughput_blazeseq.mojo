@@ -13,7 +13,7 @@ from std.sys import argv
 from std.pathlib import Path
 from blazeseq.CONSTS import KB
 from blazeseq.io.readers import FileReader
-from blazeseq.fastq.parser import FastqParser, ParserConfig
+from blazeseq.fastq.reader import FastqReader
 
 
 def main() raises:
@@ -26,14 +26,9 @@ def main() raises:
     var file_path = args[1]
     var mode = args[2]
 
-    comptime config = ParserConfig(
-        check_ascii=False,
-        check_quality=False,
-        buffer_capacity=64 * KB,
-        buffer_growth_enabled=False,
-    )
-
-    var parser = FastqParser[FileReader, config](FileReader(Path(file_path)))
+    var parser = FastqReader[
+        FileReader, check_ascii=False, check_quality=False
+    ](FileReader(Path(file_path)), capacity=64 * KB)
     var total_reads: Int = 0
     var total_base_pairs: Int = 0
 

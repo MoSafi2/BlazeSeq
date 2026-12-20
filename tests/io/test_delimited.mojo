@@ -112,3 +112,17 @@ def main() raises:
     print("Running delimited IO tests...\n")
     TestSuite.discover_tests[__functions_in_module()]().run()
     print("\n✓ Delimited tests passed!")
+
+
+def test_terminal_empty_fields() raises:
+    for size in [0, 1, 30, 31, 32, 33, 63, 64, 65]:
+        var text = String("x") * size + "\t\t\n" + "y\tz\tw\n"
+        var reader = DelimitedReader[MemoryReader](
+            MemoryReader(text), has_header=False
+        )
+        var first = reader.next_view()
+        assert_equal(len(first), 3)
+        assert_equal(len(first.get_span(0)), size)
+        assert_equal(len(first.get_span(1)), 0)
+        assert_equal(len(first.get_span(2)), 0)
+        assert_equal(len(reader.next_view()), 3)

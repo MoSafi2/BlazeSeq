@@ -1,48 +1,35 @@
-# GPU-Accelerated Needleman–Wunsch GPU Alignment
+# Check Needleman–Wunsch scores on a GPU
 
-This example benchmarks a simple **Needleman–Wunsch** global sequence alignment on GPU vs CPU using synthetic FASTQ reads and a fixed reference. It uses only short reference(40bp) and does (multiple vs one) alignment. Also GPU kernels are not optimized to amortize data movement overhead. However, this is a good example of how `BlazeSeq` can simplify the data preperation, movement, and enjoy the GPU-friendly access patterns.
-
-## What it does
-
-- **Synthetic data**: Generates 1 million 40 bp reads in FASTQ format.
-- **Reference**: Uses a fixed 40 bp reference sequence (`ACGT` repeated 10 times).
-- **GPU path**: Uploads batches to the device one at a time, runs one Needleman–Wunsch kernel **per read** (one block per record), writes alignment score per read.
-- **CPU path**: Runs the same scoring logic on the host for every record (reference implementation).
-
-## Algorithm (brief)
-
-Needleman–Wunsch performs **global** alignment with dynamic programming:
-
-- **State**: Two rows of length `(ref_len + 1)` (current and previous row).
-- **Scores**: Match +1, mismatch -1, gap -1.
-- **Result**: Optimal alignment score for each (reference, query) pair.
-
-The GPU kernel assigns one block per read; each block fills its two-row DP table and writes the final score to a per-read output buffer.
-
-## Requirements
-
-- A **compatible Nvidia, AMD, or Apple silicon GPU** Check mojo [list of compatbile GPUs](https://docs.modular.com/max/packages/#gpu-compatibility).
-
-Device transfer types and helpers are provided by the core `blazeseq` package, using MAX 26.7.0.
-
-## How to run
-
-From the BlazeSeq repo root:
+Run from the repository root with Mojo 1.3 or newer, MAX 26.8 or newer
+and a compatible GPU.
 
 ```bash
-pixi run mojo run -I . examples/nw_gpu/main.mojo
+pixi run mojo run -I . examples/nw_gpu/main.mojo tests/test_data/fastq_parser/example.fastq
+# Expected output: 3 scores verified
 ```
 
-## Files
+Supply a regular FASTQ or gzip file with uppercase A, C, G, T and N.
+The example opens the same file twice so the CPU can check the GPU
+against the original sequences. Use a stable file that both readers can
+open independently. Without a path, [main.mojo](main.mojo) generates
+one million synthetic 40-base reads in memory.
 
-| File            | Role |
-|-----------------|------|
-| `main.mojo`     | Entry point: GPU check, synthetic batch generation, reference setup, GPU/CPU runs, timing and ratio. |
-| `execution.mojo`| Batch loading (synthetic), reference upload to device, `run_gpu_nw` / `run_cpu_nw` and timing. |
-| `kernels.mojo`  | GPU kernel (`nw_kernel`) and CPU reference (`needleman_wunsch_cpu`), shared constants and layout. |
+## Follow one batch
 
-## Constants
+1. [execution.mojo](execution.mojo) calls
+   `reader.device_batches[Seq[Encoding.dna2n]](ctx, max_records=65536)`.
+   BlazeSeq stages packed bases and exclusive end offsets in pinned
+   memory. Identifiers and qualities stay on the host.
+2. The application launches [nw_kernel](kernels.mojo) on the same stream.
+   Each thread uses `PackedDnaView` to read one sequence, even when two
+   reads share a word. The last endpoint excludes padding.
+3. The application downloads scores and synchronizes before comparing
+   them with CPU scores from `next_view()`. It reuses the score buffers
+   and reports the first mismatch by its one-based record number.
 
-- **Batch size**: 65,536 records per batch.
-- **Reference length**: 40 bp (fits in kernel’s `MAX_REF_LEN` / `MAX_QUERY_LEN` of 256).
-- **DP scratch**: Two rows of `(MAX_REF_LEN + 1)` `Int32` per record (`ROW_STRIDE`).
+The reference is `ACGT` repeated ten times. Each thread keeps one row of
+scores for up to 256 reference bases. Query length is independent of that
+limit. A match earns +1, a mismatch or gap costs 1, and N matches only N.
+
+Run `pixi run test-gpu` for known scores and boundary cases.
+Use `pixi run check-gpu` to cross-compile without running on a GPU.

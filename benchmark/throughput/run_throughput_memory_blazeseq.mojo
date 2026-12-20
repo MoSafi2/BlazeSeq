@@ -15,7 +15,7 @@ from std.sys import argv
 from std.time import perf_counter_ns
 from blazeseq.CONSTS import KB, GB
 from blazeseq.io.readers import MemoryReader
-from blazeseq.fastq.parser import FastqParser, ParserConfig
+from blazeseq.fastq.reader import FastqReader
 from blazeseq.fastq.synthetic import (
     generate_synthetic_fastq_buffer,
     compute_num_reads_for_size,
@@ -47,16 +47,11 @@ def main() raises:
         num_reads, 100, 100, 33, 73, "generic"
     )
 
-    comptime config = ParserConfig(
-        check_ascii=False,
-        check_quality=False,
-        buffer_capacity=64 * KB,
-        buffer_growth_enabled=False,
-    )
-
     var buffer_bytes = len(data)
     var reader = MemoryReader(data^)
-    var parser = FastqParser[MemoryReader, config](reader^)
+    var parser = FastqReader[
+        MemoryReader, check_ascii=False, check_quality=False
+    ](reader^, capacity=64 * KB)
     var total_reads: Int = 0
     var total_base_pairs: Int = 0
 
