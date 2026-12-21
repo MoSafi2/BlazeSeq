@@ -21,7 +21,7 @@ comptime MM = "C+mh?,0,1;A-76792.,0;T+o;"
 comptime ROW = "r\t4\t*\t0\t0\t*\t*\t0\t0\tACCCGT\t*"
 
 
-def packed(reverse: Bool, mm: StringSpan) -> List[Byte]:
+def packed_bases(reverse: Bool) -> List[Byte]:
     var data = body()
     if reverse:
         data[14] = 20
@@ -31,6 +31,11 @@ def packed(reverse: Bool, mm: StringSpan) -> List[Byte]:
     data.append(0x48)
     for _ in range(6):
         data.append(255)
+    return data^
+
+
+def packed(reverse: Bool, mm: StringSpan) -> List[Byte]:
+    var data = packed_bases(reverse)
     data.extend("MMZ".as_bytes())
     data.extend(mm.as_bytes())
     data.append(0)
@@ -309,6 +314,71 @@ def test_tag_error() raises:
     wrong_type(AlignmentRecord(binary))
     wrong_type(DecodedAlignment(text))
     wrong_type(DecodedAlignment(binary))
+
+
+def check_legacy[A: Alignment](ref row: A, standard: Bool) raises:
+    assert_equal(Bool(row.tag("MM")), standard)
+    assert_true(Bool(row.tag("Mm")))
+    assert_true(not row.tag("mm"))
+    var groups = row.base_modifications()
+    assert_equal(groups.value()[0].positions, [1] if standard else [0])
+    # Probability tag selection is independent of the MM spelling.
+    var ml = row._modification_tag("ML", "Ml")
+    assert_equal(String(ml.value().name()), "Ml" if standard else "ML")
+
+
+def test_legacy_tags() raises:
+    for text, binary, standard in [
+        (
+            "Mm:Z:A+m,0;\tML:B:C,9",
+            "MmZA+m,0;\x00MLBC\x01\x00\x00\x00\x09",
+            False,
+        ),
+        (
+            "Mm:Z:A+m,0;\tMM:Z:C+m,0;\tMl:B:C,9",
+            "MmZA+m,0;\x00MMZC+m,0;\x00MlBC\x01\x00\x00\x00\x09",
+            True,
+        ),
+        (
+            "MM:Z:C+m,0;\tMm:Z:bad\tMl:B:C,9",
+            "MMZC+m,0;\x00MmZbad\x00MlBC\x01\x00\x00\x00\x09",
+            True,
+        ),
+    ]:
+        var sam = SamReader(MemoryReader(String(ROW, "\t", text)))
+        var data = packed_bases(False)
+        data.extend(binary.as_bytes())
+        var bam = reader(data)
+        var s = sam.next_view().value()
+        var b = bam.next_view().value()
+        check_legacy(s, standard)
+        check_legacy(b, standard)
+        check_legacy(AlignmentRecord(s), standard)
+        check_legacy(AlignmentRecord(b), standard)
+        check_legacy(DecodedAlignment(s), standard)
+        check_legacy(DecodedAlignment(b), standard)
+
+
+def test_legacy_precedence() raises:
+    var sam = SamReader(
+        MemoryReader(
+            ROW
+            + "\tMm:Z:A+m,0;\tMM:Z:\tMl:B:C,1\tML:i:2\n"
+            + ROW
+            + "\tMM:i:1\tMm:Z:A+m,0;\n"
+            + ROW
+            + "\tMm:Z:bad"
+        )
+    )
+    var first = sam.next_view().value()
+    assert_equal(len(first.base_modifications().value()), 0)
+    assert_equal(first._modification_tag("ML", "Ml").value().as_int(), 2)
+    wrong_type(sam.next_view().value())
+    expect_error(sam.next_view().value(), .invalid_base, 0, 0)
+    var data = packed(False, "C+m,3;")
+    data.extend("MmZA+m,0;\x00".as_bytes())
+    var bam = reader(data)
+    expect_error(bam.next_view().value(), .position_out_of_range, 0, 4)
 
 
 def main() raises:

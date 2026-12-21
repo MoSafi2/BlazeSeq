@@ -249,8 +249,9 @@ Both readers borrow the original bytes. BAM supports constant-time length and in
 ## Read base modifications
 
 Call `row.base_modifications()` on a borrowed view, retained record or
-decoded alignment. A missing `MM` tag returns `None`. An empty `MM:Z:`
-returns an empty list. Invalid groups and positions raise on access.
+decoded alignment. It reads `MM` first and uses legacy `Mm` only if `MM`
+is absent. If both are missing, it returns `None`. An empty `MM:Z:` returns
+an empty list. Invalid groups and positions raise even if a valid `Mm` follows.
 The returned groups own their data and survive reader advancement.
 
 ```mojo
@@ -300,7 +301,8 @@ offset starts after `MM:Z:`. An invalid position points to the first digit
 of its delta, overflow points to the offending digit and unexpected EOF
 points to the value length. Tag-level failures have no group or offset.
 
-This operation reads only `MM`. Read `ML` and `MN` separately with `row.tag()`.
+Read `ML` (legacy `Ml`) and `MN` separately. Generic `row.tag()` lookups
+are case-sensitive and use the exact spelling requested.
 
 ### Parse an MM value without a record
 

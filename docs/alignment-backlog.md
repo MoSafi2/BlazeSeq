@@ -50,9 +50,10 @@ and document intentional differences.
   value, stored sequence and required `reverse=` keyword. It validates raw
   text and byte spans with the SAM sequence rules. Generic alignments supply
   `AlignmentBases`. Both paths share the record parser and typed errors.
-- [ ] **R2 — Legacy modification tags.** Resolve `MM` before `Mm` and `ML` before `Ml`
+- [x] **R2 — Legacy modification tags.** Resolve `MM` before `Mm` and `ML` before `Ml`
   independently. Fall back only if the standard spelling is absent.
-  A malformed standard tag must still raise.
+  A malformed standard tag must still raise. The private resolver supports
+  both pairs. Probability decoding remains a separate task.
 - [ ] **R3 — MN validation.** Check the sequence length recorded in `MN`
   against stored SEQ when reading modifications. Accept absent `MN`. Reject
   malformed or mismatched lengths. Skip the length comparison for missing

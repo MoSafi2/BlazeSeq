@@ -170,19 +170,31 @@ trait Alignment:
         """Look up a two-character auxiliary key."""
         return self.tags().get(name)
 
+    def _modification_tag[
+        borrow: ImmOrigin
+    ](
+        ref[borrow] self, standard: StringSpan, legacy: StringSpan
+    ) raises ModificationError -> Optional[Self.Tags[borrow].Iter.Element]:
+        """Prefer the standard spelling even when its value is malformed."""
+        try:
+            var tag = self.tag(standard)
+            if tag:
+                return tag^
+            return self.tag(legacy)
+        except:
+            raise ModificationError(.tag_access, None, None)
+
     def base_modifications(
         self,
     ) raises ModificationError -> Optional[List[BaseModificationGroup]]:
-        """Decode MM on demand. Missing tags return None, malformed groups raise.
+        """Decode MM, falling back to Mm only when MM is absent.
+
+        Missing tags return None. Malformed groups raise.
 
         Positions index the stored sequence. Groups own all returned data
         and remain valid after reader advancement or owner replacement.
         """
-        var tag: type_of(self.tag("MM"))
-        try:
-            tag = self.tag("MM")
-        except:
-            raise ModificationError(.tag_access, None, None)
+        var tag = self._modification_tag("MM", "Mm")
         if case .some(field) = tag:
 
             def parse(

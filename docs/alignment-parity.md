@@ -74,8 +74,9 @@ specific cases. Full differential coverage is still open.
 - Deltas accept leading zeros. BlazeSeq follows the unsigned decimal grammar
   and rejects both signs. The pinned noodles parser and HTSlib 1.25 accept
   an explicit plus sign.
-- Only the standard MM tag is interpreted. ML probabilities, MN length
-  checks and legacy mixed-case tags are outside this group parser.
+- As in HTSlib 1.25, `MM` takes precedence over legacy `Mm` regardless
+  of field order. An empty or malformed `MM` never triggers fallback.
+  The group parser leaves ML probabilities and MN length checks to callers.
 
 ## Header compatibility
 
