@@ -1,5 +1,5 @@
 """SAM field boundaries and checked integer decoding."""
-from blazeseq.alignment.fields import _letter, _CigarStats, CigarKind
+from blazeseq.alignment.fields import _valid_sequence, _CigarStats, CigarKind
 from blazeseq.alignment.tags import _TagNames, _hex
 from blazeseq.errors import ParseContext
 from blazeseq.io.fields import feature_score
@@ -188,9 +188,8 @@ def scan(
         and scores.end - scores.start != bases.end - bases.start
     ):
         raise Error("SEQ and QUAL lengths differ")
-    for ch in bases.get(d):
-        if not _letter(ch) and ch != 61 and ch != 46:
-            raise Error("Invalid SEQ")
+    if not _valid_sequence(bases.get(d)):
+        raise Error("Invalid SEQ")
     var cigar = _optional(d, f[5])
     var stats = _check_cigar(cigar.get(d), bases.end - bases.start)
     _check_tags(d[i:])

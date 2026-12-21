@@ -9,6 +9,7 @@ from .modifications import (
 )
 from .tags import AlignmentTags, AlignmentTag, TagCollection
 from .fields import (
+    AlignmentBases,
     AlignmentBytes,
     AlignmentSequence,
     AlignmentCigar,
@@ -198,7 +199,7 @@ trait Alignment:
             ](parse, ModificationError(.invalid_tag_type, None, None))
         return None
 
-    comptime Sequence[borrow: ImmOrigin]: AlignmentBytes
+    comptime Sequence[borrow: ImmOrigin]: AlignmentBases
     """Borrowed sequence type."""
     comptime Quality[borrow: ImmOrigin]: AlignmentBytes
     """Borrowed quality type."""

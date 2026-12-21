@@ -302,6 +302,35 @@ points to the value length. Tag-level failures have no group or offset.
 
 This operation reads only `MM`. Read `ML` and `MN` separately with `row.tag()`.
 
+### Parse an MM value without a record
+
+Pass the value without the `MM:Z:` prefix and the sequence in stored order.
+The `reverse=` keyword is required. Set it to `True` when the stored sequence
+is reverse complemented, regardless of the strand signs in the tag.
+
+```mojo
+from blazeseq import parse_base_modifications
+
+def main() raises:
+    var groups = parse_base_modifications("C+mh?,0,1;", "ACGGGT", reverse=True)
+    print(groups[0].positions)
+```
+
+This prints `[4, 2]`. The result is an owned `List[BaseModificationGroup]`.
+An empty MM value returns an empty list. Invalid MM values raise the same
+`ModificationError` as `row.base_modifications()`.
+
+For a `StringSpan` or `Span[Byte]`, the parser checks the entire sequence
+for ASCII letters, `=` or `.` before parsing MM. Invalid input raises
+`.invalid_sequence` without an MM location. An empty sequence or a lone
+`*` means missing SEQ. Requesting positions then raises `.missing_sequence`.
+
+With an existing alignment, use
+`parse_base_modifications(mm, row.sequence(), reverse=row.flags().is_reverse())`.
+The `AlignmentBases` trait lets generic `Alignment` code pass validated
+bases directly. Packed BAM bases stay lazy. Quality fields are rejected
+at compile time.
+
 ## Inspect the header
 
 Both readers expose the header before the first alignment. Iterate over `reader.header().records()` for text records in input order. Each record yields its fields in storage order. Comments preserve tabs and have no fields.

@@ -12,6 +12,7 @@ from .modifications import (
     ModificationLetters,
     ModificationStatus,
     ModificationStrand,
+    parse_base_modifications,
 )
 from .record import Alignment, AlignmentFlags, AlignmentView, AlignmentRecord
 from .header import (
@@ -22,6 +23,7 @@ from .header import (
 )
 from .tags import AlignmentTags, AlignmentTag, AlignmentArray
 from .fields import (
+    AlignmentBases,
     CigarKind,
     CigarOp,
     AlignmentCigar,

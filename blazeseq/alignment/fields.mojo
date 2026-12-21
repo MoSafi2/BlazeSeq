@@ -12,6 +12,14 @@ def _letter(c: Byte) -> Bool:
     return (65 <= c and c <= 90) or (97 <= c and c <= 122)
 
 
+def _valid_sequence(data: Span[Byte, _]) -> Bool:
+    """Check SAM sequence content after handling the missing-field marker."""
+    for ch in data:
+        if not _letter(ch) and ch != 61 and ch != 46:
+            return False
+    return True
+
+
 def _valid_tag_name(first: Byte, second: Byte) -> Bool:
     return _letter(first) and (_letter(second) or 48 <= second <= 57)
 
@@ -47,6 +55,12 @@ trait AlignmentBytes(Deinitable, ImplicitlyCopyable, Sized, Writable):
             dst.append(value)
 
 
+trait AlignmentBases(AlignmentBytes):
+    """Validated sequence bases in stored order, including packed BAM."""
+
+    pass
+
+
 @fieldwise_init
 struct _ByteIter[Field: AlignmentBytes](Iterator):
     comptime Element = Byte
@@ -62,7 +76,7 @@ struct _ByteIter[Field: AlignmentBytes](Iterator):
 
 @fieldwise_init
 struct AlignmentSequence[o: ImmOrigin, encoding: Int](
-    AlignmentBytes, ImplicitlyCopyable
+    AlignmentBases, ImplicitlyCopyable
 ):
     """Bases in stored orientation. Indexing yields an ASCII byte."""
 

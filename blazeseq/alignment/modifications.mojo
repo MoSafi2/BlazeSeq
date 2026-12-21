@@ -1,6 +1,12 @@
 """On-demand parsing of SAM MM groups into stored sequence coordinates."""
 
-from .fields import AlignmentBytes, _letter
+from .fields import (
+    AlignmentBases,
+    AlignmentSequence,
+    SAM,
+    _letter,
+    _valid_sequence,
+)
 
 
 enum FundamentalBase(Equatable, TrivialRegisterPassable):
@@ -106,6 +112,7 @@ enum ModificationErrorKind(Equatable, TrivialRegisterPassable):
     case invalid_delta
     case numeric_overflow
     case invalid_terminator
+    case invalid_sequence
     case missing_sequence
     case position_out_of_range
 
@@ -129,6 +136,8 @@ enum ModificationErrorKind(Equatable, TrivialRegisterPassable):
                 return "number exceeds its representable range"
             case .invalid_terminator:
                 return "expected group terminator ';'"
+            case .invalid_sequence:
+                return "invalid SAM sequence"
             case .missing_sequence:
                 return "positions require a sequence"
             case .position_out_of_range:
@@ -137,7 +146,8 @@ enum ModificationErrorKind(Equatable, TrivialRegisterPassable):
 
 @fieldwise_init
 struct ModificationError(Writable):
-    """An MM failure. Tag-level errors have no group or byte location."""
+    """An MM failure. Errors outside the MM payload have no group or byte location.
+    """
 
     var kind: ModificationErrorKind
     """Category of failure."""
@@ -228,7 +238,7 @@ struct _MMParser[o: ImmOrigin](Movable):
             raise ModificationError(.invalid_codes, self.group, start)
 
     def _positions[
-        S: AlignmentBytes
+        S: AlignmentBases
     ](
         mut self, sequence: S, reverse: Bool, target: Byte
     ) raises ModificationError -> List[Int]:
@@ -259,7 +269,7 @@ struct _MMParser[o: ImmOrigin](Movable):
         return positions^
 
     def next_group[
-        S: AlignmentBytes
+        S: AlignmentBases
     ](
         mut self, sequence: S, reverse: Bool
     ) raises ModificationError -> Optional[BaseModificationGroup]:
@@ -291,7 +301,7 @@ struct _MMParser[o: ImmOrigin](Movable):
 
 
 def _parse_modifications[
-    S: AlignmentBytes
+    S: AlignmentBases
 ](
     data: Span[Byte, _], sequence: S, reverse: Bool
 ) raises ModificationError -> List[BaseModificationGroup]:
@@ -300,3 +310,43 @@ def _parse_modifications[
     while case .some(var group) = parser.next_group(sequence, reverse):
         groups.append(group^)
     return groups^
+
+
+def parse_base_modifications[
+    S: AlignmentBases
+](
+    mm: StringSpan, sequence: S, *, reverse: Bool
+) raises ModificationError -> List[BaseModificationGroup]:
+    """Decode an MM value against an alignment's validated bases.
+
+    Supply the value without the MM:Z: prefix. Set reverse when the stored
+    sequence is reverse complemented (FLAG 0x10). Packed bases stay lazy.
+    The returned groups own their codes and zero-based stored positions.
+    """
+    return _parse_modifications(mm.as_bytes(), sequence, reverse)
+
+
+def parse_base_modifications[
+    o: ImmOrigin
+](
+    mm: StringSpan, sequence: Span[Byte, o], *, reverse: Bool
+) raises ModificationError -> List[BaseModificationGroup]:
+    """Decode MM against unpacked ASCII bases in stored orientation.
+
+    Validate the entire sequence using SAM rules. Empty input and a single
+    asterisk denote missing SEQ. Groups without positions remain valid.
+    """
+    var missing = len(sequence) == 1 and sequence[0] == 42
+    if not missing and not _valid_sequence(sequence):
+        raise ModificationError(.invalid_sequence, None, None)
+    var bases = AlignmentSequence[o, SAM](
+        sequence, 0 if missing else len(sequence), False
+    )
+    return parse_base_modifications(mm, bases, reverse=reverse)
+
+
+def parse_base_modifications(
+    mm: StringSpan, sequence: StringSpan, *, reverse: Bool
+) raises ModificationError -> List[BaseModificationGroup]:
+    """Decode an MM value against SAM sequence text in stored orientation."""
+    return parse_base_modifications(mm, sequence.as_bytes(), reverse=reverse)

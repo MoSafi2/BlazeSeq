@@ -115,6 +115,8 @@ from blazeseq.alignment import (
     ModificationLetters,
     ModificationStatus,
     ModificationStrand,
+    parse_base_modifications,
+    AlignmentBases,
     CigarKind,
     CigarOp,
     AlignmentCigar,

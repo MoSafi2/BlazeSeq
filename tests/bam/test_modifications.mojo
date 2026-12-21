@@ -13,6 +13,7 @@ from blazeseq import (
     ModificationStrand,
     ModificationStatus,
     SamReader,
+    parse_base_modifications,
 )
 from test_boundaries import body, reader
 
@@ -58,6 +59,12 @@ def check(groups: List[BaseModificationGroup], reverse: Bool) raises:
 
 
 def generic[A: Alignment](ref row: A, reverse: Bool) raises:
+    check(
+        parse_base_modifications(
+            MM, row.sequence(), reverse=row.flags().is_reverse()
+        ),
+        reverse,
+    )
     if case .some(groups) = row.base_modifications():
         check(groups, reverse)
         var calls = 0
@@ -96,6 +103,51 @@ def test_groups() raises:
         assert_true(replacement.read_into(decoded))
         assert_true(not decoded.base_modifications())
         check(saved.value(), reverse)
+
+
+def test_standalone() raises:
+    for reverse in [False, True]:
+        var seq = String("ACGGGT" if reverse else "ACCCGT")
+        check(parse_base_modifications(MM, seq, reverse=reverse), reverse)
+        var data = List(seq.as_bytes())
+        var mm = String(MM)
+        var groups = parse_base_modifications(mm, Span(data), reverse=reverse)
+        data.clear()
+        mm.resize(0)
+        check(groups, reverse)
+    var calls = parse_base_modifications("N+n,0,1;U+m,0;", ".=t", reverse=False)
+    assert_equal(calls[0].positions, [0, 2])
+    assert_equal(calls[1].positions, [2])
+    assert_equal(len(parse_base_modifications("", "AC", reverse=False)), 0)
+    for absent in ["", "*"]:
+        var empty = parse_base_modifications("C+m;", absent, reverse=False)
+        assert_equal(len(empty[0].positions), 0)
+        try:
+            _ = parse_base_modifications("N+n,0;", absent, reverse=False)
+        except e:
+            assert_true(e.kind == .missing_sequence)
+            assert_equal(e.byte_offset.value(), 4)
+            continue
+        raise Error("Missing sequence accepted for a position")
+
+
+def test_standalone_sequence_validation() raises:
+    # Validate beyond the last requested call and even for an empty MM value.
+    for seq in ["A1", "A*", "A ", "A\t", "Aé", "A\x00"]:
+        try:
+            _ = parse_base_modifications("A+m,0;", seq, reverse=False)
+        except e:
+            assert_true(e.kind == .invalid_sequence)
+            assert_true(not e.group_index and not e.byte_offset)
+            continue
+        raise Error("Invalid sequence accepted")
+    var data: List[Byte] = [65, 255]
+    try:
+        _ = parse_base_modifications("", Span(data), reverse=True)
+    except e:
+        assert_true(e.kind == .invalid_sequence)
+        return
+    raise Error("Non-ASCII sequence accepted")
 
 
 def test_special_bases() raises:
@@ -212,6 +264,15 @@ def test_invalid() raises:
     ]:
         # Invalid second group. No partial result may escape.
         var value = String("A+m,0;", mm)
+        var rejected = False
+        try:
+            _ = parse_base_modifications(value, "ACCCGT", reverse=False)
+        except e:
+            assert_true(e.kind == kind)
+            assert_equal(e.group_index.value(), 1)
+            assert_equal(e.byte_offset.value(), offset + 6)
+            rejected = True
+        assert_true(rejected)
         var sam = SamReader(MemoryReader(ROW + "\tMM:Z:" + value))
         var bam = reader(packed(False, value))
         var text = sam.next_view().value()

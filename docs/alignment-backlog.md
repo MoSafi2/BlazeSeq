@@ -46,9 +46,10 @@ and document intentional differences.
 
 ## Phase 1 follow-ups
 
-- [ ] **R1 — Standalone MM parser.** Accept MM text, sequence and read
-  orientation independently of a record. Share parsing and error handling
-  with `Alignment.base_modifications()`.
+- [x] **R1 — Standalone MM parser.** `parse_base_modifications()` takes an MM
+  value, stored sequence and required `reverse=` keyword. It validates raw
+  text and byte spans with the SAM sequence rules. Generic alignments supply
+  `AlignmentBases`. Both paths share the record parser and typed errors.
 - [ ] **R2 — Legacy modification tags.** Resolve `MM` before `Mm` and `ML` before `Ml`
   independently. Fall back only if the standard spelling is absent.
   A malformed standard tag must still raise.

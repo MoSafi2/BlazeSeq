@@ -40,6 +40,8 @@ EXPECTED = {
     "decoded_array_replace": "use of invalidated interior reference",
     "decoded_sequence_replace": "use of invalidated interior reference",
     "generic_decoded_stale": "use of invalidated interior reference",
+    "mm_quality": "no matching function in call to 'parse_base_modifications'",
+    "mm_orientation": "no matching function in call to 'parse_base_modifications'",
     "program_leaf_stale": "use of invalidated interior reference",
     "sam_cigar_replace": "use of invalidated interior reference",
     "bam_cigar_stale": "use of invalidated interior reference",

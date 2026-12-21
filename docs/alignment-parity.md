@@ -21,7 +21,7 @@ specific cases. Full differential coverage is still open.
 | SAM alignment/record/sequence.rs and quality_scores.rs | Iteration and decode_into on sequence and quality | bam/test_fields covers retained and borrowed rows, missing fields, odd lengths, Phred limits and stored orientation. |
 | SAM alignment/record/data.rs | tags, tag, typed access and borrowed arrays | bam/test_tags covers native fields and decoded scalar, text, hex and array values for all seven array subtypes. |
 | SAM alignment/record_buf.rs and both io/reader.rs, read_record_buf and record_bufs | DecodedAlignment, read_into, next_decoded, decoded_records | bam/test_decoded covers ownership after reader destruction, storage reuse, EOF, failures, long CIGARs and indexed queries. Compile-failure tests check stale sequence and array borrows. |
-| SAM record/data/field/value/base_modifications.rs | Alignment.base_modifications and BaseModificationGroup | bam/test_modifications covers ordered MM groups, strands, skipped-base status, multiple codes, ChEBI IDs, reverse reads, missing and malformed tags and invalid positions. |
+| SAM record/data/field/value/base_modifications.rs | Alignment.base_modifications, parse_base_modifications and BaseModificationGroup | bam/test_modifications covers ordered MM groups, strands, skipped-base status, multiple codes, ChEBI IDs, reverse reads, missing and malformed tags and invalid positions. |
 | SAM header.rs and header/record | AlignmentHeader metadata, ordered collections, field lookup and byte access | bam/test_header and sam/test_reader cover dictionaries, version-dependent repeated keys, duplicate IDs, missing fields, ordered comments and invalid UTF-8. |
 | SAM header/programs.rs | program_roots and program_leaves | bam/test_header covers forward links, branching, leaf order, missing links and cycles. program_leaf_stale checks the list of borrowed records. |
 | Both io/reader/builder.rs and io/reader.rs | Paths and injected sources, checked reads and convenience loops | bam/test_positioning covers decoded BAM injection, byte and virtual offsets, forward-only BGZF and seek constraints. Source recovery remains deferred. |
@@ -51,6 +51,12 @@ specific cases. Full differential coverage is still open.
   unplaced tail is counted separately.
 
 ## MM compatibility
+
+- Like `BaseModifications::parse`, `parse_base_modifications` accepts a
+  standalone MM value. Supply the stored sequence and the required
+  `reverse=` keyword. Tests cover raw text, ASCII spans and generic alignment
+  sequences. Compile-failure fixtures reject quality fields and omitted
+  orientation.
 
 - The noodles-sam 0.96.0 parser and BlazeSeq both return stored sequence indices
   in tag order. For `C+mh?,0,1;`, the forward sequence `ACCCGT` gives
