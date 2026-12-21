@@ -1,5 +1,7 @@
 # Phase 1A — synchronous SAM and BAM reading
 
+See the [agreed SAM/BAM work backlog](alignment-backlog.md) for approved follow-ups.
+
 The comparison uses [noodles-sam 0.96.0](https://docs.rs/crate/noodles-sam/0.96.0/source/src/),
 [noodles-bam 0.101.0](https://docs.rs/crate/noodles-bam/0.101.0/source/src/)
 and [noodles-csi 0.65.0](https://docs.rs/crate/noodles-csi/0.65.0/source/src/).
