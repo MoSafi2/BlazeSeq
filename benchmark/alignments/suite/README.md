@@ -90,3 +90,29 @@ input hashes, toolchain versions and build metadata. The comparison command
 requires matching input hashes, workload matrix, CPU model, affinity and
 platform. Positive deltas mean longer elapsed time. Treat small differences
 relative to trial dispersion as inconclusive. CI checks totals only.
+
+## BAM stage profiling
+
+```bash
+pixi run alignment-profile /path/to/chr11.bam --cpu 8 --trials 5
+```
+
+Choose an available CPU and allow space under `.pixi/alignment-suite/` for
+a temporary uncompressed copy (2.33 GB for chr11). The profiler runs a
+compressed HTSlib decode for expected totals and verifies gzip checksums
+while inflating once. It then runs the [Mojo stage driver](../stages.mojo)
+on the same bytes via `BamReader[FileReader](decoded=...)`. The first
+pass checks the records before the internal framing benchmark. One warm-up
+round precedes shuffled timed rounds. Output defaults to
+`.pixi/alignment-suite/profile.json`.
+
+Each field workload starts from the same checked view. Compare its median
+with `checked` to estimate incremental work. The separate `frame` pass
+reads only record boundaries. `walk` visits tags, while `tags` also
+stores their typed values in the reusable tag store. The runner checks body
+bytes, counts and decoded field totals across workloads. Keep the
+field-by-field differential check separate. Differences include compiler
+and cache effects and should not be summed.
+
+See the [full chr11 parity and CPU profile](chr11.md) and
+[trial measurements](chr11.csv).

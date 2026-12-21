@@ -13,6 +13,7 @@ sys.path.insert(
 import bench
 import datasets
 import differential as diff
+import profile_bam
 import report
 
 ROW = b"q\t0\tref\t1\t30\t1M4N1M\t=\t10\t-5\tAC\t!!\tNM:i:1\tXB:B:s,-1,2\n"
@@ -77,6 +78,17 @@ class Records(unittest.TestCase):
 
 
 class Reports(unittest.TestCase):
+    def test_stage_totals(self):
+        rows = {k: dict(records=3, total=5) for k in profile_bam.STAGES}
+        rows["full"]["total"] = 20
+        oracle = dict(records=3, total=20)
+        profile_bam.validate(rows, oracle)
+        for key in rows:
+            with self.subTest(stage=key), self.assertRaises(ValueError):
+                profile_bam.validate({**rows, key: dict(records=3, total=0)}, oracle)
+        with self.assertRaises(ValueError):
+            profile_bam.validate(rows, dict(records=4, total=20))
+
     def test_summary(self):
         trials = [
             dict(
