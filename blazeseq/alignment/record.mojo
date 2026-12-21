@@ -5,6 +5,8 @@ from .fields import (
     AlignmentBytes,
     AlignmentSequence,
     AlignmentCigar,
+    CigarOperations,
+    _CigarStats,
     AlignmentQuality,
     SAM,
     OWNED,
@@ -78,7 +80,7 @@ trait Alignment:
     """Borrowed sequence type."""
     comptime Quality: AlignmentBytes
     """Borrowed quality type."""
-    comptime Cigar: Writable & Deinitable
+    comptime Cigar: CigarOperations
     """Borrowed CIGAR type."""
 
     def sequence(self) -> Self.Sequence:
@@ -90,8 +92,49 @@ trait Alignment:
         ...
 
     def cigar(self) -> Self.Cigar:
-        """Borrow the logical CIGAR for on-demand formatting."""
+        """Borrow the logical CIGAR for typed iteration and formatting."""
         ...
+
+    def query_length(self) -> Int:
+        """Return query bases consumed by the CIGAR, zero when missing.
+
+        Returns:
+            Query length including soft clips, even if SEQ is absent.
+        """
+        return self.cigar().query_length()
+
+    def reference_span(self) -> Int:
+        """Return reference bases consumed by the CIGAR, zero when missing.
+
+        Returns:
+            Reference span including deletions and skips.
+        """
+        return self.cigar().reference_span()
+
+    def alignment_end(self) -> Optional[Int]:
+        """Return the zero-based exclusive end for a mapped, positioned CIGAR.
+
+        Returns:
+            Start plus reference span, including a possible zero span.
+            Unmapped rows and rows missing POS or CIGAR return None.
+        """
+        var start = self.position()
+        if not start or self.flags().is_unmapped() or not len(self.cigar()):
+            return None
+        return start.value() + self.reference_span()
+
+    def overlap_end(self) -> Optional[Int]:
+        """Return the exclusive end for overlap tests, using at least one base.
+
+        Returns:
+            None without a position. Placed unmapped rows and zero-span
+            rows occupy one base. Other rows use the exact alignment end.
+        """
+        var start = self.position()
+        if not start:
+            return None
+        var span = 0 if self.flags().is_unmapped() else self.reference_span()
+        return start.value() + max(1, span)
 
     def flags(self) -> AlignmentFlags:
         """Return the complete SAM flag mask."""
@@ -142,6 +185,7 @@ struct _Layout(ImplicitlyCopyable):
     var name: _Slice
     var reference: _Slice
     var cigar: _Slice
+    var stats: _CigarStats
     var mate: _Slice
     var bases: _Slice
     var scores: _Slice
@@ -229,9 +273,11 @@ struct AlignmentView[o: ImmOrigin, h: ImmOrigin = o, encoding: Int = SAM](
         return self.quality()[index]
 
     def cigar(self) -> AlignmentCigar[Self.o]:
-        """Borrow the logical CIGAR for on-demand formatting."""
+        """Borrow the logical CIGAR for typed iteration and formatting."""
         return AlignmentCigar(
-            self._layout.cigar.get(self._data), self._layout.packed
+            self._layout.cigar.get(self._data),
+            self._layout.packed,
+            self._layout.stats,
         )
 
     def is_bam(self) -> Bool:

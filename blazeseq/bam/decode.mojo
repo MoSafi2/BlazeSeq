@@ -1,6 +1,6 @@
 """Checked BAM core and variable-field boundaries over a complete record."""
 
-from blazeseq.alignment.fields import _le32
+from blazeseq.alignment.fields import _le32, _CigarStats, CigarKind
 from blazeseq.alignment.tags import _TagNames, _hex, _width
 from blazeseq.alignment.record import _Slice, _Layout, AlignmentFlags
 from blazeseq.alignment import AlignmentHeader
@@ -101,15 +101,14 @@ def decode(d: Span[Byte, _], header: AlignmentHeader) raises -> _Layout:
         and (d[name_end + 4] & 15) == 3
     )
     var cigar = _check_aux(d, aux, _Slice(name_end, seq), placeholder)
-    var query_length = 0
+    var stats = _CigarStats(0, 0, 0)
     for p in range(cigar.start, cigar.end, 4):
         var op = _le32(d, p)
         var code = op & 15
         if code > 8:
             raise Error("Invalid BAM CIGAR opcode")
-        if code == 0 or code == 1 or code == 4 or code == 7 or code == 8:
-            query_length += op >> 4
-    if n and op_count and query_length != n:
+        stats.add(CigarKind._bam(code), op >> 4)
+    if n and op_count and stats.query != n:
         raise Error("CIGAR and SEQ lengths differ")
     var scores = _Slice(qual, aux)
     if n and d[qual] == 255:
@@ -126,6 +125,7 @@ def decode(d: Span[Byte, _], header: AlignmentHeader) raises -> _Layout:
         name,
         _reference(header, ref_id),
         cigar,
+        stats,
         _reference(header, mate_id),
         _Slice(seq, qual),
         scores,

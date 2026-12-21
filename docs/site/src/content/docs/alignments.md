@@ -20,6 +20,50 @@ Positions are zero-based. Unavailable positions and MAPQ return `None`. Sequence
 
 Use the checked loop above to propagate parse failures. The convenience `views()` and `records()` loops report errors and stop. Borrowed rows and their fields expire on advancement. Keep a row with `row.to_record()` or `reader.next_record()`, and call `record.view()` to access its fields. For repeated reads into the same allocation, pass an `AlignmentRecord` to `reader.read_into(record)`.
 
+## Work with CIGARs and coordinates
+
+Iterate over `row.cigar()` to decode one `CigarOp` at a time. The iterator borrows the alignment, while each operation is a value you can keep. The same calls work on SAM, BAM, retained record views and generic `Alignment` arguments.
+
+```mojo
+from blazeseq import BamReader, CigarKind
+
+def main() raises:
+    var reader = BamReader("reads.bam")
+    while case .some(row) = reader.next_view():
+        if case .some(end) = row.alignment_end():
+            print(row.position().value(), end, row.reference_span())
+            for op in row.cigar():
+                if op.kind == CigarKind.SKIP:
+                    print("Skipped reference bases", op.length)
+```
+
+Use `op.kind.code` for the ASCII symbol. To walk coordinates, advance each cursor by `op.length` when the corresponding predicate returns true.
+
+| Symbol | `CigarKind` | `consumes_query()` | `consumes_reference()` |
+| --- | --- | --- | --- |
+| M | `MATCH` (match or mismatch) | Yes | Yes |
+| I | `INSERTION` | Yes | No |
+| D | `DELETION` | No | Yes |
+| N | `SKIP` | No | Yes |
+| S | `SOFT_CLIP` | Yes | No |
+| H | `HARD_CLIP` | No | No |
+| P | `PAD` | No | No |
+| = | `EQUAL` | Yes | Yes |
+| X | `MISMATCH` | Yes | Yes |
+
+The reader computes `len(row.cigar())`, `row.query_length()` and `row.reference_span()` during validation. All three are constant-time lookups and return zero for a missing CIGAR. A BAM long CIGAR uses the operations in its resolved `CG` array. Use `row.sequence_length()` to count bases actually stored in SEQ, which can be absent even when the CIGAR consumes query bases.
+
+Both end coordinates are zero-based and exclusive. For example, SAM POS 11 with `2S3M4N2M` starts at 10, consumes 7 query bases, spans 9 reference bases and ends at 19.
+
+| Condition | `alignment_end()` | `overlap_end()` |
+| --- | --- | --- |
+| No position | `None` | `None` |
+| Positioned but unmapped or missing CIGAR | `None` | start + 1 |
+| Mapped with a CIGAR consuming zero reference bases | start | start + 1 |
+| Mapped with positive reference span | start + span | start + span |
+
+Use `overlap_end()` for the one-base minimum interval used in overlap tests. Check `row.flags().is_unmapped()` separately when filtering for mapped reads.
+
 ## Read auxiliary tags
 
 Use `row.tag("NM")` for a single lookup. Names are case-sensitive. A missing tag returns `None`. Invalid names and mismatched accessors raise errors. The same calls work on a BAM row and on `record.view()`.

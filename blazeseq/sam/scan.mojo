@@ -1,5 +1,5 @@
 """SAM field boundaries and checked integer decoding."""
-from blazeseq.alignment.fields import _letter
+from blazeseq.alignment.fields import _letter, _CigarStats, CigarKind
 from blazeseq.alignment.tags import _TagNames, _hex
 from blazeseq.errors import ParseContext
 from blazeseq.io.fields import feature_score
@@ -32,11 +32,9 @@ def _optional(d: Span[Byte, _], field: _Slice) -> _Slice:
     return field
 
 
-def _check_cigar(data: Span[Byte, _], bases: Int) raises:
-    if not len(data):
-        return
+def _check_cigar(data: Span[Byte, _], bases: Int) raises -> _CigarStats:
+    var stats = _CigarStats(0, 0, 0)
     var i = 0
-    var consumed = 0
     while i < len(data):
         var start = i
         while i < len(data) and 48 <= data[i] and data[i] <= 57:
@@ -44,15 +42,19 @@ def _check_cigar(data: Span[Byte, _], bases: Int) raises:
         if start == i or i == len(data):
             raise Error("Incomplete CIGAR operation")
         var count = _unsigned(data[start:i], 2147483647)
-        var code = data[i]
-        # M I S = X consume query bases; D N H P do not.
-        if code == 77 or code == 73 or code == 83 or code == 61 or code == 88:
-            consumed += count
-        elif code != 68 and code != 78 and code != 72 and code != 80:
+        var kind = CigarKind(data[i])
+        if not (
+            kind.consumes_query()
+            or kind.consumes_reference()
+            or kind == CigarKind.HARD_CLIP
+            or kind == CigarKind.PAD
+        ):
             raise Error("Unknown CIGAR operation")
+        stats.add(kind, count)
         i += 1
-    if bases and consumed != bases:
+    if bases and stats.count and stats.query != bases:
         raise Error("CIGAR and SEQ lengths differ")
+    return stats
 
 
 def _number(data: Span[Byte, _], low: Int, high: Int) raises:
@@ -184,7 +186,7 @@ def scan(
         if not _letter(ch) and ch != 61 and ch != 46:
             raise Error("Invalid SEQ")
     var cigar = _optional(d, f[5])
-    _check_cigar(cigar.get(d), bases.end - bases.start)
+    var stats = _check_cigar(cigar.get(d), bases.end - bases.start)
     _check_tags(d[i:])
     var reference = _optional(d, f[2])
     var mate = _optional(d, f[6])
@@ -199,6 +201,7 @@ def scan(
         _optional(d, f[0]),
         reference,
         cigar,
+        stats,
         mate,
         bases,
         scores,

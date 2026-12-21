@@ -93,18 +93,249 @@ struct AlignmentQuality[o: ImmOrigin](AlignmentBytes, ImplicitlyCopyable):
 
 
 @fieldwise_init
-struct AlignmentCigar[o: ImmOrigin](ImplicitlyCopyable, Writable):
-    """Format CIGAR on demand. An unavailable CIGAR prints as empty."""
+struct CigarKind(Equatable, ImplicitlyCopyable, Writable):
+    """Operation type shared by SAM text and packed BAM CIGARs."""
+
+    var code: Byte
+    """ASCII operation symbol."""
+
+    comptime MATCH = Self(77)
+    """Alignment match or mismatch (M)."""
+    comptime INSERTION = Self(73)
+    """Insertion relative to the reference (I)."""
+    comptime DELETION = Self(68)
+    """Deletion relative to the reference (D)."""
+    comptime SKIP = Self(78)
+    """Skipped reference region (N)."""
+    comptime SOFT_CLIP = Self(83)
+    """Clipped bases retained in the query (S)."""
+    comptime HARD_CLIP = Self(72)
+    """Clipped bases absent from the query (H)."""
+    comptime PAD = Self(80)
+    """Padding (P)."""
+    comptime EQUAL = Self(61)
+    """Exact sequence match (=)."""
+    comptime MISMATCH = Self(88)
+    """Sequence mismatch (X)."""
+
+    @staticmethod
+    def _bam(code: Int) -> Self:
+        return Self(StringSpan("MIDNSHP=X").as_bytes()[code])
+
+    def __eq__(self, other: Self) -> Bool:
+        """Compare operation symbols.
+
+        Args:
+            other: Operation kind to compare.
+
+        Returns:
+            True when both symbols are identical.
+        """
+        return self.code == other.code
+
+    def consumes_query(self) -> Bool:
+        """Return whether this operation advances the query cursor.
+
+        Returns:
+            True for M, I, S, = and X.
+        """
+        return (
+            self == Self.MATCH
+            or self == Self.INSERTION
+            or self == Self.SOFT_CLIP
+            or self == Self.EQUAL
+            or self == Self.MISMATCH
+        )
+
+    def consumes_reference(self) -> Bool:
+        """Return whether this operation advances the reference cursor.
+
+        Returns:
+            True for M, D, N, = and X.
+        """
+        return (
+            self == Self.MATCH
+            or self == Self.DELETION
+            or self == Self.SKIP
+            or self == Self.EQUAL
+            or self == Self.MISMATCH
+        )
+
+    def write_to[w: Writer](self, mut writer: w):
+        """Write the one-character operation symbol.
+
+        Parameters:
+            w: Destination writer type.
+
+        Args:
+            writer: Destination for the formatted text.
+        """
+        writer.write(chr(Int(self.code)))
+
+
+@fieldwise_init
+struct CigarOp(ImplicitlyCopyable, Writable):
+    """A decoded operation that can outlive its alignment."""
+
+    var length: Int
+    """Run length from the CIGAR."""
+    var kind: CigarKind
+    """Operation type."""
+
+    def write_to[w: Writer](self, mut writer: w):
+        """Write a decimal length followed by the operation symbol.
+
+        Parameters:
+            w: Destination writer type.
+
+        Args:
+            writer: Destination for the formatted text.
+        """
+        writer.write(self.length, self.kind)
+
+
+@fieldwise_init
+struct _CigarStats(ImplicitlyCopyable):
+    var count: Int
+    var query: Int
+    var span: Int
+
+    def add(mut self, kind: CigarKind, length: Int):
+        self.count += 1
+        if kind.consumes_query():
+            self.query += length
+        if kind.consumes_reference():
+            self.span += length
+
+
+trait CigarIterator(Deinitable, Movable):
+    """An iterator yielding typed CIGAR operations."""
+
+    def __next__(mut self) raises StopIteration -> CigarOp:
+        """Read the next operation.
+
+        Returns:
+            An independent length and operation kind.
+
+        Raises:
+            StopIteration after the last operation.
+        """
+        ...
+
+
+trait CigarOperations(Deinitable, Sized, Writable):
+    """Logical CIGAR operations available to generic alignment consumers."""
+
+    comptime Iter: CigarIterator
+    """Forward iterator borrowing the alignment."""
+
+    def __iter__(self) -> Self.Iter:
+        """Visit logical operations in stored order.
+
+        Returns:
+            A forward iterator borrowing the alignment.
+        """
+        ...
+
+    def query_length(self) -> Int:
+        """Count query bases consumed, including soft clips.
+
+        Returns:
+            The sum of M, I, S, = and X lengths.
+        """
+        ...
+
+    def reference_span(self) -> Int:
+        """Count reference bases consumed, including deletions and skips.
+
+        Returns:
+            The sum of M, D, N, = and X lengths.
+        """
+        ...
+
+
+@fieldwise_init
+struct AlignmentCigar[o: ImmOrigin](CigarOperations, ImplicitlyCopyable):
+    """Borrow a logical CIGAR. Missing CIGARs are empty.
+
+    Parameters:
+        o: Lifetime of the backing alignment.
+    """
+
+    comptime Iter = _CigarIter[Self.o]
+    """Typed iterator over the native representation."""
 
     var _bytes: Span[Byte, Self.o]
     var _packed: Bool
+    var _stats: _CigarStats
+
+    def __len__(self) -> Int:
+        """Return the number of logical operations.
+
+        Returns:
+            The operation count after resolving long CIGARs.
+        """
+        return self._stats.count
+
+    def query_length(self) -> Int:
+        """Count M, I, S, = and X bases, independent of stored sequence.
+
+        Returns:
+            Query length from the CIGAR, or zero when absent.
+        """
+        return self._stats.query
+
+    def reference_span(self) -> Int:
+        """Count M, D, N, = and X bases, with no minimum span.
+
+        Returns:
+            The reference span, or zero when absent.
+        """
+        return self._stats.span
+
+    def __iter__(self) -> Self.Iter:
+        """Decode operations lazily from the validated record bytes.
+
+        Returns:
+            A fresh iterator borrowing the CIGAR bytes.
+        """
+        return Self.Iter(self._bytes, self._packed, 0)
 
     def write_to[w: Writer](self, mut writer: w):
-        """Write the decoded CIGAR or an empty string."""
+        """Write the decoded CIGAR or an empty string.
+
+        Parameters:
+            w: Destination writer type.
+
+        Args:
+            writer: Destination for the formatted text.
+        """
         if self._packed:
-            var codes = StringSpan("MIDNSHP=X")
-            for p in range(0, len(self._bytes), 4):
-                var op = _le32(self._bytes, p)
-                writer.write(op >> 4, chr(Int(codes.as_bytes()[op & 15])))
+            for op in self:
+                writer.write(op)
         else:
             writer.write(StringSpan(unsafe_from_utf8=self._bytes))
+
+
+@fieldwise_init
+struct _CigarIter[o: ImmOrigin](CigarIterator, Iterator):
+    comptime Element = CigarOp
+    var data: Span[Byte, Self.o]
+    var packed: Bool
+    var offset: Int
+
+    def __next__(mut self) raises StopIteration -> CigarOp:
+        var i = self.offset
+        if i >= len(self.data):
+            raise StopIteration()
+        if self.packed:
+            var word = _le32(self.data, i)
+            self.offset += 4
+            return CigarOp(word >> 4, CigarKind._bam(word & 15))
+        # The checked SAM scanner guarantees a symbol after every run.
+        var length = 0
+        while 48 <= self.data[i] <= 57:
+            length = length * 10 + Int(self.data[i]) - 48
+            i += 1
+        self.offset = i + 1
+        return CigarOp(length, CigarKind(self.data[i]))
