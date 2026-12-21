@@ -24,6 +24,8 @@ EXPECTED = {
     "sam_replace": "use of invalidated interior reference",
     "sam_array_replace": "use of invalidated interior reference",
     "bam_array_stale": "use of invalidated interior reference",
+    "decoded_array_replace": "use of invalidated interior reference",
+    "decoded_sequence_replace": "use of invalidated interior reference",
     "sam_cigar_replace": "use of invalidated interior reference",
     "bam_cigar_stale": "use of invalidated interior reference",
     "sam_header_stale": "use of invalidated interior reference",

@@ -109,6 +109,10 @@ from blazeseq.alignment import (
     AlignmentArray,
     AlignmentView,
     AlignmentRecord,
+    DecodedAlignment,
+    DecodedCigar,
+    DecodedTag,
+    DecodedTags,
 )
 from blazeseq.sam import SamReader
 from blazeseq.bam import (

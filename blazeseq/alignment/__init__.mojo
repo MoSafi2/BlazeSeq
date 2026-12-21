@@ -15,3 +15,5 @@ from .fields import (
     CigarOperations,
     CigarIterator,
 )
+from .decoded import DecodedAlignment, DecodedCigar
+from .decoded_tags import DecodedTag, DecodedTags

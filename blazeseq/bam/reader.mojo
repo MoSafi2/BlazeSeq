@@ -8,6 +8,7 @@ from blazeseq.io import (
     FileReader,
 )
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
+from blazeseq.alignment.decoded import DecodedAlignment, _DecodedReader
 from blazeseq.alignment import AlignmentView, AlignmentRecord, AlignmentHeader
 from blazeseq.alignment.fields import BAM, _le32
 from blazeseq.errors import ParseError, _report_diagnostic
@@ -17,7 +18,7 @@ from .index import BamRegion, BamIndex, _Interval, _Chunk, _merge
 from std.pathlib import Path
 
 
-struct BamReader[R: Reader = FileReader](Movable):
+struct BamReader[R: Reader = FileReader](_DecodedReader):
     """Read BGZF-compressed BAM from a path or an injected compressed source."""
 
     var _buffer: BufferedReader[BgzfReader[Self.R]]
@@ -152,7 +153,8 @@ struct BamReader[R: Reader = FileReader](Movable):
     def query_unmapped(
         mut self, *, include_placed: Bool = False
     ) raises -> BamQuery[Self.R, origin_of(self)]:
-        """Read the unplaced tail or scan all flag-unmapped rows if requested."""
+        """Read the unplaced tail or scan all flag-unmapped rows if requested.
+        """
         var start = self._first.packed
         if not include_placed:
             self._ensure_index()
@@ -311,6 +313,15 @@ struct BamReader[R: Reader = FileReader](Movable):
         except e:
             raise ParseError(String(e), self._number + 1, 0, pos)
 
+    def read_decoded_into(
+        mut self, mut record: DecodedAlignment
+    ) raises ParseError -> Bool:
+        """Replace the decoded owner on success. Preserve it on EOF or error."""
+        if case .some(row) = self.next_view():
+            record.replace(row)
+            return True
+        return False
+
     def next_record(mut self) raises ParseError -> Optional[AlignmentRecord]:
         """Return an independent alignment or None at clean EOF."""
         if case .some(row) = self.next_view():
@@ -390,7 +401,7 @@ struct _Records[R: Reader, o: MutOrigin](IterableOwned, Iterator):
 
 
 @fieldwise_init
-struct BamQuery[R: Reader, o: MutOrigin](Movable):
+struct BamQuery[R: Reader, o: MutOrigin](_DecodedReader):
     """Borrow a BAM reader while traversing indexed chunks in file order."""
 
     var _src: Pointer[BamReader[Self.R], Self.o]
@@ -445,6 +456,15 @@ struct BamQuery[R: Reader, o: MutOrigin](Movable):
             else:
                 raise ParseError("Unexpected EOF within indexed chunk", 1, 0, 0)
         return None
+
+    def read_decoded_into(
+        mut self, mut record: DecodedAlignment
+    ) raises ParseError -> Bool:
+        """Replace the decoded owner on success. Preserve it on EOF or error."""
+        if case .some(row) = self.next_view():
+            record.replace(row)
+            return True
+        return False
 
     def next_record(mut self) raises ParseError -> Optional[AlignmentRecord]:
         """Copy the next matching alignment into independent storage."""

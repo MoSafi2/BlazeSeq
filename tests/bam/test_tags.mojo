@@ -1,6 +1,12 @@
 """Typed auxiliary fields across SAM text, binary BAM and retained records."""
 
-from blazeseq import AlignmentTags, BamReader, MemoryReader, SamReader
+from blazeseq import (
+    DecodedAlignment,
+    AlignmentTags,
+    BamReader,
+    MemoryReader,
+    SamReader,
+)
 from test_boundaries import body, put, reader
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
@@ -51,6 +57,32 @@ def check_all(tags: AlignmentTags) raises:
     assert_equal(tags.get("UI").value().as_int(), 4294967295)
 
 
+def check_decoded_pair[
+    d: DType
+](row: DecodedAlignment, name: StringSpan, lo: Int, hi: Int) raises:
+    var values = row.tag(name).value().as_array[d]()
+    assert_equal(len(values), 2)
+    assert_equal(Int(values[0]), lo)
+    assert_equal(Int(values[1]), hi)
+
+
+def check_decoded(row: DecodedAlignment) raises:
+    check_decoded_pair[DType.int8](row, "Xc", -128, 127)
+    check_decoded_pair[DType.uint8](row, "XC", 0, 255)
+    check_decoded_pair[DType.int16](row, "Xs", -32768, 32767)
+    check_decoded_pair[DType.uint16](row, "XS", 0, 65535)
+    check_decoded_pair[DType.int32](row, "Xi", -2147483648, 2147483647)
+    check_decoded_pair[DType.uint32](row, "XI", 0, 4294967295)
+    var floats = row.tag("Xf").value().as_array[DType.float32]()
+    assert_equal(floats[0], Float32(-1.25))
+    assert_equal(floats[1], Float32(2.5))
+    assert_equal(len(row.tag("XE").value().as_array[DType.uint8]()), 0)
+    assert_equal(row.tag("FA").value().as_float(), Float64(-1.25))
+    assert_equal(row.tag("AC").value().as_char(), Byte(33))
+    assert_equal(String(row.tag("HX").value().as_hex()), "A0BC")
+    assert_equal(row.tag("UI").value().as_int(), 4294967295)
+
+
 def test_sam_tags() raises:
     var r = SamReader(
         MemoryReader(
@@ -60,7 +92,11 @@ def test_sam_tags() raises:
             "\tAC:A:!\tHX:H:A0BC\tUI:i:+4294967295\n"
         )
     )
-    check_all(r.next_view().value().tags())
+    var row = r.next_view().value()
+    check_all(row.tags())
+    var decoded = DecodedAlignment()
+    decoded.replace(row)
+    check_decoded(decoded)
 
 
 def test_bam_tags() raises:
@@ -91,6 +127,20 @@ def test_bam_tags() raises:
     var r = reader(data)
     var row = r.next_view().value()
     check_all(row.tags())
+    var decoded = DecodedAlignment()
+    decoded.replace(row)
+    check_decoded(decoded)
+    for name in ["Uc", "UC", "Us", "US", "Ui", "UI"]:
+        assert_equal(
+            decoded.tag(name).value().as_int(), row.tag(name).value().as_int()
+        )
+        assert_equal(
+            String(decoded.tag(name).value().kind()),
+            String(row.tag(name).value().kind()),
+        )
+    assert_equal(
+        decoded.tag("FD").value().as_float(), Float64(1.0000000000000002)
+    )
     assert_equal(row.tag("Uc").value().as_int(), -128)
     assert_equal(row.tag("UC").value().as_int(), 255)
     assert_equal(row.tag("Us").value().as_int(), -32768)

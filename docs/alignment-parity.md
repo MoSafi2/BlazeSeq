@@ -17,8 +17,8 @@ specific cases. Full differential coverage is still open.
 | SAM alignment/record/flags.rs | AlignmentFlags, twelve named masks and predicates, contains, intersects, bitwise operations | sam/test_reader and bam/test_fields cover the standard bits. BlazeSeq retains reserved bits. |
 | SAM alignment/record/cigar.rs | CigarOperations, query_length, reference_span, decode_into | bam/test_cigar covers all nine operations, empty fields and logical long CIGARs. Compare long decoded lists with noodles. |
 | SAM alignment/record/sequence.rs and quality_scores.rs | Iteration and decode_into on sequence and quality | bam/test_fields covers retained and borrowed rows, missing fields, odd lengths, Phred limits and stored orientation. |
-| SAM alignment/record/data.rs | tags, tag, typed access and borrowed arrays | bam/test_tags covers native representations. Add owned copies of every scalar, string and array subtype with the decoded buffer. |
-| SAM alignment/record_buf.rs and both io/reader.rs, read_record_buf and record_bufs | **Missing** reusable decoded owner and iteration | Decode the same fixture through both readers. Compare all fields with RecordBuf after advancing and dropping the reader. Test reuse, failure and EOF. |
+| SAM alignment/record/data.rs | tags, tag, typed access and borrowed arrays | bam/test_tags covers native fields and decoded scalar, text, hex and array values for all seven array subtypes. |
+| SAM alignment/record_buf.rs and both io/reader.rs, read_record_buf and record_bufs | DecodedAlignment, read_decoded_into, next_decoded, decoded_records | bam/test_decoded covers ownership after reader destruction, storage reuse, EOF, failures, long CIGARs and indexed queries. Compile-failure tests check stale sequence and array borrows. |
 | SAM record/data/field/value/base_modifications.rs | **Missing** structured MM groups | Compare group order, strands, status, multiple codes, numeric IDs and delta expansion for both orientations. Reject malformed or out-of-range groups. |
 | SAM header.rs and header/record | AlignmentHeader, records, info, reference, sequence, program, read_group, comment | bam/test_header and sam/test_reader cover dictionaries and metadata. Compare ordered comments, duplicate IDs, missing fields and program chains. |
 | Both io/reader/builder.rs and io/reader.rs | Paths and injected sources, checked reads and convenience loops | Compare plain, gzip and BGZF input where applicable. Review raw header access and source recovery separately. |
@@ -40,7 +40,7 @@ specific cases. Full differential coverage is still open.
   BlazeSeq uses overlap_end for the minimum one-base interval and returns
   no alignment_end for unmapped or missing-CIGAR rows.
 - Compare logical CIGARs and integer values. Track physical CG retention,
-  integer widths and raw tag payloads separately.
+  integer widths and raw tag payloads separately. DecodedAlignment drops a CG tag only when it supplies the logical BAM CIGAR.
 - Use checked reads in differential tests. Convenience loops diagnose and
   stop on malformed input. Never count that stop as clean EOF.
 - Index metadata is optional. Missing counts remain unknown. Placed

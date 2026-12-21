@@ -20,6 +20,45 @@ Positions are zero-based. Unavailable positions and MAPQ return `None`. Sequence
 
 Use the checked loop above to propagate parse failures. The convenience `views()` and `records()` loops report errors and stop. Borrowed rows and their fields expire on advancement. Keep a row with `row.to_record()` or `reader.next_record()`, and call `record.view()` to access its fields. For repeated reads into the same allocation, pass an `AlignmentRecord` to `reader.read_into(record)`.
 
+## Reuse a decoded alignment
+
+Use `DecodedAlignment` when you need repeated access to decoded fields. Both
+readers and indexed BAM queries support the same three operations.
+
+| Operation | Ownership | EOF and errors |
+| --- | --- | --- |
+| `read_decoded_into(row)` | Reuse the owner's allocations | Returns false at EOF and raises on failure. Both preserve the last successful row. |
+| `next_decoded()` | New independent owner per call | Returns None at EOF and raises on failure. |
+| `decoded_records()` | New independent owner per iteration | Reports errors and stops. |
+
+```mojo
+from blazeseq import BamReader, DecodedAlignment
+
+def main() raises:
+    var reader = BamReader("reads.bam")
+    var row = DecodedAlignment()
+    while reader.read_decoded_into(row):
+        print(row.qname(), row.position(), row.cigar(), row.sequence())
+        if case .some(nm) = row.tag("NM"):
+            print(nm.as_int())
+```
+
+The owner stores the query and resolved reference names, ASCII bases in
+stored orientation, numeric Phred scores, CIGAR operations and typed tags.
+It remains valid after the reader advances or closes. Call `row.replace(view)`
+to decode a borrowed row or `row.replace(record.view())` to decode a retained
+`AlignmentRecord`. A new owner starts unmapped with missing fields.
+
+Borrowed fields expire when the owner is replaced. `row.cigar()[i]` returns
+a standalone operation. `row.tag("XY").value().as_array[DType.int16]()` borrows
+a contiguous typed span when XY is a signed 16-bit array. Array indexing
+is constant time for decoded SAM and BAM. The owner reuses storage by element
+type across rows and retains capacity for the largest fields seen.
+
+A long BAM CIGAR expands into logical operations. The decoded tag list omits
+the consumed `CG` field. Use the encoded view or `AlignmentRecord` when you
+need physical tags or the original bytes.
+
 ## Choose a BAM decoder
 
 By default, `BamReader` and `BgzfReader` use `backend=.auto`. They prefer libdeflate and select zlib if the library or a required symbol is unavailable. Use `backend=.libdeflate` to require libdeflate or `backend=.zlib` to skip probing. Both path and byte-source BAM constructors accept this option.

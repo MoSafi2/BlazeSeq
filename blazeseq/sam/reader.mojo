@@ -1,13 +1,14 @@
 """Sequential SAM input over files, gzip paths and injected byte readers."""
 
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
+from blazeseq.alignment.decoded import DecodedAlignment, _DecodedReader
 from blazeseq.alignment import AlignmentHeader, AlignmentRecord, AlignmentView
 from blazeseq.errors import ParseError, _report_diagnostic
 from blazeseq.io import Reader, FileReader, GzipReader, LineIterator
 from blazeseq.sam.scan import scan, add_header_line
 
 
-struct SamReader[R: Reader = GzipReader[FileReader]](Movable):
+struct SamReader[R: Reader = GzipReader[FileReader]](_DecodedReader):
     """Use checked next_view() or next_record() for error-sensitive reads."""
 
     var _lines: LineIterator[Self.R]
@@ -25,7 +26,8 @@ struct SamReader[R: Reader = GzipReader[FileReader]](Movable):
         max_header_bytes: Int = MAX_CAPACITY,
         require_dictionary: Bool = False,
     ) raises:
-        """Read plain SAM from a byte source. Require named references to resolve with require_dictionary=True."""
+        """Read plain SAM from a byte source. Require named references to resolve with require_dictionary=True.
+        """
         if capacity <= 0 or max_capacity < capacity or max_header_bytes < 0:
             raise Error("Invalid SAM capacity")
         self._lines = LineIterator(reader^, capacity, True, max_capacity)
@@ -54,7 +56,8 @@ struct SamReader[R: Reader = GzipReader[FileReader]](Movable):
         max_header_bytes: Int = MAX_CAPACITY,
         require_dictionary: Bool = False,
     ) raises:
-        """Open plain or gzip SAM by path. Named references must match a supplied dictionary."""
+        """Open plain or gzip SAM by path. Named references must match a supplied dictionary.
+        """
         self = type_of(self)(
             GzipReader[FileReader](path, threads=threads),
             capacity=capacity,
@@ -97,6 +100,15 @@ struct SamReader[R: Reader = GzipReader[FileReader]](Movable):
             raise ParseError(String(e), self._number + 1, number, pos)
         self._failed = False
         return None
+
+    def read_decoded_into(
+        mut self, mut record: DecodedAlignment
+    ) raises ParseError -> Bool:
+        """Replace the decoded owner on success. Preserve it on EOF or error."""
+        if case .some(row) = self.next_view():
+            record.replace(row)
+            return True
+        return False
 
     def next_record(mut self) raises ParseError -> Optional[AlignmentRecord]:
         """Return an independent alignment or None at clean EOF."""

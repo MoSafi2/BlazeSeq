@@ -263,13 +263,16 @@ struct AlignmentTag[o: ImmOrigin](ImplicitlyCopyable):
         Raises:
             If the tag is neither f nor d.
         """
+        if self._kind[0] != 100 and self._kind[0] != 102:
+            raise Error("Expected floating-point tag")
+        return self._float()
+
+    def _float(self) -> Float64:
         if self._kind[0] == 100:
             var bits = UInt64(_le32(self._value, 0)) | (
                 UInt64(_le32(self._value, 4)) << 32
             )
             return bitcast[DType.float64](bits)
-        if self._kind[0] != 102:
-            raise Error("Expected floating-point tag")
         return Float64(_float32(self._value, self._packed))
 
     def as_char(self) raises -> Byte:
@@ -340,6 +343,9 @@ struct AlignmentTag[o: ImmOrigin](ImplicitlyCopyable):
             raise Error("Expected array tag")
         if self._value[0] != _subtype[d]():
             raise Error("Wrong alignment array dtype")
+        return self._array[d]()
+
+    def _array[d: DType](self) -> AlignmentArray[d, Self.o]:
         if self._packed:
             return AlignmentArray[d, Self.o](
                 self._value[5:], True, _le32(self._value, 1)
