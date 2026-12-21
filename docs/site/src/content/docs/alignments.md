@@ -18,7 +18,7 @@ def main() raises:
 
 Positions are zero-based. Unavailable positions and MAPQ return `None`. Sequence indexing returns ASCII bytes and quality indexing returns numeric Phred scores. Missing sequence and quality fields have length zero. `raw_tags()` exposes the original SAM or BAM auxiliary bytes.
 
-Use the checked loop above to propagate parse failures. The convenience `views()` and `records()` loops report errors and stop. Borrowed rows and their fields expire on advancement. Keep a row with `row.to_record()` or `reader.next_record()`. Access retained fields directly with `record.qname()`, `record.sequence()` and `record.tags()`. For repeated reads into the same allocation, pass an `AlignmentRecord` to `reader.read_into(record)`.
+Use the checked loop above to propagate parse failures. The convenience `views()` and `records()` loops report errors and stop. Borrowed rows and their fields expire on advancement. Keep a row with `AlignmentRecord(row)` or `reader.next_record()`. The existing `row.to_record()` makes the same copy. Access retained fields directly with `record.qname()`, `record.sequence()` and `record.tags()`. For repeated reads into the same allocation, pass an `AlignmentRecord` to `reader.read_into(record)`.
 
 ## Reuse a decoded alignment
 
@@ -27,7 +27,7 @@ readers and indexed BAM queries support the same three operations.
 
 | Operation | Ownership | EOF and errors |
 | --- | --- | --- |
-| `read_decoded_into(row)` | Reuse the owner's allocations | Returns false at EOF and raises on failure. Both preserve the last successful row. |
+| `read_into(row)` | Reuse the owner's allocations | Returns false at EOF and raises on failure. Both preserve the last successful row. |
 | `next_decoded()` | New independent owner per call | Returns None at EOF and raises on failure. |
 | `decoded_records()` | New independent owner per iteration | Reports errors and stops. |
 
@@ -37,7 +37,7 @@ from blazeseq import BamReader, DecodedAlignment
 def main() raises:
     var reader = BamReader("reads.bam")
     var row = DecodedAlignment()
-    while reader.read_decoded_into(row):
+    while reader.read_into(row):
         print(row.qname(), row.position(), row.cigar(), row.sequence())
         if case .some(nm) = row.tag("NM"):
             print(nm.as_int())
@@ -45,9 +45,22 @@ def main() raises:
 
 The owner stores the query and resolved reference names, ASCII bases in
 stored orientation, numeric Phred scores, CIGAR operations and typed tags.
-It remains valid after the reader advances or closes. Call `row.replace(view)`
-to decode a borrowed row or `row.replace(record)` to decode a retained
-`AlignmentRecord`. A new owner starts unmapped with missing fields.
+It remains valid after the reader advances or closes. Both owner types
+start unmapped with missing fields when constructed without arguments.
+
+### Convert an existing alignment
+
+The source can be an `AlignmentView` or an `AlignmentRecord`. Choose the
+destination type according to how you want to store its fields.
+
+| Destination | New independent owner | Reuse existing storage |
+| --- | --- | --- |
+| Encoded | `AlignmentRecord(source)` | `encoded.replace(source)` |
+| Decoded | `DecodedAlignment(source)` | `decoded.replace(source)` |
+
+For a scan, pass the desired owner directly to `reader.read_into(row)`.
+This replaces the previous `read_decoded_into(row)` call for decoded owners.
+Decoding directly from the reader avoids making an intermediate encoded copy.
 
 Borrowed fields expire when the owner is replaced. `row.cigar()[i]` returns
 a standalone operation. `row.tag("XY").value().as_array[DType.int16]()` borrows
@@ -276,7 +289,8 @@ After a clean BAM scan, `reader.missing_eof_marker()` reports whether the final 
 | --- | --- | --- |
 | Inspect the current alignment | `reader.next_view()` | `reader.views()` |
 | Keep an alignment after advancing | `reader.next_record()` | `reader.records()` |
-| Reuse one allocation | `reader.read_into(record)` | Use a `while` loop |
+| Keep decoded fields after advancing | `reader.next_decoded()` | `reader.decoded_records()` |
+| Reuse either owner | `reader.read_into(record)` | Use a `while` loop |
 
 Use `reader.views().enumerate(start=1)` for numbered borrowed rows. Use `enumerate(reader.records())` for numbered owned records. Both loops stop after reporting a parse error.
 
@@ -328,7 +342,10 @@ def main() raises:
 
 Intervals are zero-based and half-open. Empty intervals return no hits. Reversed intervals, negative starts and unknown references raise. Overlap includes deletions and reference skips. A placed unmapped alignment or zero-span alignment occupies one base. Multiple intervals return the union in file order, preserving distinct records with identical names.
 
-A query borrows and repositions its reader. Use `next_view()` for checked reads or `next_record()` for an owned copy. A loop reports a diagnostic and stops on a read error. Save a `VirtualOffset` with `tell()` before querying to resume at the same record with `seek()`. After seeking, diagnostic record numbers and decoded byte counts restart at the new position.
+A query borrows and repositions its reader. It supports the same checked
+reads and owner types as a sequential reader. Use `hits.views()` for borrowed
+rows, `hits.records()` for encoded owners or `hits.decoded_records()` for
+decoded owners. Use `hits.read_into(record)` to reuse either owner. A loop reports a diagnostic and stops on a read error. Save a `VirtualOffset` with `tell()` before querying to resume at the same record with `seek()`. After seeking, diagnostic record numbers and decoded byte counts restart at the new position.
 
 Use `reader.query_unmapped()` for the unplaced tail (samtools region `*`). To include placed reads with flag 0x4, use `reader.query_unmapped(include_placed=True)`, which scans the entire file.
 

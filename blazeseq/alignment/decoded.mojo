@@ -1,6 +1,5 @@
 """Reusable, independently owned logical alignment fields."""
 
-from blazeseq.errors import ParseError, _report_diagnostic
 from .record import Alignment, AlignmentFlags, AlignmentView, _Slice
 from .fields import (
     AlignmentSequence,
@@ -128,6 +127,13 @@ struct DecodedAlignment(Alignment, Movable):
         self._stats = _CigarStats(0, 0, 0)
         self._tags = _TagStore()
 
+    def __init__[
+        o: ImmOrigin, h: ImmOrigin, e: Int
+    ](out self, row: AlignmentView[o, h, e]):
+        """Materialize an encoded alignment into independent storage."""
+        self = Self()
+        self.replace(row)
+
     def _save(mut self, name: StringSpan) -> _Slice:
         var start = len(self._names)
         self._names.extend(name.as_bytes())
@@ -151,13 +157,9 @@ struct DecodedAlignment(Alignment, Movable):
         row.sequence().decode_into(self._bases)
         row.quality().decode_into(self._scores)
         row.cigar().decode_into(self._ops)
-        self._stats = row._layout.stats
+        self._stats = row._cigar_stats()
         self._tags.clear()
-        # A logical long CIGAR lives inside the auxiliary payload. Omit
-        # only its consumed CG tag, retaining ordinary CG fields.
-        var expanded = (
-            row.is_bam() and row._layout.cigar.start > row._layout.tags.start
-        )
+        var expanded = row._uses_cg()
         for field in row.tags():
             if expanded and field.name() == "CG":
                 continue
@@ -252,48 +254,3 @@ struct DecodedAlignment(Alignment, Movable):
     ](ref[borrow] self) -> DecodedTags[origin_of(self._tags)]:
         """Borrow ordered logical auxiliary fields."""
         return DecodedTags(Pointer(to=self._tags))
-
-
-trait _DecodedReader(Movable):
-    """Common checked and convenience APIs for readers and indexed queries."""
-
-    def read_decoded_into(
-        mut self, mut record: DecodedAlignment
-    ) raises ParseError -> Bool:
-        """Replace the owner on success. EOF and parse failures preserve it."""
-        ...
-
-    def next_decoded(mut self) raises ParseError -> Optional[DecodedAlignment]:
-        """Read an independent decoded owner, returning None at clean EOF."""
-        var record = DecodedAlignment()
-        if self.read_decoded_into(record):
-            return record^
-        return None
-
-    def decoded_records[
-        src: MutOrigin
-    ](ref[src] self) -> _DecodedRecords[Self, src]:
-        """Yield independent decoded alignments. Report a parse error and stop.
-        """
-        return _DecodedRecords(Pointer(to=self))
-
-
-@fieldwise_init
-struct _DecodedRecords[R: _DecodedReader, o: MutOrigin](
-    IterableOwned, Iterator
-):
-    comptime Element = DecodedAlignment
-    comptime IteratorOwnedType = Self
-    var src: Pointer[Self.R, Self.o]
-
-    def __iter__(var self) -> Self:
-        return self^
-
-    def __next__(mut self) raises StopIteration -> DecodedAlignment:
-        try:
-            var item = self.src[].next_decoded()
-            if item:
-                return item.take()
-        except err:
-            _report_diagnostic(err)
-        raise StopIteration()

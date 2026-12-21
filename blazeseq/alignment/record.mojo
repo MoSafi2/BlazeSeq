@@ -338,6 +338,14 @@ trait _EncodedAlignment(Alignment):
     def _metadata(ref[_] self) -> ref[self] _Layout:
         ...
 
+    def _cigar_stats(self) -> _CigarStats:
+        return self._metadata().stats
+
+    def _uses_cg(self) -> Bool:
+        # Only expanded BAM CIGARs point inside the auxiliary payload.
+        ref layout = self._metadata()
+        return layout.packed and layout.cigar.start > layout.tags.start
+
     def sequence_length(self) -> Int:
         """Count stored bases, returning zero for missing sequence."""
         return self._metadata().length
@@ -464,9 +472,7 @@ struct AlignmentView[o: ImmOrigin, h: ImmOrigin = o, encoding: Int = SAM](
 
     def to_record(self) -> AlignmentRecord:
         """Copy this row and referenced names into an independent owner."""
-        var record = AlignmentRecord()
-        record._replace(self)
-        return record^
+        return AlignmentRecord(self)
 
 
 struct AlignmentRecord(Movable, _EncodedAlignment):
@@ -524,9 +530,17 @@ struct AlignmentRecord(Movable, _EncodedAlignment):
             mate_id=-1,
         )
 
-    def _replace[
+    def __init__[
         o: ImmOrigin, h: ImmOrigin, e: Int
-    ](mut self, ref row: AlignmentView[o, h, e]):
+    ](out self, row: AlignmentView[o, h, e]):
+        """Copy an encoded alignment into independent storage."""
+        self = Self()
+        self.replace(row)
+
+    def replace[
+        o: ImmOrigin, h: ImmOrigin, e: Int
+    ](mut self, row: AlignmentView[o, h, e]):
+        """Copy an encoded alignment, reusing this record's storage."""
         self._data.clear()
         self._data.extend(row._data)
         var layout = row._layout
@@ -545,7 +559,11 @@ struct AlignmentRecord(Movable, _EncodedAlignment):
     ) -> AlignmentView[type_of(Span(self._data)).origin, encoding=OWNED]:
         """Borrow the retained row until replacement."""
         return AlignmentView[type_of(Span(self._data)).origin, encoding=OWNED](
-            Span(self._data), self._layout, Span(self._data)
+            # Auxiliary fields end at the encoded record boundary. Retained
+            # BAM reference names follow it and belong only to the dictionary.
+            Span(self._data)[: self._layout.tags.end],
+            self._layout,
+            Span(self._data),
         )
 
     def _metadata(ref[_] self) -> ref[self] _Layout:

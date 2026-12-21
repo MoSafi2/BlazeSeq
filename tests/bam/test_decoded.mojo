@@ -2,6 +2,8 @@
 
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 from blazeseq import (
+    AlignmentRecord,
+    AlignmentView,
     BamReader,
     SamReader,
     MemoryReader,
@@ -82,6 +84,49 @@ def check_missing(row: DecodedAlignment) raises:
         _ = row.phred(0)
 
 
+def check_conversions[
+    o: ImmOrigin, h: ImmOrigin, e: Int
+](row: AlignmentView[o, h, e]) raises:
+    var direct = DecodedAlignment(row)
+    check_pair(direct)
+    var retained = AlignmentRecord(row)
+    var expected = len(row._data)
+    if row.is_bam():
+        expected += (
+            row.reference_name().byte_length()
+            + row.mate_reference_name().byte_length()
+        )
+    var dst = AlignmentRecord()
+    for _ in range(5):
+        assert_equal(len(retained._data), expected)
+        assert_equal(len(retained.view()._data), len(row._data))
+        assert_equal(len(retained.raw_tags()), len(row.raw_tags()))
+        dst.replace(retained)
+        var copied = dst.view().to_record()
+        retained = copied^
+    var decoded = DecodedAlignment(retained)
+    dst.replace(row)
+    retained.replace(AlignmentRecord())
+    check_pair(decoded)
+    check_pair(DecodedAlignment(dst))
+    check_missing(DecodedAlignment(retained))
+
+
+def test_conversions() raises:
+    var bam = BamReader(ROOT + "reads.bam")
+    var sam = SamReader(ROOT + "reads.sam")
+    check_conversions(bam.next_view().value())
+    check_conversions(sam.next_view().value())
+    var missing = AlignmentRecord(bam.next_view().value())
+    check_missing(DecodedAlignment(missing))
+    var placed = AlignmentRecord(bam.next_view().value())
+    var copied = AlignmentRecord(placed)
+    assert_equal(len(copied._data), len(placed._data))
+    assert_equal(String(copied.reference_name()), "chr1")
+    assert_equal(String(copied.mate_reference_name()), "")
+    assert_equal(len(copied.raw_tags()), 0)
+
+
 def test_reuse_and_eof() raises:
     var row = DecodedAlignment()
     check_missing(row)
@@ -90,27 +135,27 @@ def test_reuse_and_eof() raises:
             ROOT + "reads.bam", backend=codec, capacity=1, workers=2
         )
         var sam = SamReader(ROOT + "reads.sam.gz", capacity=1)
-        assert_true(bam.read_decoded_into(row))
+        assert_true(bam.read_into(row))
         check_pair(row)
         var address = Int(
             row.tag("XY").value().as_array[DType.int16]().unsafe_ptr()
         )
-        assert_true(sam.read_decoded_into(row))
+        assert_true(sam.read_into(row))
         check_pair(row)
         assert_equal(
             Int(row.tag("XY").value().as_array[DType.int16]().unsafe_ptr()),
             address,
         )
-        assert_true(bam.read_decoded_into(row))
+        assert_true(bam.read_into(row))
         check_missing(row)
         assert_equal(String(row.qname()), "missing")
-        assert_true(sam.read_decoded_into(row))
+        assert_true(sam.read_into(row))
         check_missing(row)
-        assert_true(sam.read_decoded_into(row))
-        assert_true(not sam.read_decoded_into(row))
+        assert_true(sam.read_into(row))
+        assert_true(not sam.read_into(row))
         assert_equal(String(row.qname()), "placed")
-        assert_true(bam.read_decoded_into(row))
-        assert_true(not bam.read_decoded_into(row))
+        assert_true(bam.read_into(row))
+        assert_true(not bam.read_into(row))
         assert_equal(row.overlap_end().value(), 100)
         assert_equal(String(row.sequence()), "ACMGRSVTWYHKDBN")
         assert_equal(len(row.quality()), 0)
@@ -144,13 +189,13 @@ def test_parse_error_preserves_owner() raises:
     var row = retained()
     var bad = SamReader(MemoryReader("broken\t0\n"))
     with assert_raises():
-        _ = bad.read_decoded_into(row)
+        _ = bad.read_into(row)
     check_pair(row)
     var bam = BamReader(ROOT + "truncated.bam", capacity=1)
     _ = bam.next_view()
     _ = bam.next_view()
     with assert_raises():
-        _ = bam.read_decoded_into(row)
+        _ = bam.read_into(row)
     check_pair(row)
 
 
@@ -158,11 +203,26 @@ def test_indexed() raises:
     var r = BamReader(ROOT + "indexed.bam")
     var q = r.query("chr1", 0, 5)
     var row = DecodedAlignment()
-    assert_true(q.read_decoded_into(row))
+    assert_true(q.read_into(row))
     assert_equal(String(row.qname()), "one")
     var saved = q.next_decoded()
-    assert_true(not q.read_decoded_into(row))
+    assert_true(not q.read_into(row))
     assert_equal(String(row.qname()), "one")
+    var views = r.query("chr1", 0, 5)
+    for hit in views.views():
+        assert_equal(String(hit.qname()), "one")
+        break
+    assert_equal(String(views.next_view().value().qname()), "two")
+    var hits = r.query("chr1", 0, 5)
+    var encoded = AlignmentRecord()
+    assert_true(hits.read_into(encoded))
+    assert_equal(String(encoded.qname()), "one")
+    for hit in hits.records():
+        assert_equal(String(hit.qname()), "two")
+        row.replace(hit)
+    assert_equal(String(row.qname()), "two")
+    assert_true(not hits.read_into(encoded))
+    assert_equal(String(encoded.qname()), "one")
     var tail = r.query_unmapped()
     var n = 0
     for hit in tail.decoded_records():
@@ -175,7 +235,7 @@ def test_indexed() raises:
 def test_edge_records() raises:
     var bam = BamReader(ROOT + "edges.bam", capacity=1)
     var row = DecodedAlignment()
-    assert_true(bam.read_decoded_into(row))
+    assert_true(bam.read_into(row))
     assert_equal(String(row.qname()).byte_length(), 254)
     assert_equal(row.flags().bits, UInt16(3153))
     assert_equal(row.template_length(), -2147483648)
@@ -189,7 +249,7 @@ def test_edge_records() raises:
     assert_equal(
         row.tag("X0").value().as_array[DType.uint32]()[1], UInt32(4294967295)
     )
-    assert_true(bam.read_decoded_into(row))
+    assert_true(bam.read_into(row))
     assert_equal(String(row.qname()), "inline")
     assert_equal(row.flags().bits, UInt16(256))
     assert_equal(row.template_length(), 2147483647)
@@ -205,18 +265,26 @@ def test_edge_records() raises:
 def test_long_cigar() raises:
     var r = BamReader(ROOT + "long.bam", capacity=1)
     var row = DecodedAlignment()
-    assert_true(r.read_decoded_into(row))
+    assert_true(r.read_into(row))
     assert_equal(len(row.cigar()), 65536)
     assert_equal(row.cigar()[65535].kind, CigarKind.INSERTION)
     assert_equal(row.query_length(), 65536)
     assert_equal(row.reference_span(), 32768)
     assert_true(not row.tag("CG"))
+    var source = BamReader(ROOT + "long.bam", capacity=1)
+    var encoded = AlignmentRecord(source.next_view().value())
+    var copied = AlignmentRecord(encoded)
+    assert_equal(len(copied._data), len(encoded._data))
+    assert_true(Bool(copied.tag("CG")))
+    var decoded = DecodedAlignment(copied)
+    assert_equal(len(decoded.cigar()), 65536)
+    assert_true(not decoded.tag("CG"))
     var data = body()
     data.extend("CGBI".as_bytes())
     put(data, 1)
     put(data, 16)
     var ordinary = reader(data)
-    assert_true(ordinary.read_decoded_into(row))
+    assert_true(ordinary.read_into(row))
     assert_equal(row.tag("CG").value().as_array[DType.uint32]()[0], UInt32(16))
 
 
@@ -227,7 +295,7 @@ def test_multiple_arrays() raises:
         )
     )
     var row = DecodedAlignment()
-    assert_true(sam.read_decoded_into(row))
+    assert_true(sam.read_into(row))
     assert_equal(String(row.mate_reference_name()), "ref")
     assert_equal(String(row.sequence()), "GA")
     assert_equal(row.phred(0), Byte(93))

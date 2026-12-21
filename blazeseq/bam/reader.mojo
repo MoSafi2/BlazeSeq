@@ -8,7 +8,8 @@ from blazeseq.io import (
     FileReader,
 )
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
-from blazeseq.alignment.decoded import DecodedAlignment, _DecodedReader
+from blazeseq.alignment.decoded import DecodedAlignment
+from blazeseq.alignment.reader import _AlignmentReader
 from blazeseq.alignment import AlignmentView, AlignmentRecord, AlignmentHeader
 from blazeseq.alignment.fields import BAM, _le32
 from blazeseq.errors import ParseError, _report_diagnostic
@@ -18,7 +19,7 @@ from .index import BamRegion, BamIndex, _Interval, _Chunk, _merge
 from std.pathlib import Path
 
 
-struct BamReader[R: Reader = FileReader](_DecodedReader):
+struct BamReader[R: Reader = FileReader](_AlignmentReader):
     """Read BGZF-compressed BAM from a path or an injected compressed source."""
 
     var _buffer: BufferedReader[BgzfReader[Self.R]]
@@ -313,7 +314,7 @@ struct BamReader[R: Reader = FileReader](_DecodedReader):
         except e:
             raise ParseError(String(e), self._number + 1, 0, pos)
 
-    def read_decoded_into(
+    def read_into(
         mut self, mut record: DecodedAlignment
     ) raises ParseError -> Bool:
         """Replace the decoded owner on success. Preserve it on EOF or error."""
@@ -322,28 +323,18 @@ struct BamReader[R: Reader = FileReader](_DecodedReader):
             return True
         return False
 
-    def next_record(mut self) raises ParseError -> Optional[AlignmentRecord]:
-        """Return an independent alignment or None at clean EOF."""
-        if case .some(row) = self.next_view():
-            return row.to_record()
-        return None
-
     def read_into(
         mut self, mut record: AlignmentRecord
     ) raises ParseError -> Bool:
         """Preserve the previous record on EOF or error."""
         if case .some(row) = self.next_view():
-            record._replace(row)
+            record.replace(row)
             return True
         return False
 
     def views(mut self) -> _Views[Self.R, origin_of(self)]:
         """Iterate borrowed alignments. Report a parse error and stop."""
         return _Views(Pointer(to=self))
-
-    def records(mut self) -> _Records[Self.R, origin_of(self)]:
-        """Iterate owned alignments. Report a parse error and stop."""
-        return _Records(self.views())
 
 
 @fieldwise_init
@@ -388,20 +379,7 @@ struct _Enumerate[R: Reader, o: MutOrigin](Movable):
 
 
 @fieldwise_init
-struct _Records[R: Reader, o: MutOrigin](IterableOwned, Iterator):
-    comptime Element = AlignmentRecord
-    comptime IteratorOwnedType = Self
-    var cursor: _Views[Self.R, Self.o]
-
-    def __iter__(var self) -> Self:
-        return self^
-
-    def __next__(mut self) raises StopIteration -> AlignmentRecord:
-        return self.cursor.__next__().to_record()
-
-
-@fieldwise_init
-struct BamQuery[R: Reader, o: MutOrigin](_DecodedReader):
+struct BamQuery[R: Reader, o: MutOrigin](_AlignmentReader):
     """Borrow a BAM reader while traversing indexed chunks in file order."""
 
     var _src: Pointer[BamReader[Self.R], Self.o]
@@ -457,7 +435,7 @@ struct BamQuery[R: Reader, o: MutOrigin](_DecodedReader):
                 raise ParseError("Unexpected EOF within indexed chunk", 1, 0, 0)
         return None
 
-    def read_decoded_into(
+    def read_into(
         mut self, mut record: DecodedAlignment
     ) raises ParseError -> Bool:
         """Replace the decoded owner on success. Preserve it on EOF or error."""
@@ -466,11 +444,18 @@ struct BamQuery[R: Reader, o: MutOrigin](_DecodedReader):
             return True
         return False
 
-    def next_record(mut self) raises ParseError -> Optional[AlignmentRecord]:
-        """Copy the next matching alignment into independent storage."""
+    def read_into(
+        mut self, mut record: AlignmentRecord
+    ) raises ParseError -> Bool:
+        """Preserve the previous record on EOF or error."""
         if case .some(row) = self.next_view():
-            return row.to_record()
-        return None
+            record.replace(row)
+            return True
+        return False
+
+    def views(mut self) -> _QueryViews[Self.R, Self.o, origin_of(self)]:
+        """Borrow this cursor to iterate matching alignments."""
+        return _QueryViews(Pointer(to=self))
 
     def __iter__(var self) -> Self:
         return self^
@@ -488,3 +473,16 @@ struct BamQuery[R: Reader, o: MutOrigin](_DecodedReader):
         except err:
             _report_diagnostic(err)
         raise StopIteration()
+
+
+@fieldwise_init
+struct _QueryViews[R: Reader, reader: MutOrigin, cursor: MutOrigin](Movable):
+    var src: Pointer[BamQuery[Self.R, Self.reader], Self.cursor]
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(
+        mut self,
+    ) raises StopIteration -> type_of(self.src[].__next__()):
+        return self.src[].__next__()

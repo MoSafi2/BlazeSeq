@@ -1,14 +1,15 @@
 """Sequential SAM input over files, gzip paths and injected byte readers."""
 
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
-from blazeseq.alignment.decoded import DecodedAlignment, _DecodedReader
+from blazeseq.alignment.decoded import DecodedAlignment
+from blazeseq.alignment.reader import _AlignmentReader
 from blazeseq.alignment import AlignmentHeader, AlignmentRecord, AlignmentView
 from blazeseq.errors import ParseError, _report_diagnostic
 from blazeseq.io import Reader, FileReader, GzipReader, LineIterator
 from blazeseq.sam.scan import scan, add_header_line
 
 
-struct SamReader[R: Reader = GzipReader[FileReader]](_DecodedReader):
+struct SamReader[R: Reader = GzipReader[FileReader]](_AlignmentReader):
     """Use checked next_view() or next_record() for error-sensitive reads."""
 
     var _lines: LineIterator[Self.R]
@@ -101,7 +102,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](_DecodedReader):
         self._failed = False
         return None
 
-    def read_decoded_into(
+    def read_into(
         mut self, mut record: DecodedAlignment
     ) raises ParseError -> Bool:
         """Replace the decoded owner on success. Preserve it on EOF or error."""
@@ -110,28 +111,18 @@ struct SamReader[R: Reader = GzipReader[FileReader]](_DecodedReader):
             return True
         return False
 
-    def next_record(mut self) raises ParseError -> Optional[AlignmentRecord]:
-        """Return an independent alignment or None at clean EOF."""
-        if case .some(row) = self.next_view():
-            return row.to_record()
-        return None
-
     def read_into(
         mut self, mut record: AlignmentRecord
     ) raises ParseError -> Bool:
         """Preserve the previous record on EOF or error."""
         if case .some(row) = self.next_view():
-            record._replace(row)
+            record.replace(row)
             return True
         return False
 
     def views(mut self) -> _Views[Self.R, origin_of(self)]:
         """Iterate borrowed alignments. Report a parse error and stop."""
         return _Views(Pointer(to=self))
-
-    def records(mut self) -> _Records[Self.R, origin_of(self)]:
-        """Iterate owned alignments. Report a parse error and stop."""
-        return _Records(self.views())
 
 
 @fieldwise_init
@@ -171,16 +162,3 @@ struct _Enumerate[R: Reader, o: MutOrigin](Movable):
         var i = self.index
         self.index += 1
         return i, self.cursor.__next__()
-
-
-@fieldwise_init
-struct _Records[R: Reader, o: MutOrigin](IterableOwned, Iterator):
-    comptime Element = AlignmentRecord
-    comptime IteratorOwnedType = Self
-    var cursor: _Views[Self.R, Self.o]
-
-    def __iter__(var self) -> Self:
-        return self^
-
-    def __next__(mut self) raises StopIteration -> AlignmentRecord:
-        return self.cursor.__next__().to_record()
