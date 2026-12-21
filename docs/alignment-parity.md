@@ -13,13 +13,13 @@ specific cases. Full differential coverage is still open.
 | noodles source and operation | BlazeSeq | Evidence or remaining acceptance test |
 |---|---|---|
 | Both io/reader.rs, read_header and read_record | SamReader and BamReader, next_view, next_record, read_into | sam/test_reader, bam/test_reader, bam/test_boundaries. Test EOF separately from corruption and retain the previous owner on either outcome. |
-| SAM alignment/record.rs, core fields | AlignmentView and DecodedAlignment implement Alignment | bam/test_fields runs generic consumers over SAM, BAM, retained views and decoded owners. generic_decoded_stale checks invalidation on reuse. |
+| SAM alignment/record.rs, core fields | AlignmentView, AlignmentRecord and DecodedAlignment implement Alignment | bam/test_fields runs generic consumers over SAM, BAM, retained records and decoded owners. generic_decoded_stale checks invalidation on reuse. |
 | SAM alignment/record/flags.rs | AlignmentFlags, twelve named masks and predicates, contains, intersects, bitwise operations | sam/test_reader and bam/test_fields cover the standard bits. BlazeSeq retains reserved bits. |
 | SAM alignment/record/cigar.rs | CigarOperations, query_length, reference_span, decode_into | bam/test_cigar covers all nine operations, empty fields and logical long CIGARs. Compare long decoded lists with noodles. |
 | SAM alignment/record/sequence.rs and quality_scores.rs | Iteration and decode_into on sequence and quality | bam/test_fields covers retained and borrowed rows, missing fields, odd lengths, Phred limits and stored orientation. |
 | SAM alignment/record/data.rs | tags, tag, typed access and borrowed arrays | bam/test_tags covers native fields and decoded scalar, text, hex and array values for all seven array subtypes. |
 | SAM alignment/record_buf.rs and both io/reader.rs, read_record_buf and record_bufs | DecodedAlignment, read_into, next_decoded, decoded_records | bam/test_decoded covers ownership after reader destruction, storage reuse, EOF, failures, long CIGARs and indexed queries. Compile-failure tests check stale sequence and array borrows. |
-| SAM record/data/field/value/base_modifications.rs | **Missing** structured MM groups | Compare group order, strands, status, multiple codes, numeric IDs and delta expansion for both orientations. Reject malformed or out-of-range groups. |
+| SAM record/data/field/value/base_modifications.rs | Alignment.base_modifications and BaseModificationGroup | bam/test_modifications covers ordered MM groups, strands, skipped-base status, multiple codes, ChEBI IDs, reverse reads, missing and malformed tags and invalid positions. |
 | SAM header.rs and header/record | AlignmentHeader metadata, ordered collections, field lookup and byte access | bam/test_header and sam/test_reader cover dictionaries, version-dependent repeated keys, duplicate IDs, missing fields, ordered comments and invalid UTF-8. |
 | SAM header/programs.rs | program_roots and program_leaves | bam/test_header covers forward links, branching, leaf order, missing links and cycles. program_leaf_stale checks the list of borrowed records. |
 | Both io/reader/builder.rs and io/reader.rs | Paths and injected sources, checked reads and convenience loops | Compare plain, gzip and BGZF input where applicable. Review raw header access and source recovery separately. |
@@ -47,6 +47,18 @@ specific cases. Full differential coverage is still open.
 - Index metadata is optional. Missing counts remain unknown. Placed
   unmapped records contribute to a reference's unmapped count. The
   unplaced tail is counted separately.
+
+## MM compatibility
+
+- The noodles-sam 0.96.0 parser and BlazeSeq both return stored sequence indices
+  in tag order. For `C+mh?,0,1;`, the forward sequence `ACCCGT` gives
+  `[1, 3]` and its reverse complement `ACGGGT` gives `[4, 2]` with flag 0x10.
+- BlazeSeq follows the [SAM tags specification](https://samtools.github.io/hts-specs/SAMtags.pdf)
+  for wildcard `N` groups. The pinned noodles parser rejects `N+n,0;` on
+  `ACCCGT` because it looks for a literal N. BlazeSeq returns `[0]`.
+  BlazeSeq also matches lowercase sequence calls case-insensitively.
+- Only the standard MM tag is interpreted. ML probabilities, MN length
+  checks and legacy mixed-case tags are outside this group parser.
 
 ## Header compatibility
 

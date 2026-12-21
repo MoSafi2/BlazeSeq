@@ -99,6 +99,8 @@ from blazeseq.alignment import (
     AlignmentHeaderField,
     AlignmentReference,
     AlignmentFlags,
+    BaseModificationGroup,
+    ModificationStatus,
     CigarKind,
     CigarOp,
     AlignmentCigar,

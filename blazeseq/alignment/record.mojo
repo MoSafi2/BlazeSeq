@@ -1,5 +1,6 @@
 """Shared alignment operations and storage. Positions are zero based."""
 
+from .modifications import BaseModificationGroup, _parse_modifications
 from .tags import AlignmentTags, AlignmentTag, TagCollection
 from .fields import (
     AlignmentBytes,
@@ -161,6 +162,21 @@ trait Alignment:
     ]:
         """Look up a two-character auxiliary key."""
         return self.tags().get(name)
+
+    def base_modifications(
+        self,
+    ) raises -> Optional[List[BaseModificationGroup]]:
+        """Decode MM on demand. Missing tags return None, malformed groups raise.
+
+        Positions index the stored sequence. Groups own all returned data
+        and remain valid after reader advancement or owner replacement.
+        """
+        if case .some(field) = self.tag("MM"):
+            var text = String(field.as_string())
+            return _parse_modifications(
+                text.as_bytes(), self.sequence(), self.flags().is_reverse()
+            )
+        return None
 
     comptime Sequence[borrow: ImmOrigin]: AlignmentBytes
     """Borrowed sequence type."""

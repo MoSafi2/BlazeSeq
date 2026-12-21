@@ -209,6 +209,37 @@ Both readers borrow the original bytes. BAM supports constant-time length and in
 
 `tag.raw_value()` includes the array subtype and framing. `values.raw_bytes()` returns only the comma-separated SAM elements or little-endian BAM payload. Finish using tags, text and arrays before advancing the reader or replacing the owning record. A physical BAM `CG` tag remains accessible even when it supplies the logical CIGAR.
 
+## Read base modifications
+
+Call `row.base_modifications()` on a borrowed view, retained record or
+decoded alignment. A missing `MM` tag returns `None`. An empty `MM:Z:`
+returns an empty list. Invalid groups and positions raise on access.
+The returned groups own their data and survive reader advancement.
+
+```mojo
+from blazeseq import SamReader, MemoryReader
+
+def main() raises:
+    var reader = SamReader(MemoryReader(
+        "r\t20\t*\t0\t0\t*\t*\t0\t0\tACGGGT\t*\tMM:Z:C+mh?,0,1;\n"
+    ))
+    while case .some(row) = reader.next_view():
+        if case .some(groups) = row.base_modifications():
+            for group in groups:
+                print(group.codes, group.positions)
+```
+
+This prints `mh [4, 2]`. The reverse flag makes the parser count from
+the end of the stored sequence. Positions are zero-based indices into
+`row.sequence()` in the order reported by the tag.
+
+Each `BaseModificationGroup` has an ASCII `base`, a `reverse_strand` flag
+for the minus sign relative to the original read, and either a string of
+`codes` or a numeric `chebi_id`. The group sign does not change scan order.
+An `N` group counts every base. The `status` field distinguishes
+`ModificationStatus.UNSPECIFIED` (omitted), `IMPLICIT` (dot), and
+`UNKNOWN` (question mark). Read `ML` and `MN` separately with `row.tag()`.
+
 ## Inspect the header
 
 Both readers expose the header before the first alignment. Iterate over `reader.header().records()` for text records in input order. Each record yields its fields in storage order. Comments preserve tabs and have no fields.
