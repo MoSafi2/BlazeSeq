@@ -1,6 +1,8 @@
-"""Shared structural checks for SAM and BAM auxiliary fields."""
+"""Shared validation and borrowed access for SAM and BAM auxiliary fields."""
 
-from .fields import _valid_tag_name
+from std.memory import bitcast
+from std.os import abort
+from .fields import _valid_tag_name, _le32
 
 
 def _index(c: Byte) -> Int:
@@ -34,3 +36,384 @@ def _hex(data: Span[Byte, _]) raises:
     for ch in data:
         if not (48 <= ch <= 57 or 65 <= ch <= 70):
             raise Error("Invalid hex tag")
+
+
+def _width(kind: Byte) -> Int:
+    # Width of a validated BAM numeric code or character.
+    if kind == 99 or kind == 67 or kind == 65:
+        return 1
+    if kind == 115 or kind == 83:
+        return 2
+    if kind == 100:
+        return 8
+    if kind == 105 or kind == 73 or kind == 102:
+        return 4
+    return 0
+
+
+def _integer(kind: Byte, data: Span[Byte, _], packed: Bool) -> Int:
+    if packed:
+        if kind == 67:
+            return Int(data[0])
+        if kind == 99:
+            return Int(Int8(data[0]))
+        if kind == 115 or kind == 83:
+            var x = Int(data[0]) | (Int(data[1]) << 8)
+            return Int(Int16(x)) if kind == 115 else x
+        var x = _le32(data, 0)
+        return Int(Int32(x)) if kind == 105 else x
+    # The SAM scanner has already checked sign, digits and subtype range.
+    var n = 0
+    var neg = data[0] == 45
+    for b in data[Int(neg or data[0] == 43) :]:
+        n = n * 10 + Int(b) - 48
+    return -n if neg else n
+
+
+def _float32(data: Span[Byte, _], packed: Bool) -> Float32:
+    if packed:
+        return bitcast[DType.float32](UInt32(_le32(data, 0)))
+    # The checked SAM scan already accepted this exact token with atof.
+    try:
+        return Float32(atof(StringSpan(unsafe_from_utf8=data)))
+    except:
+        abort("Inconsistent validated SAM float")
+
+
+def _subtype[d: DType]() -> Byte:
+    comptime if d == DType.int8:
+        return 99
+    elif d == DType.uint8:
+        return 67
+    elif d == DType.int16:
+        return 115
+    elif d == DType.uint16:
+        return 83
+    elif d == DType.int32:
+        return 105
+    elif d == DType.uint32:
+        return 73
+    else:
+        comptime assert d == DType.float32, "Unsupported alignment array dtype"
+        return 102
+
+
+@fieldwise_init
+struct AlignmentArray[d: DType, o: ImmOrigin](ImplicitlyCopyable, Sized):
+    """Borrow a B array. BAM indexing is constant time. Iterate SAM once for linear traversal.
+
+    Parameters:
+        d: Element type matching the stored array subtype.
+        o: Lifetime of the backing alignment bytes.
+    """
+
+    var _data: Span[Byte, Self.o]
+    var _packed: Bool
+    var _count: Int
+
+    def __len__(self) -> Int:
+        """Return the number of elements.
+
+        Returns:
+            The element count, including zero for an empty array.
+        """
+        return self._count
+
+    def raw_bytes(self) -> Span[Byte, Self.o]:
+        """Borrow just the elements, as SAM text or little-endian BAM bytes.
+
+        Returns:
+            A span excluding the subtype, count and leading separator.
+        """
+        return self._data
+
+    def __iter__(self) -> _ArrayIter[Self.d, Self.o]:
+        """Decode one value per step without materializing the array.
+
+        Returns:
+            A forward iterator over typed scalar values.
+        """
+        return _ArrayIter[Self.d, Self.o](self, 0)
+
+    def _read(self, mut offset: Int) -> Scalar[Self.d]:
+        comptime code = _subtype[Self.d]()
+        var start = offset
+        if self._packed:
+            offset += _width(code)
+        else:
+            while offset < len(self._data) and self._data[offset] != 44:
+                offset += 1
+        var token = self._data[start:offset]
+        if not self._packed and offset < len(self._data):
+            offset += 1
+        comptime if Self.d == DType.float32:
+            return _float32(token, self._packed).cast[Self.d]()
+        else:
+            return Scalar[Self.d](_integer(code, token, self._packed))
+
+    def __getitem__(self, i: Int) raises -> Scalar[Self.d]:
+        """Read a zero-based element. Negative and past-end indices raise.
+
+        Args:
+            i: Zero-based element index.
+
+        Returns:
+            The decoded scalar at the requested position.
+
+        Raises:
+            If the index is outside the array.
+        """
+        if i < 0 or i >= self._count:
+            raise Error("Invalid alignment array index")
+        var offset = 0
+        if self._packed:
+            offset = i * _width(_subtype[Self.d]())
+        else:
+            for _ in range(i):
+                while self._data[offset] != 44:
+                    offset += 1
+                offset += 1
+        return self._read(offset)
+
+
+@fieldwise_init
+struct _ArrayIter[d: DType, o: ImmOrigin](Iterator):
+    comptime Element = Scalar[Self.d]
+    var array: AlignmentArray[Self.d, Self.o]
+    var offset: Int
+
+    def __next__(mut self) raises StopIteration -> Self.Element:
+        if self.offset >= len(self.array._data):
+            raise StopIteration()
+        return self.array._read(self.offset)
+
+
+@fieldwise_init
+struct AlignmentTag[o: ImmOrigin](ImplicitlyCopyable):
+    """One validated native tag borrowed from an alignment.
+
+    Parameters:
+        o: Lifetime of the backing alignment bytes.
+    """
+
+    var _name: Span[Byte, Self.o]
+    var _kind: Span[Byte, Self.o]
+    var _value: Span[Byte, Self.o]
+    var _packed: Bool
+
+    def name(self) -> StringSpan[origin=Self.o]:
+        """Return the two-character, case-sensitive tag name.
+
+        Returns:
+            A borrowed two-byte name.
+        """
+        return StringSpan(unsafe_from_utf8=self._name)
+
+    def kind(self) -> StringSpan[origin=Self.o]:
+        """Return the native type code, preserving BAM integer widths.
+
+        Returns:
+            A borrowed one-byte type code.
+        """
+        return StringSpan(unsafe_from_utf8=self._kind)
+
+    def raw_value(self) -> Span[Byte, Self.o]:
+        """Borrow the native value including array metadata, without trailing NUL.
+
+        Returns:
+            The payload in the original text or binary encoding.
+        """
+        return self._value
+
+    def as_int(self) raises -> Int:
+        """Read an integer, including unsigned BAM values through 4294967295.
+
+        Returns:
+            The sign- or zero-extended value.
+
+        Raises:
+            If the tag has a non-integer type.
+        """
+        var k = self._kind[0]
+        if (
+            k != 99
+            and k != 67
+            and k != 115
+            and k != 83
+            and k != 105
+            and k != 73
+        ):
+            raise Error("Expected integer tag")
+        return _integer(k, self._value, self._packed)
+
+    def as_float(self) raises -> Float64:
+        """Read an f value or the BAM double extension d.
+
+        Returns:
+            The stored precision widened to Float64.
+
+        Raises:
+            If the tag is neither f nor d.
+        """
+        if self._kind[0] == 100:
+            var bits = UInt64(_le32(self._value, 0)) | (
+                UInt64(_le32(self._value, 4)) << 32
+            )
+            return bitcast[DType.float64](bits)
+        if self._kind[0] != 102:
+            raise Error("Expected floating-point tag")
+        return Float64(_float32(self._value, self._packed))
+
+    def as_char(self) raises -> Byte:
+        """Read the ASCII byte of an A tag.
+
+        Returns:
+            The original character code.
+
+        Raises:
+            If the tag type differs from A.
+        """
+        if self._kind[0] != 65:
+            raise Error("Expected character tag")
+        return self._value[0]
+
+    def as_string(self) raises -> StringSpan[origin=Self.o]:
+        """Borrow the UTF-8 text of a Z tag, preserving spaces.
+
+        Returns:
+            A text span without the BAM terminator.
+
+        Raises:
+            If the type differs from Z or the value is invalid UTF-8.
+        """
+        if self._kind[0] != 90:
+            raise Error("Expected string tag")
+        return StringSpan(from_utf8=self._value)
+
+    def as_hex(self) raises -> StringSpan[origin=Self.o]:
+        """Borrow the validated hex digits of an H tag.
+
+        Returns:
+            The original hexadecimal text.
+
+        Raises:
+            If the tag type differs from H.
+        """
+        if self._kind[0] != 72:
+            raise Error("Expected hex tag")
+        return StringSpan(unsafe_from_utf8=self._value)
+
+    def subtype(self) raises -> StringSpan[origin=Self.o]:
+        """Return the B array element code c, C, s, S, i, I or f.
+
+        Returns:
+            A one-byte subtype span.
+
+        Raises:
+            If the tag type differs from B.
+        """
+        if self._kind[0] != 66:
+            raise Error("Expected array tag")
+        return StringSpan(unsafe_from_utf8=self._value[:1])
+
+    def as_array[d: DType](self) raises -> AlignmentArray[d, Self.o]:
+        """Borrow a typed B array. The requested dtype must match the stored subtype.
+
+        Parameters:
+            d: Element type matching the stored array subtype.
+
+        Returns:
+            An array view sharing the tag's storage.
+
+        Raises:
+            If the tag is not a B array of the requested type.
+        """
+        if self._kind[0] != 66:
+            raise Error("Expected array tag")
+        if self._value[0] != _subtype[d]():
+            raise Error("Wrong alignment array dtype")
+        if self._packed:
+            return AlignmentArray[d, Self.o](
+                self._value[5:], True, _le32(self._value, 1)
+            )
+        var count = 0
+        for c in self._value:
+            count += Int(c == 44)
+        return AlignmentArray[d, Self.o](
+            self._value[min(2, len(self._value)) :], False, count
+        )
+
+
+@fieldwise_init
+struct AlignmentTags[o: ImmOrigin](ImplicitlyCopyable):
+    """Ordered access to native auxiliary fields without an index or copies.
+
+    Parameters:
+        o: Lifetime of the backing alignment bytes.
+    """
+
+    var _data: Span[Byte, Self.o]
+    var _packed: Bool
+
+    def __iter__(self) -> _TagIter[Self.o]:
+        """Visit every stored tag, including a physical BAM CG tag.
+
+        Returns:
+            An iterator over fields in record order.
+        """
+        return _TagIter(self._data, self._packed, 0)
+
+    def get(self, name: StringSpan) raises -> Optional[AlignmentTag[Self.o]]:
+        """Look up a valid two-byte name, returning None if absent.
+
+        Args:
+            name: Case-sensitive two-character tag name.
+
+        Returns:
+            The matching field or None when absent.
+
+        Raises:
+            If the name fails the SAM tag naming rules.
+        """
+        var key = name.as_bytes()
+        if len(key) != 2 or not _valid_tag_name(key[0], key[1]):
+            raise Error("Invalid alignment tag name")
+        for field in self:
+            if field._name[0] == key[0] and field._name[1] == key[1]:
+                return field
+        return None
+
+
+@fieldwise_init
+struct _TagIter[o: ImmOrigin](Iterator):
+    comptime Element = AlignmentTag[Self.o]
+    var data: Span[Byte, Self.o]
+    var packed: Bool
+    var offset: Int
+
+    def __next__(mut self) raises StopIteration -> Self.Element:
+        var d = self.data
+        var i = self.offset
+        if i >= len(d):
+            raise StopIteration()
+        # The reader validated every boundary before publishing the row.
+        var k = i + (2 if self.packed else 3)
+        var start = i + (3 if self.packed else 5)
+        var end = start
+        if not self.packed:
+            while end < len(d) and d[end] != 9:
+                end += 1
+            self.offset = end + 1
+        elif d[k] == 90 or d[k] == 72:
+            while d[end] != 0:
+                end += 1
+            self.offset = end + 1
+        else:
+            if d[k] == 66:
+                end += 5 + _le32(d, start + 1) * _width(d[start])
+            else:
+                end += _width(d[k])
+            self.offset = end
+        return Self.Element(
+            d[i : i + 2], d[k : k + 1], d[start:end], self.packed
+        )

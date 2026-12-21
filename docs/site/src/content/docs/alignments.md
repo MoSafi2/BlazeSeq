@@ -20,6 +20,41 @@ Positions are zero-based. Unavailable positions and MAPQ return `None`. Sequence
 
 Use the checked loop above to propagate parse failures. The convenience `views()` and `records()` loops report errors and stop. Borrowed rows and their fields expire on advancement. Keep a row with `row.to_record()` or `reader.next_record()`, and call `record.view()` to access its fields. For repeated reads into the same allocation, pass an `AlignmentRecord` to `reader.read_into(record)`.
 
+## Read auxiliary tags
+
+Use `row.tag("NM")` for a single lookup. Names are case-sensitive. A missing tag returns `None`. Invalid names and mismatched accessors raise errors. The same calls work on a BAM row and on `record.view()`.
+
+```mojo
+from blazeseq import SamReader
+
+def main() raises:
+    var reader = SamReader("reads.sam")
+    while case .some(row) = reader.next_view():
+        if case .some(nm) = row.tag("NM"):
+            print(nm.as_int())
+        if case .some(xy) = row.tag("XY"):
+            var values = xy.as_array[DType.int16]()
+            for value in values:
+                print(value)
+```
+
+Lookup scans from the first tag. For several fields, use `for tag in row.tags()` to visit them once in storage order. Inspect `tag.name()` and `tag.kind()` to identify the name and native type. For example, samtools may encode SAM `NM:i:1` as BAM type `C`. Both support `as_int()`.
+
+| Type | Accessor | Result |
+| --- | --- | --- |
+| `i` and BAM `c C s S I` | `as_int()` | `Int` including unsigned values through 4294967295 |
+| `f` and BAM `d` | `as_float()` | `Float64` with single precision for `f` |
+| `A` | `as_char()` | ASCII byte |
+| `Z` | `as_string()` | Borrowed UTF-8 text |
+| `H` | `as_hex()` | Borrowed hex digits |
+| `B` | `as_array[dtype]()` | Borrowed array with the exact element type |
+
+For arrays, `tag.subtype()` returns `c`, `C`, `s`, `S`, `i`, `I`, or `f`. These map to `DType.int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, and `float32` respectively.
+
+Both readers borrow the original bytes. BAM supports constant-time length and indexing, including unaligned data. Opening a SAM array counts delimiters once for `len(values)`. Each indexed read scans from the beginning, so use a loop for linear traversal. Negative and past-end indices raise. Empty arrays have length zero.
+
+`tag.raw_value()` includes the array subtype and framing. `values.raw_bytes()` returns only the comma-separated SAM elements or little-endian BAM payload. Finish using tags, text and arrays before advancing the reader or replacing the owning record. A physical BAM `CG` tag remains accessible even when it supplies the logical CIGAR.
+
 ## References and validation
 
 With an `@SQ` dictionary, every named SAM reference and mate must match a declared `SN`. The reader resolves `=` to the current reference. Unknown names raise a parse error. The reader preserves FLAG bits, including on placed unmapped reads.

@@ -155,6 +155,7 @@ def test_tags() raises:
     var r = SamReader(MemoryReader(text), capacity=5)
     var row = r.next_view().value()
     assert_equal(len(row.raw_tags()), 6 + 70 * 7)
+    assert_equal(row.tag("g9").value().as_int(), 1)
 
 
 def test_dictionary_policy() raises:

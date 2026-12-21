@@ -94,6 +94,9 @@ from blazeseq.alignment import (
     Alignment,
     AlignmentHeader,
     AlignmentFlags,
+    AlignmentTag,
+    AlignmentTags,
+    AlignmentArray,
     AlignmentView,
     AlignmentRecord,
 )

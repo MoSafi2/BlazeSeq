@@ -1,5 +1,6 @@
 """Shared alignment operations and storage. Positions are zero based."""
 
+from .tags import AlignmentTags, AlignmentTag
 from .fields import (
     AlignmentBytes,
     AlignmentSequence,
@@ -236,6 +237,28 @@ struct AlignmentView[o: ImmOrigin, h: ImmOrigin = o, encoding: Int = SAM](
     def is_bam(self) -> Bool:
         """Return whether the backing record uses BAM encoding."""
         return self._layout.packed
+
+    def tags(self) -> AlignmentTags[Self.o]:
+        """Borrow auxiliary fields in their original order.
+
+        Returns:
+            An iterable view over the original SAM or BAM fields.
+        """
+        return AlignmentTags(self.raw_tags(), self.is_bam())
+
+    def tag(self, name: StringSpan) raises -> Optional[AlignmentTag[Self.o]]:
+        """Find a two-character tag or return None.
+
+        Args:
+            name: Case-sensitive two-character tag name.
+
+        Returns:
+            The matching field or None when absent.
+
+        Raises:
+            If the name fails the SAM tag naming rules.
+        """
+        return self.tags().get(name)
 
     def raw_tags(self) -> Span[Byte, Self.o]:
         """Native BAM auxiliary bytes or tab-delimited SAM tags."""

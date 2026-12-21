@@ -1,7 +1,7 @@
 """Checked BAM core and variable-field boundaries over a complete record."""
 
 from blazeseq.alignment.fields import _le32
-from blazeseq.alignment.tags import _TagNames, _hex
+from blazeseq.alignment.tags import _TagNames, _hex, _width
 from blazeseq.alignment.record import _Slice, _Layout, AlignmentFlags
 from blazeseq.alignment import AlignmentHeader
 
@@ -61,16 +61,10 @@ def _check_aux(
                         "Expected nonempty CG:B,I for BAM CIGAR placeholder"
                     )
                 actual = _Slice(i, i + 4 * count)
-        if kind == 99 or kind == 67 or (kind == 65 and not array):
-            i += count
-        elif kind == 115 or kind == 83:
-            i += 2 * count
-        elif kind == 105 or kind == 73 or kind == 102:
-            i += 4 * count
-        elif kind == 100 and not array:
-            i += 8 * count
-        else:
+        var width = _width(kind)
+        if width == 0 or (array and (kind == 65 or kind == 100)):
             raise Error("Invalid BAM tag type")
+        i += width * count
         if i > len(d):
             raise Error("Truncated BAM tag payload")
     return actual
