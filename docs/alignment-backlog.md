@@ -29,3 +29,19 @@ result lifetime after reader advancement or owner reuse. Preserve missing
 versus empty tags, wildcard N, case-insensitive sequence matching and rejection
 of signed deltas. Compare with [the pinned noodles behavior](alignment-parity.md#mm-compatibility)
 and document intentional differences.
+
+## Phase 1 follow-ups
+
+- [ ] **R1 — Standalone MM parser.** Accept MM text, sequence and read
+  orientation independently of a record. Share parsing and error handling
+  with `Alignment.base_modifications()`.
+- [ ] **R2 — Legacy modification tags.** Support `Mm` and `Ml`. Document and
+  test how to handle records containing both legacy and standard spellings.
+- [ ] **R3 — MN validation.** Check the sequence length recorded in `MN`
+  against stored SEQ. Cover absent, matching, mismatched and malformed tags.
+- [ ] **R4 — Per-position modification iterator.** Expose calls by stored
+  sequence position. Define ordering for reverse reads, multiple codes and
+  groups that report calls at the same position.
+- [ ] **R5 — Raw headers and reader recovery.** Review access to original
+  header bytes and recovery of the underlying input source. Account for
+  buffered read-ahead and compression when documenting the source position.
