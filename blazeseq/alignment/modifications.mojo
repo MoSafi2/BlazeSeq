@@ -3,121 +3,300 @@
 from .fields import AlignmentBytes, _letter
 
 
-@fieldwise_init
-struct ModificationStatus(Equatable, ImplicitlyCopyable):
-    """How the MM group describes skipped bases."""
+enum FundamentalBase(Equatable, TrivialRegisterPassable):
+    """Original MM base, preserved even when U and T match the same sequence."""
 
-    var _marker: Byte
+    case A
+    case C
+    case G
+    case T
+    case U
+    case N
 
-    comptime UNSPECIFIED = Self(0)
+    def _target(self, reverse: Bool) -> Byte:
+        # Match in the stored orientation. BAM has no distinct U encoding.
+        match self:
+            case .A:
+                return 84 if reverse else 65
+            case .C:
+                return 71 if reverse else 67
+            case .G:
+                return 67 if reverse else 71
+            case .T:
+                return 65 if reverse else 84
+            case .U:
+                return 65 if reverse else 84
+            case .N:
+                return 78
+
+
+enum ModificationStrand(Equatable, TrivialRegisterPassable):
+    """Strand relative to the original sequenced strand."""
+
+    case plus
+    case minus
+
+
+enum ModificationStatus(Equatable, TrivialRegisterPassable):
+    """Original MM marker describing skipped bases."""
+
+    case omitted
     """No marker. Skipped bases have low modification probability."""
-    comptime IMPLICIT = Self(46)
+    case implicit
     """Explicit dot marker, with the same meaning as omission."""
-    comptime UNKNOWN = Self(63)
+    case unknown
     """Question mark. No information is available for skipped bases."""
 
-    def __eq__(self, other: Self) -> Bool:
-        """Compare the original markers."""
-        return self._marker == other._marker
+
+struct ModificationLetters(Copyable):
+    """One or more ordered ASCII modification letters, preserving case."""
+
+    var _text: String
+
+    def __init__(out self, text: StringSpan) raises:
+        """Own the supplied letters, rejecting empty or nonalphabetic input."""
+        if not text.byte_length():
+            raise Error("Empty modification codes")
+        for b in text.as_bytes():
+            if not _letter(b):
+                raise Error("Invalid modification letter")
+        self._text = String(text)
+
+    def text(self) -> StringSpan[origin=type_of(self._text.as_bytes()).origin]:
+        """Borrow all letters in tag order, including duplicates."""
+        return StringSpan(unsafe_from_utf8=self._text.as_bytes())
+
+
+union ModificationCodes(Copyable):
+    """A group contains either letter codes or a single numeric identifier."""
+
+    case letters(ModificationLetters)
+    case chebi(UInt32)
+
+    def __init__(out self, letters: StringSpan) raises:
+        """Construct the letter alternative from nonempty ASCII letters."""
+        self = Self.letters(ModificationLetters(letters))
 
 
 @fieldwise_init
 struct BaseModificationGroup(Copyable):
     """One owned MM group in the original order of the tag."""
 
-    var base: Byte
-    """ASCII fundamental base in the original sequencing orientation."""
-    var reverse_strand: Bool
-    """True for a minus sign relative to the original sequenced strand."""
-    var codes: String
-    """Ordered modification letters, empty for a ChEBI identifier."""
-    var chebi_id: Optional[UInt32]
-    """Numeric ChEBI identifier when no letter codes were given."""
+    var base: FundamentalBase
+    """Fundamental base in the original sequencing orientation."""
+    var strand: ModificationStrand
+    """The group's sign, independent of the alignment's reverse flag."""
     var status: ModificationStatus
     """Original skipped-base marker."""
+    var codes: ModificationCodes
+    """Ordered modification letters or a single ChEBI ID."""
     var positions: List[Int]
     """Zero-based indices into stored SEQ, descending for reverse reads."""
 
 
-def _number(data: Span[Byte, _], mut i: Int, limit: Int) raises -> Int:
-    var start = i
-    var value = 0
-    while i < len(data) and 48 <= data[i] <= 57:
-        var digit = Int(data[i]) - 48
-        if value > limit // 10 or (value == limit // 10 and digit > limit % 10):
-            raise Error("MM number out of range")
-        value = value * 10 + digit
-        i += 1
-    if i == start:
-        raise Error("Expected decimal MM number")
-    return value
+enum ModificationErrorKind(Equatable, TrivialRegisterPassable):
+    """Machine-readable reason why an MM value could not be decoded."""
+
+    case tag_access
+    case invalid_tag_type
+    case invalid_base
+    case invalid_strand
+    case invalid_codes
+    case invalid_status
+    case invalid_delta
+    case numeric_overflow
+    case invalid_terminator
+    case missing_sequence
+    case position_out_of_range
+
+    def _message(self) -> StaticString:
+        match self:
+            case .tag_access:
+                return "could not read auxiliary tags"
+            case .invalid_tag_type:
+                return "expected a Z tag"
+            case .invalid_base:
+                return "invalid fundamental base"
+            case .invalid_strand:
+                return "expected + or -"
+            case .invalid_codes:
+                return "expected letters or a single ChEBI ID"
+            case .invalid_status:
+                return "invalid skipped-base marker"
+            case .invalid_delta:
+                return "expected an unsigned decimal delta"
+            case .numeric_overflow:
+                return "number exceeds its representable range"
+            case .invalid_terminator:
+                return "expected group terminator ';'"
+            case .missing_sequence:
+                return "positions require a sequence"
+            case .position_out_of_range:
+                return "position exceeds available sequence bases"
 
 
-def _target(base: Byte, reverse: Bool) raises -> Byte:
-    if base == 65:  # A
-        return 84 if reverse else base
-    if base == 67:  # C
-        return 71 if reverse else base
-    if base == 71:  # G
-        return 67 if reverse else base
-    if base == 84 or base == 85:  # T or U
-        return 65 if reverse else base
-    if base == 78:  # N matches every position.
-        return base
-    raise Error("Invalid MM fundamental base")
+@fieldwise_init
+struct ModificationError(Writable):
+    """An MM failure. Tag-level errors have no group or byte location."""
+
+    var kind: ModificationErrorKind
+    """Category of failure."""
+    var group_index: Optional[Int]
+    """Zero-based group in tag order, when known."""
+    var byte_offset: Optional[Int]
+    """Zero-based byte in the MM value, or its length for unexpected EOF."""
+
+    def write_to[W: Writer](self, mut writer: W):
+        """Format diagnostics only when requested."""
+        writer.write("MM")
+        if case .some(group) = self.group_index:
+            writer.write(" group ", group)
+        if case .some(offset) = self.byte_offset:
+            writer.write(" byte ", offset)
+        writer.write(" ", self.kind._message())
 
 
-def _parse_modifications[
-    S: AlignmentBytes
-](data: Span[Byte, _], sequence: S, reverse: Bool) raises -> List[
-    BaseModificationGroup
-]:
-    var groups = List[BaseModificationGroup]()
-    var i = 0
-    while i < len(data):
-        var base = data[i]
-        var target = _target(base, reverse)
-        i += 1
-        if i == len(data) or (data[i] != 43 and data[i] != 45):
-            raise Error("Expected MM strand sign")
-        var minus = data[i] == 45
-        i += 1
-        var start = i
-        while i < len(data) and _letter(data[i]):
-            i += 1
-        var codes = String(unsafe_from_utf8=data[start:i])
-        var chebi = Optional[UInt32]()
-        if start == i:
-            chebi = UInt32(_number(data, i, 4294967295))
-        var status = ModificationStatus.UNSPECIFIED
-        if i < len(data) and (data[i] == 46 or data[i] == 63):
-            status = ModificationStatus(data[i])
-            i += 1
+@fieldwise_init
+struct _MMParser[o: ImmOrigin](Movable):
+    var data: Span[Byte, Self.o]
+    var offset: Int
+    var group: Int
 
-        # Deltas count matching bases in instrument order. The group's
-        # strand sign does not change the direction of the scan.
+    def _error(self, kind: ModificationErrorKind) -> ModificationError:
+        return ModificationError(kind, self.group, self.offset)
+
+    def _take(mut self, byte: Byte) -> Bool:
+        if self.offset == len(self.data) or self.data[self.offset] != byte:
+            return False
+        self.offset += 1
+        return True
+
+    def _base(mut self) raises ModificationError -> FundamentalBase:
+        var b = self.data[self.offset]
+        self.offset += 1
+        match b:
+            case 65:
+                return .A
+            case 67:
+                return .C
+            case 71:
+                return .G
+            case 84:
+                return .T
+            case 85:
+                return .U
+            case 78:
+                return .N
+            case _:
+                raise ModificationError(
+                    .invalid_base, self.group, self.offset - 1
+                )
+
+    def _number(
+        mut self, limit: Int, missing: ModificationErrorKind
+    ) raises ModificationError -> Int:
+        var start = self.offset
+        var value = 0
+        while (
+            self.offset < len(self.data) and 48 <= self.data[self.offset] <= 57
+        ):
+            var digit = Int(self.data[self.offset]) - 48
+            if value > (limit - digit) // 10:
+                raise self._error(.numeric_overflow)
+            value = value * 10 + digit
+            self.offset += 1
+        if start == self.offset:
+            raise self._error(missing)
+        return value
+
+    def _codes(mut self) raises ModificationError -> ModificationCodes:
+        var start = self.offset
+        while self.offset < len(self.data) and _letter(self.data[self.offset]):
+            self.offset += 1
+        if start == self.offset:
+            var id = self._number(4294967295, .invalid_codes)
+            if self.offset < len(self.data) and _letter(self.data[self.offset]):
+                raise self._error(.invalid_codes)
+            return .chebi(UInt32(id))
+        if self.offset < len(self.data) and 48 <= self.data[self.offset] <= 57:
+            raise self._error(.invalid_codes)
+        try:
+            return ModificationCodes(
+                StringSpan(unsafe_from_utf8=self.data[start : self.offset])
+            )
+        except:
+            raise ModificationError(.invalid_codes, self.group, start)
+
+    def _positions[
+        S: AlignmentBytes
+    ](
+        mut self, sequence: S, reverse: Bool, target: Byte
+    ) raises ModificationError -> List[Int]:
+        # Each delta continues the previous scan in instrument order.
+        # Only FLAG 0x10 controls the direction, never the group sign.
         var positions = List[Int]()
         var cursor = 0
-        while i < len(data) and data[i] == 44:
-            i += 1
-            var skip = _number(data, i, len(sequence))
+        while self._take(44):  # comma
+            var start = self.offset
+            var skip = self._number(Int.max, .invalid_delta)
+            if not len(sequence):
+                raise ModificationError(.missing_sequence, self.group, start)
             while True:
                 if cursor == len(sequence):
-                    raise Error("MM position outside sequence")
+                    raise ModificationError(
+                        .position_out_of_range, self.group, start
+                    )
                 var pos = len(sequence) - 1 - cursor if reverse else cursor
                 cursor += 1
-                if target != 78 and (sequence[pos] & 0xDF) != target:
-                    continue
+                if target != 78:  # N matches every position.
+                    var b = sequence._byte_at(pos) & 0xDF
+                    if b != target and not (b == 85 and target == 84):
+                        continue
                 if skip == 0:
                     positions.append(pos)
                     break
                 skip -= 1
-        if i == len(data) or data[i] != 59:
-            raise Error("Expected MM group terminator")
-        i += 1
-        groups.append(
-            BaseModificationGroup(
-                base, minus, codes^, chebi, status, positions^
-            )
+        return positions^
+
+    def next_group[
+        S: AlignmentBytes
+    ](
+        mut self, sequence: S, reverse: Bool
+    ) raises ModificationError -> Optional[BaseModificationGroup]:
+        if self.offset == len(self.data):
+            return None
+        var base = self._base()
+        var strand = ModificationStrand.plus
+        if self._take(45):
+            strand = .minus
+        elif not self._take(43):
+            raise self._error(.invalid_strand)
+        var codes = self._codes()
+        var status = ModificationStatus.omitted
+        if self._take(46):
+            status = .implicit
+        elif self._take(63):
+            status = .unknown
+        if self.offset < len(self.data) and (
+            self.data[self.offset] == 46 or self.data[self.offset] == 63
+        ):
+            raise self._error(.invalid_status)
+        var positions = self._positions(
+            sequence, reverse, base._target(reverse)
         )
+        if not self._take(59):
+            raise self._error(.invalid_terminator)
+        self.group += 1
+        return BaseModificationGroup(base, strand, status, codes^, positions^)
+
+
+def _parse_modifications[
+    S: AlignmentBytes
+](
+    data: Span[Byte, _], sequence: S, reverse: Bool
+) raises ModificationError -> List[BaseModificationGroup]:
+    var parser = _MMParser(data, 0, 0)
+    var groups = List[BaseModificationGroup]()
+    while case .some(var group) = parser.next_group(sequence, reverse):
+        groups.append(group^)
     return groups^

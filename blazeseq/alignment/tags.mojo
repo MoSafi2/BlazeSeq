@@ -215,6 +215,14 @@ trait TagValue(Deinitable, ImplicitlyCopyable):
     def subtype(self) raises -> Self.Text:
         ...
 
+    def _with_z_bytes[
+        T: Movable, E: Movable & Deinitable
+    ](
+        self, consume: Some[def(Span[Byte, _]) raises E -> T], var wrong_type: E
+    ) raises E -> T:
+        """Borrow the Z payload for a parser with its own error type."""
+        ...
+
     def as_string(self) raises -> Self.Text:
         ...
 
@@ -348,6 +356,15 @@ struct AlignmentTag[o: ImmOrigin](TagValue):
         if self._kind[0] != 65:
             raise Error("Expected character tag")
         return self._value[0]
+
+    def _with_z_bytes[
+        T: Movable, E: Movable & Deinitable
+    ](
+        self, consume: Some[def(Span[Byte, _]) raises E -> T], var wrong_type: E
+    ) raises E -> T:
+        if self._kind[0] != 90:
+            raise wrong_type^
+        return consume(self._value)
 
     def as_string(self) raises -> StringSpan[origin=Self.o]:
         """Borrow the UTF-8 text of a Z tag, preserving spaces.

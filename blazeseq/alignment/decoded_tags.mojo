@@ -168,6 +168,16 @@ struct DecodedTag[o: ImmOrigin](TagValue):
             raise Error("Expected character tag")
         return Byte(self._entry.value)
 
+    def _with_z_bytes[
+        T: Movable, E: Movable & Deinitable
+    ](
+        self, consume: Some[def(Span[Byte, _]) raises E -> T], var wrong_type: E
+    ) raises E -> T:
+        if self._code() != 90:
+            raise wrong_type^
+        var i = self._entry.value
+        return consume(Span(self._store[].text)[i : i + self._entry.length])
+
     def as_string(
         self,
     ) raises -> StringSpan[origin=type_of(Span(self._store[].text)).origin]:

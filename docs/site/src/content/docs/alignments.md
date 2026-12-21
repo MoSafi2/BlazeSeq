@@ -263,19 +263,44 @@ def main() raises:
     while case .some(row) = reader.next_view():
         if case .some(groups) = row.base_modifications():
             for group in groups:
-                print(group.codes, group.positions)
+                match group.codes:
+                    case .letters(ref letters):
+                        print(letters.text(), group.positions)
+                    case .chebi(id):
+                        print(id, group.positions)
 ```
 
 This prints `mh [4, 2]`. The reverse flag makes the parser count from
 the end of the stored sequence. Positions are zero-based indices into
 `row.sequence()` in the order reported by the tag.
 
-Each `BaseModificationGroup` has an ASCII `base`, a `reverse_strand` flag
-for the minus sign relative to the original read, and either a string of
-`codes` or a numeric `chebi_id`. The group sign does not change scan order.
-An `N` group counts every base. The `status` field distinguishes
-`ModificationStatus.UNSPECIFIED` (omitted), `IMPLICIT` (dot), and
-`UNKNOWN` (question mark). Read `ML` and `MN` separately with `row.tag()`.
+The parser borrows the tag bytes, decodes groups one at a time internally
+and returns the complete list. An error in any group fails the call.
+
+| `BaseModificationGroup` field | Meaning |
+| --- | --- |
+| `base` | `FundamentalBase` preserves the MM letter, including `.U` and `.N`. |
+| `strand` | `ModificationStrand.plus` or `.minus` relative to the original read. The sign does not change scan order. |
+| `status` | `ModificationStatus.omitted` and `.implicit` (dot) indicate low probability at skipped bases. `.unknown` (question mark) leaves their status unspecified. |
+| `codes` | `ModificationCodes.letters` contains nonempty, ordered ASCII letters. `.chebi` contains one `UInt32` identifier. |
+| `positions` | Owned `List[Int]` of stored sequence indices. An empty list is valid. |
+
+Use `strand` in place of `reverse_strand` and match `codes` in place of the
+former string and optional `chebi_id` pair. Construct letter codes with
+`ModificationCodes("mh")` and numeric codes with `ModificationCodes.chebi(76792)`.
+
+Sequence matching ignores case and treats U and T as equivalent. N counts
+every position. Modification letters retain their original case and order,
+including duplicates. Deltas allow leading zeros and reject signs.
+Missing SEQ permits groups without positions.
+
+Catch `ModificationError` directly around `base_modifications()` to inspect
+`kind`, `group_index` and `byte_offset`. Both indices start at zero. The
+offset starts after `MM:Z:`. An invalid position points to the first digit
+of its delta, overflow points to the offending digit and unexpected EOF
+points to the value length. Tag-level failures have no group or offset.
+
+This operation reads only `MM`. Read `ML` and `MN` separately with `row.tag()`.
 
 ## Inspect the header
 

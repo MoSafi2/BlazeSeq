@@ -2,7 +2,11 @@
 
 from .reader import _QueryRow
 from .decoded import DecodedAlignment
-from .modifications import BaseModificationGroup, _parse_modifications
+from .modifications import (
+    BaseModificationGroup,
+    ModificationError,
+    _parse_modifications,
+)
 from .tags import AlignmentTags, AlignmentTag, TagCollection
 from .fields import (
     AlignmentBytes,
@@ -167,17 +171,31 @@ trait Alignment:
 
     def base_modifications(
         self,
-    ) raises -> Optional[List[BaseModificationGroup]]:
+    ) raises ModificationError -> Optional[List[BaseModificationGroup]]:
         """Decode MM on demand. Missing tags return None, malformed groups raise.
 
         Positions index the stored sequence. Groups own all returned data
         and remain valid after reader advancement or owner replacement.
         """
-        if case .some(field) = self.tag("MM"):
-            var text = String(field.as_string())
-            return _parse_modifications(
-                text.as_bytes(), self.sequence(), self.flags().is_reverse()
-            )
+        var tag: type_of(self.tag("MM"))
+        try:
+            tag = self.tag("MM")
+        except:
+            raise ModificationError(.tag_access, None, None)
+        if case .some(field) = tag:
+
+            def parse(
+                data: Span[Byte, _]
+            ) raises ModificationError {imm self} -> List[
+                BaseModificationGroup
+            ]:
+                return _parse_modifications(
+                    data, self.sequence(), self.flags().is_reverse()
+                )
+
+            return field._with_z_bytes[
+                List[BaseModificationGroup], ModificationError
+            ](parse, ModificationError(.invalid_tag_type, None, None))
         return None
 
     comptime Sequence[borrow: ImmOrigin]: AlignmentBytes

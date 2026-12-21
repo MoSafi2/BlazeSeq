@@ -59,6 +59,15 @@ specific cases. Full differential coverage is still open.
   for wildcard `N` groups. The pinned noodles parser rejects `N+n,0;` on
   `ACCCGT` because it looks for a literal N. BlazeSeq returns `[0]`.
   BlazeSeq also matches lowercase sequence calls case-insensitively.
+- U and T match either base in stored sequence, including packed BAM where
+  U has no separate encoding. The group retains its original fundamental
+  base. Pinned noodles matches U literally on forward reads.
+- Letter codes preserve case, order and duplicates. Numeric ChEBI IDs span
+  the full `UInt32` range, including zero, as in noodles. HTSlib 1.25 uses a
+  signed representation and rejects IDs above 2147483647.
+- Deltas accept leading zeros. BlazeSeq follows the unsigned decimal grammar
+  and rejects both signs. The pinned noodles parser and HTSlib 1.25 accept
+  an explicit plus sign.
 - Only the standard MM tag is interpreted. ML probabilities, MN length
   checks and legacy mixed-case tags are outside this group parser.
 

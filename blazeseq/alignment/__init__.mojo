@@ -3,7 +3,16 @@
 from .query import AlignmentQueryPlan
 from .index import Index, IndexBuilder, IndexFormat, Region
 from .binning import IndexMetadata
-from .modifications import BaseModificationGroup, ModificationStatus
+from .modifications import (
+    BaseModificationGroup,
+    FundamentalBase,
+    ModificationCodes,
+    ModificationError,
+    ModificationErrorKind,
+    ModificationLetters,
+    ModificationStatus,
+    ModificationStrand,
+)
 from .record import Alignment, AlignmentFlags, AlignmentView, AlignmentRecord
 from .header import (
     AlignmentHeader,
