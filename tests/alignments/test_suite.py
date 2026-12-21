@@ -54,6 +54,14 @@ class Records(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "EOF"):
                 self.compare_rows(ROW, actual)
 
+    def test_pileup(self):
+        a = b"0 1 a 0 65 0 0 0 1 1\n"
+        b = b"0 1 b -1 0 255 1 0 0 0\n"
+        self.assertEqual(diff.compare_pileup({"htslib": [a, b], "blaze": [a, b]}), 2)
+        for actual in ([a], [b, a], [a, b, b], [a, a]):
+            with self.assertRaisesRegex(ValueError, "pileup entry"):
+                diff.compare_pileup({"htslib": [a, b], "blaze": actual})
+
     def test_dictionary_order(self):
         a, b = b"@SQ\tSN:a\tLN:5\n", b"@SQ\tSN:b\tLN:5\n"
         with self.assertRaisesRegex(ValueError, "SN"):

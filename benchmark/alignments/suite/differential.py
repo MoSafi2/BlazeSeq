@@ -131,27 +131,46 @@ def compare(streams):
     return dict(records=count, references=refs, tags=tags)
 
 
-def differential(path, workers):
+def _compare_streams(commands, compare_fn):
     with ExitStack() as stack:
         processes = {}
         try:
-            for driver, reader in DRIVERS.items():
-                mode = driver if reader == "blaze" else "dump"
-                proc = subprocess.Popen(
-                    command(reader, path, mode, workers), stdout=subprocess.PIPE
-                )
+            for driver, cmd in commands.items():
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
                 processes[driver] = proc
                 stack.enter_context(proc.stdout)
-            result = compare({driver: p.stdout for driver, p in processes.items()})
+            result = compare_fn({driver: p.stdout for driver, p in processes.items()})
             for driver, p in processes.items():
                 if p.wait():
-                    raise RuntimeError(f"{path}: {driver} failed with {p.returncode}")
+                    raise RuntimeError(f"{driver} failed with {p.returncode}")
             return result
         finally:
             for proc in processes.values():
                 if proc.poll() is None:
                     proc.kill()
                 proc.wait()
+
+
+def differential(path, workers):
+    return _compare_streams(
+        {
+            driver: command(
+                reader, path, driver if reader == "blaze" else "dump", workers
+            )
+            for driver, reader in DRIVERS.items()
+        },
+        compare,
+    )
+
+
+def compare_pileup(streams):
+    # Compare in lockstep so a whole-genome pileup never accumulates in RAM.
+    count = 0
+    for expected, actual in zip_longest(streams["htslib"], streams["blaze"]):
+        count += 1
+        if expected != actual:
+            raise ValueError(f"pileup entry {count}: {expected!r} != {actual!r}")
+    return count
 
 
 def overlaps(row, region):
@@ -284,7 +303,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", type=Path, nargs="*")
     parser.add_argument(
-        "--suite", choices=["records", "malformed", "queries", "all"], default="all"
+        "--suite",
+        choices=["records", "malformed", "queries", "pileup", "all"],
+        default="all",
     )
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--out", type=Path, default=BIN / "correctness.json")
@@ -304,6 +325,24 @@ def main():
                     stats = differential(path, args.workers)
                     result["inputs"][str(path)] = dict(stats, sha256=digest(path))
                     print(path, stats)
+                except (RuntimeError, ValueError) as err:
+                    result["errors"].append(f"{path}: {err}")
+        if args.suite in ("pileup", "all"):
+            paths = args.paths if args.suite == "pileup" else []
+            result["pileup"] = {}
+            for path in paths or [FIX / p for p in VALID]:
+                try:
+                    count = _compare_streams(
+                        {
+                            driver: command(driver, path, "pileup", args.workers)
+                            for driver in ("htslib", "blaze")
+                        },
+                        compare_pileup,
+                    )
+                    result["pileup"][str(path)] = dict(
+                        entries=count, sha256=digest(path)
+                    )
+                    print(path, count, "pileup entries")
                 except (RuntimeError, ValueError) as err:
                     result["errors"].append(f"{path}: {err}")
         if args.suite in ("queries", "all"):

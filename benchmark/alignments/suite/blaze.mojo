@@ -131,7 +131,28 @@ def dictionary(header: AlignmentHeader):
         )
 
 
+def pileup[R: _AlignmentReader](var reader: R) raises:
+    var columns = reader^.pileup()
+    while case .some(col) = columns.next_column():
+        for entry in col:
+            print(
+                col.reference_id,
+                col.position,
+                entry.record().qname(),
+                entry.query_position().or_else(-1),
+                Int(entry.base().or_else(0)),
+                Int(entry.quality().or_else(255)),
+                Int(entry.is_refskip()),
+                entry.indel(),
+                Int(entry.is_head()),
+                Int(entry.is_tail()),
+            )
+
+
 def scan[R: Reader](var reader: SamReader[R], mode: String) raises:
+    if mode == "pileup":
+        pileup(reader^)
+        return
     if mode.startswith("dump"):
         dictionary(reader.header())
     if mode != "dump-view" and mode != "filter" and mode != "scan":
@@ -155,6 +176,9 @@ def scan[R: Reader](var reader: SamReader[R], mode: String) raises:
 
 
 def scan(var reader: BamReader, mode: String) raises:
+    if mode == "pileup":
+        pileup(reader^)
+        return
     if mode.startswith("dump"):
         dictionary(reader.header())
     if mode != "dump-view" and mode != "filter" and mode != "scan":

@@ -35,9 +35,12 @@ dependencies. `alignment-diff` runs the following checks and writes
 | `--suite records` | Read each file independently with HTSlib, noodles RecordBuf, BlazeSeq next_view, next_record, next_decoded and both read_into overloads. Compare ordered reference names and lengths, all 11 fields and typed tags in lockstep through EOF. |
 | `--suite malformed` | Exercise invalid flags, CIGAR, numeric tags, quality length, CRC and truncated BAM. Require rejection on every BlazeSeq path. Record reference acceptance separately. Fail on signals, Rust panics and timeouts. |
 | `--suite queries` | Compare complete ordered hits against a sequential HTSlib scan with an independent CIGAR overlap predicate. Test BAI, CSI, noodles CSI and in-memory builds, including unions, empty hits and the unplaced tail. |
+| `--suite pileup` | Compare ordered entries against HTSlib `bam_plp64_auto` with its depth limit raised to `INT_MAX`. Check reference ID, position, name, query offset, base, quality, skip flag, following indel, head and tail. |
 
-The default runs all three suites. Positional files replace only the record
-fixtures. Queries and mutations use the repository fixtures. The generated
+The default runs all four suites. With `--suite pileup`, positional paths
+select coordinate-sorted files for pileup comparison. With `--suite all`,
+paths replace only the record fixtures. Queries and mutations use the
+repository fixtures. The generated
 rich SAM case includes all seven array types and integer limits. Adjust
 `--seed`, `--length`, `--records` and `--rich` in `alignment-data` to
 vary the input. SHA-256 values and generation parameters are saved in

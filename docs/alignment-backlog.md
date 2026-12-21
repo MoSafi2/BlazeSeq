@@ -58,10 +58,10 @@ and document intentional differences.
   against stored SEQ when reading modifications. Accept absent `MN`. Reject
   malformed or mismatched lengths. Skip the length comparison for missing
   SEQ, where only groups without positions are valid.
-- [ ] **R4 — Per-position modification iterator.** Expose calls by stored
+- [ ] **R4 — Per-position modification iterator (deferred with ML).** Expose calls by stored
   sequence position. Define ordering for reverse reads, multiple codes and
   groups that report calls at the same position.
-- [ ] **ML probability access.** Validate optional `ML:B:C` on probability
+- [ ] **ML probability access (deferred with R4).** Validate optional `ML:B:C` on probability
   access. Check exact cardinality and preserve group order and interleaved
   multi-code probabilities. Distinguish missing probabilities from zero.
 - [x] **R5a — Contiguous header text (B).** Borrow exact SAM text or BAM
@@ -71,6 +71,15 @@ and document intentional differences.
 - [ ] **R5b — Reader recovery (deferred).** Revisit recovery of the underlying
   input source separately. Account for buffered read-ahead and compression
   when documenting the source position.
+
+## Phase 1B — Coordinate operations
+
+- [x] **Projection.** Point lookups, gap-aware pairs and lazy aligned blocks
+  over the logical CIGAR on all three alignment types.
+- [x] **Streaming pileup.** Checked single-source traversal, borrowed
+  columns, stable file order and clipping to normalized indexed intervals.
+- [x] **Focused parity checks.** See the [verification scope](alignment-parity.md#phase-1-verification)
+  for tested inputs, exceptions and remaining limits.
 
 ## Index ownership
 

@@ -1,6 +1,7 @@
 // Reusable decoded adapter. Only dump formats SAM.
 #include <htslib/sam.h>
 #include <cerrno>
+#include <climits>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -82,6 +83,37 @@ struct Decoded {
     }
 };
 
+// Raw single-source pileup. Do not apply mpileup filters or a depth cap.
+static bool pileup(samFile *file, sam_hdr_t *header) {
+    struct Source { samFile *file; sam_hdr_t *header; } src{file, header};
+    auto next = [](void *ptr, bam1_t *b) {
+        auto s = static_cast<Source *>(ptr);
+        return sam_read1(s->file, s->header, b);
+    };
+    auto iter = bam_plp_init(next, &src);
+    if (!iter) return false;
+    bam_plp_set_maxcnt(iter, INT_MAX);
+    int tid, n = 0;
+    hts_pos_t pos;
+    while (auto column = bam_plp64_auto(iter, &tid, &pos, &n)) {
+        for (int i = 0; i < n; ++i) {
+            const auto &e = column[i];
+            auto b = e.b;
+            const int q = e.is_del ? -1 : e.qpos;
+            int base = 0, qual = 255;
+            if (q >= 0 && q < b->core.l_qseq) {
+                base = seq_nt16_str[bam_seqi(bam_get_seq(b), q)];
+                qual = bam_get_qual(b)[q];
+            }
+            std::cout << tid << ' ' << pos << ' ' << bam_get_qname(b) << ' '
+                      << q << ' ' << base << ' ' << qual << ' ' << e.is_refskip
+                      << ' ' << e.indel << ' ' << e.is_head << ' ' << e.is_tail << '\n';
+        }
+    }
+    bam_plp_destroy(iter);
+    return n >= 0 && std::cout.good();
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && std::strcmp(argv[1], "--version") == 0) {
         std::cout << hts_version() << '\n';
@@ -92,10 +124,15 @@ int main(int argc, char **argv) {
     const std::string mode(argv[3]);
     const bool full = mode == "full" || mode == "decode";
     const bool dump = mode == "dump", filter = mode == "filter", raw = mode == "raw";
-    if (!full && !dump && !filter && !raw && mode != "scan") return 2;
+    if (!full && !dump && !filter && !raw && mode != "scan" && mode != "pileup") return 2;
     auto fp = sam_open(argv[1], "r");
     if (!fp || (workers > 1 && hts_set_threads(fp, workers) != 0)) return 3;
     auto header = sam_hdr_read(fp);
+    if (header && mode == "pileup") {
+        const bool ok = pileup(fp, header);
+        sam_hdr_destroy(header);
+        return sam_close(fp) || !ok ? 5 : 0;
+    }
     auto r = bam_init1();
     if (!header || !r) return 4;
     uint64_t count = 0, total = 0;

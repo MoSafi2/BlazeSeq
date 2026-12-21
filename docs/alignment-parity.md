@@ -1,4 +1,4 @@
-# Phase 1A — synchronous SAM and BAM reading
+# Phase 1 — synchronous SAM and BAM reading
 
 See the [agreed SAM/BAM work backlog](alignment-backlog.md) for approved follow-ups.
 
@@ -10,14 +10,14 @@ Paths in the first column are relative to the relevant crate's src directory.
 Test paths are relative to [tests](../tests). Existing coverage establishes
 specific cases. Full differential coverage is still open.
 
-## Record operations
+## Phase 1A — Record operations
 
 | noodles source and operation | BlazeSeq | Evidence or remaining acceptance test |
 |---|---|---|
 | Both io/reader.rs, read_header and read_record | SamReader and BamReader, next_view, next_record, read_into | sam/test_reader, bam/test_reader, bam/test_boundaries. Test EOF separately from corruption and retain the previous owner on either outcome. |
 | SAM alignment/record.rs, core fields | AlignmentView, AlignmentRecord and DecodedAlignment implement Alignment | bam/test_fields runs generic consumers over SAM, BAM, retained records and decoded owners. generic_decoded_stale checks invalidation on reuse. |
 | SAM alignment/record/flags.rs | AlignmentFlags, twelve named masks and predicates, contains, intersects, bitwise operations | sam/test_reader and bam/test_fields cover the standard bits. BlazeSeq retains reserved bits. |
-| SAM alignment/record/cigar.rs | CigarOperations, query_length, reference_span, decode_into | bam/test_cigar covers all nine operations, empty fields and logical long CIGARs. Compare long decoded lists with noodles. |
+| SAM alignment/record/cigar.rs | CigarOperations, query_length, reference_span, decode_into | bam/test_cigar covers all nine operations, empty fields and logical long CIGARs. The record comparator checks logical long CIGARs against noodles and HTSlib. |
 | SAM alignment/record/sequence.rs and quality_scores.rs | Iteration and decode_into on sequence and quality | bam/test_fields covers retained and borrowed rows, missing fields, odd lengths, Phred limits and stored orientation. |
 | SAM alignment/record/data.rs | tags, tag, typed access and borrowed arrays | bam/test_tags covers native fields and decoded scalar, text, hex and array values for all seven array subtypes. |
 | SAM alignment/record_buf.rs and both io/reader.rs, read_record_buf and record_bufs | DecodedAlignment, read_into, next_decoded, decoded_records | bam/test_decoded covers ownership after reader destruction, storage reuse, EOF, failures, long CIGARs and indexed queries. Compile-failure tests check stale sequence and array borrows. |
@@ -30,7 +30,7 @@ specific cases. Full differential coverage is still open.
 
 | noodles source and operation | BlazeSeq | Evidence or remaining acceptance test |
 |---|---|---|
-| BAM io/indexed_reader.rs | Index.discover, plan, BamReader.query, execute, query_unmapped, tell and seek | bam/test_index covers BAI, CSI, placed unmapped rows, unplaced tails, empty intervals, seeks and multi-region unions. Add comparisons for missing optional bins and long references. |
+| BAM io/indexed_reader.rs | Index.discover, plan, BamReader.query, execute, query_unmapped, tell and seek | bam/test_index covers BAI, CSI, placed unmapped rows, unplaced tails, empty intervals, seeks and multi-region unions. See the additional metadata and coordinate checks below. |
 | CSI binning_index/index/reference_sequence/metadata.rs | Index.metadata and unplaced_count | bam/test_index checks both counts and seekable bounds, high unsigned counts, absent metadata, invalid IDs and malformed pseudo-bins. |
 | BAM fs/index.rs and index/indexer.rs | Index.build and IndexBuilder | bam/test_build_index covers sort order, tied positions, empty references, unplaced tails, truncation, forward-only sources, virtual offset continuity, cross-member records and the BAI/CSI boundary. Construction is in memory only. |
 | SAM fs/index.rs and io/indexed_reader.rs | Index.build, IndexBuilder, discover, plan, SamReader.open_bgzf, tell, seek, query, query_many, query_unmapped and execute | sam/test_index compares in-memory BAI and CSI with samtools 1.25 sidecars and noodles-sam 0.96.0 CSI. bam/test_positioning covers split records, CRLF, missing final newline, empty inputs, unplaced tails and references beyond the BAI limit. |
@@ -99,9 +99,54 @@ specific cases. Full differential coverage is still open.
 - A binary-only BAM dictionary populates `references()` without inventing
   text records. Program graph validation runs on `program_leaves()`.
 
-## Scope after 1A
+## Phase 1B — Coordinate operations
 
-Review coordinate projection, basic streaming pileup and modification
-probabilities against HTSlib after the noodles gaps close. Keep command
-policies, BAQ, multi-sample pileup, writers, editing, async runtimes and
-performance work outside this initial comparison.
+- [Projection](../blazeseq/alignment/projection.mojo) uses the consumption
+  rules in [SAM v1 §1.4](https://samtools.github.io/hts-specs/SAMv1.pdf).
+  As in [rust-htslib](https://docs.rs/rust-htslib/latest/rust_htslib/bam/ext/trait.BamRecordExtensions.html),
+  callers can traverse paired bases or include gaps. A block preserves a
+  single M, = or X run. Point lookups scan operations from the start.
+- [Pileup](../blazeseq/alignment/pileup.mojo) follows the single-source
+  [HTSlib 1.25 traversal](https://github.com/samtools/htslib/blob/1.25/sam.c).
+  The stream owns its source, one pending alignment and reusable record
+  slots with decoded CIGAR operations. Each slot advances from the last
+  operation visited. Columns borrow slots and retain input order. Memory
+  tracks peak slot count and retained capacities. There is no depth cap.
+- D and N both contribute to column size. HTSlib sets is_del on N as well.
+  BlazeSeq distinguishes is_deletion() from is_refskip() and returns no
+  query offset for either. The comparator normalizes HTSlib's gap offsets
+  to -1. Base and quality absence use 0 and 255 in the comparison stream.
+- Queries clip **columns** to the normalized union. Record queries still
+  return complete overlapping records. Alignment heads and tails remain
+  relative to the original record. Mapped reads need dictionary IDs and
+  positions. Mapped records with zero reference span emit no columns.
+
+## Phase 1 verification
+
+Run `pixi run alignment-build` then `pixi run alignment-diff` for the
+[repeatable comparison](../benchmark/alignments/suite/README.md#correctness).
+The eight pileup fixtures produced 125,614 ordered entries. The default
+record suite includes both 65,535 inline CIGAR operations and 65,536
+logical operations encoded via CG. The query suite compared 119 selections.
+Mojo tests separately check high depth, indexed clipping, order violations,
+absent data and invalidated borrows.
+
+Additional checks at Phase 1 review used temporary inputs outside the tree.
+
+| Input | Check |
+| --- | --- |
+| HG00096 chr11, samtools 1.25 subsample fraction 0.00015 and seed 38 | 981 records, 94,604 pileup entries |
+| PacificBiosciences/pbbam `tests/data/long_reads.bam`, Git blob `cdbeb5eaa8129b65cb703020c9029fe8a162ae81` | 100 unaligned reads up to 69,400 bases, compared on five read paths against HTSlib and noodles |
+| `long-cigar-1.7.bam`, blob `480c7763b637a0929585c51b26186d198fc66600` | 457,350 stored bases, 497,223 pileup entries |
+| `refskip.bam`, blob `47804a0456fdd3d3e375cef532f5d417770944f1` | 5 records, 25,734 pileup entries |
+| `dataset/bam_mapping.bam`, blob `2d4ae7b5dc048b703af21522435987a8f89a396b` | HTSlib accepted VN 1.3.1. BlazeSeq and noodles rejected it. Changing only @HD VN to 1.3 in a separate copy allowed comparison of 115 records and 59,907 entries. |
+| Generated SAM, 1,500 mapped records, mixed CIGARs and flags | 73,413 pileup entries |
+| BAI and CSI with and without optional metadata bins and trailing counts, plus in-memory builds | 54 ordered name comparisons against samtools including a 2,147,483,647-base reference and the unplaced tail |
+| Reconstructed header records in nine BAMs | 134 lines matched samtools view -H --no-PG |
+| MM positions and rejected cases | 120 outcomes matched the pinned noodles parser on the shared subset |
+
+The comparisons cover selected fields and fixtures. They do not establish
+identical acceptance of arbitrary malformed input, physical encoding or
+command-level mpileup parity. Modification iteration, ML and source recovery
+remain deferred. BAQ, mate correction, multi-sample pileup, writing, editing
+and asynchronous runtimes are outside this scope.
