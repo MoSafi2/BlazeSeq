@@ -15,7 +15,22 @@ trait _AlignmentReader(Deinitable, Movable):
         return pos
 
     def pileup(var self) -> Pileup[Self]:
-        """Consume a sorted source. Indexed queries limit columns to their intervals.
+        """Stream columns from a coordinate-sorted reader or indexed query.
+
+        Transfer a named source with `^` because the pileup reads ahead.
+        A temporary such as `BamReader("reads.bam").pileup()` needs no sigil.
+        For indexed queries, `hits^.pileup()` clips columns to the requested
+        intervals. Finish using each column before advancing.
+
+        Example:
+            ```mojo
+            from blazeseq import BamReader
+
+            var reader = BamReader("reads.bam")
+            var pileup = reader^.pileup()
+            while case .some(column) = pileup.next_column():
+                print(column.reference_id, column.position, len(column))
+            ```
         """
         return Pileup[Self](self^)
 
