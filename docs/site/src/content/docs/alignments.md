@@ -387,46 +387,49 @@ Set `capacity` for the initial buffer, `max_capacity` for the maximum SAM line o
 
 ## Indexed BGZF SAM and BAM
 
-### Query BGZF SAM with CSI
+### Build or load an index
 
-`SamIndex.build(path)` scans a coordinate-sorted BGZF SAM file once and builds
-a CSI index in memory. To load an existing index, use
-`SamIndex.discover(path)` for the adjacent `.csi` file or
-`SamIndex("sample.sam.bgz.csi")` for an explicit path. Both raw and BGZF-wrapped
-CSI files are supported. Plain SAM and ordinary gzip streams support sequential
+BGZF SAM and BAM share `Index`, `IndexBuilder` and zero-based, half-open
+`Region` intervals. Plain SAM and ordinary gzip streams support sequential
 reading only.
 
+`Index.build(path)` opens its own BGZF reader, detects BAM by its decompressed
+signature and scans the alignments once. The result lives in memory.
+`Index.build(reader)` consumes an existing BGZF reader through EOF and requires
+it to be positioned at the first alignment. A seekable reader can query the
+index immediately after construction.
+
 ```mojo
-from blazeseq import SamIndex, SamReader, SamRegion
+from blazeseq import Index, Region, SamReader
 
 def main() raises:
-    var path = String("sample.sam.bgz")
-    var index = SamIndex.build(path)
-    var reader = SamReader.open_bgzf(path)
-    var hits = reader.query(index, SamRegion("chr1", 0, 5))
+    var reader = SamReader.open_bgzf("sample.sam.bgz")
+    var index = Index.build(reader)
+    var hits = reader.query(index, Region("chr1", 0, 5))
     while case .some(row) = hits.next_view():
         print(row.qname())
 ```
 
-SAM and BAM use the same zero-based, half-open intervals and query operations.
-The examples below also work with `SamIndexBuilder`, `SamRegion`, and
-`SamReader.open_bgzf(path)`. SAM construction requires a dictionary entry
-for each named reference. A SAM index always uses CSI.
+Both build methods and `IndexBuilder(header)` accept the same `format` keyword.
+`index.format()` reports the resolved `IndexFormat`.
 
-### Build or load a BAM index
+| Selection | Behavior |
+| --- | --- |
+| `.auto` (default) | Use BAI if every declared reference is at most 536,870,912 bases, otherwise use CSI for the whole file. |
+| `.bai` | Reject longer references before scanning records. |
+| `.csi` | Use a minimum shift of 14 and choose the depth from the longest reference. |
 
-`BamIndex.build(path)` opens its own reader and scans the BAM once. The result
-lives in memory. To use an existing index, call `BamIndex("sample.bam.bai")`
-or `BamIndex.discover("sample.bam")`, which checks for `.csi` then `.bai`.
-Pass the index to each query. This replaces attaching it with `reader.load_index()`.
+To load a raw or BGZF-wrapped sidecar, use `Index("sample.bam.bai")`.
+`Index.discover(path)` checks for an adjacent `.csi` first and then `.bai`.
+Discovery follows this order independently of the build default.
 
 ```mojo
-from blazeseq import BamIndex, BamReader, BamRegion
+from blazeseq import Index, BamReader, Region
 
 def main() raises:
-    var index = BamIndex.build("sample.bam")
+    var index = Index.build("sample.bam", format=.csi)
     var reader = BamReader("sample.bam")
-    var hits = reader.query(index, BamRegion("chr1", 0, 5))
+    var hits = reader.query(index, Region("chr1", 0, 5))
     while case .some(row) = hits.next_view():
         print(row.qname())
 ```
@@ -434,8 +437,7 @@ def main() raises:
 Construction requires `@HD SO:coordinate` and checks dictionary order and
 nondecreasing positions. Ties are allowed. A row with only one of reference
 ID and position raises an error. Unplaced unmapped reads must form a final
-tail. For BAM, BAI covers reference lengths through 536,870,912 bases inclusive.
-A longer reference selects CSI for the whole file.
+tail. SAM requires a dictionary entry for every named reference.
 
 Use `index.metadata(id)` for the first and exclusive last virtual offsets
 and mapped and unmapped counts. Placed unmapped records count toward their
@@ -444,15 +446,15 @@ reference. An empty reference in a newly built index has no metadata.
 
 ### Build while reading
 
-Use `BamIndexBuilder` when processing the same records during construction.
+Use `IndexBuilder` when processing the same records during construction.
 This also works on a forward-only BGZF source. Query execution requires seeking.
 
 ```mojo
-from blazeseq import BamIndexBuilder, BamReader
+from blazeseq import IndexBuilder, BamReader
 
 def main() raises:
     var reader = BamReader("sample.bam")
-    var builder = BamIndexBuilder(reader.header())
+    var builder = IndexBuilder(reader.header())
     var start = reader.tell()
     while case .some(row) = reader.next_view():
         var end = reader.tell()
@@ -476,14 +478,14 @@ plans. The index borrow ends after planning. For repeated execution, build an
 `AlignmentQueryPlan` once. Each cursor borrows its plan and its own reader.
 
 ```mojo
-from blazeseq import BamIndex, BamReader, BamRegion
+from blazeseq import Index, BamReader, Region
 
 def main() raises:
     var reader = BamReader("sample.bam")
-    var index = BamIndex.discover("sample.bam")
-    var regions: List[BamRegion] = [
-        BamRegion("chr1", 0, 5),
-        BamRegion("chr1", 3, 10),
+    var index = Index.discover("sample.bam")
+    var regions: List[Region] = [
+        Region("chr1", 0, 5),
+        Region("chr1", 3, 10),
     ]
     var plan = index.plan(reader.header(), regions)
     print(plan.interval_count(), plan.chunk_count())
@@ -492,10 +494,10 @@ def main() raises:
         print(hit.qname())
 ```
 
-Use each index and plan only with the exact input it describes. The compiler
-rejects a `BamIndex` passed to a SAM reader and vice versa. Executing a plan
-checks the format and reference count. These checks cannot identify a file or
-detect a CSI sidecar that belongs to a different file.
+Use each index and plan only with the exact input it describes. In-memory
+indexes retain the SAM or BAM encoding. Queries check reference counts
+and reject known encoding mismatches at runtime. Sidecars do not identify
+the original encoding or file.
 The plan owns resolved intervals and candidate virtual ranges, so the header
 and index used to build it can be released. Execution filters candidate records
 for exact overlaps. Reusing the plan on a second reader repeats the full query.

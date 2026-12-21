@@ -190,6 +190,7 @@ struct AlignmentHeader(Movable):
     var _ids: Dict[String, Int]
     var _version: Optional[Tuple[UInt32, UInt32]]
     var _allow_duplicate_fields: Bool
+    var _sam: Bool  # Encoding of the reader that supplied this dictionary.
 
     def __init__(out self):
         """Create an empty header."""
@@ -204,6 +205,7 @@ struct AlignmentHeader(Movable):
         self._ids = Dict[String, Int]()
         self._version = None
         self._allow_duplicate_fields = False
+        self._sam = True
 
     def records(self) -> _HeaderRecords[type_of(Span(self.lines)).origin]:
         """Visit all text records, including comments.

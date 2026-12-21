@@ -98,7 +98,7 @@ struct AlignmentQueryPlan(_PlanStorage):
     var _chunks: List[_Chunk]
     var _reference_count: Int
     var _mode: _QueryMode
-    var _sam: Bool
+    var _sam: Optional[Bool]
 
     def _view(
         self,

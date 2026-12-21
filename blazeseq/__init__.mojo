@@ -97,6 +97,11 @@ from blazeseq.fastq.device_reader import DeviceBatches
 from blazeseq.alignment import (
     Alignment,
     AlignmentQueryPlan,
+    Index,
+    IndexFormat,
+    IndexBuilder,
+    IndexMetadata,
+    Region,
     AlignmentHeader,
     AlignmentHeaderRecord,
     AlignmentHeaderField,
@@ -119,19 +124,5 @@ from blazeseq.alignment import (
     DecodedTag,
     DecodedTags,
 )
-from blazeseq.sam import (
-    SamReader,
-    SamQuery,
-    SamRegion,
-    SamIndex,
-    SamIndexBuilder,
-    SamIndexMetadata,
-)
-from blazeseq.bam import (
-    BamReader,
-    BamQuery,
-    BamIndex,
-    BamIndexBuilder,
-    BamIndexMetadata,
-    BamRegion,
-)
+from blazeseq.sam import SamReader, SamQuery
+from blazeseq.bam import BamReader, BamQuery

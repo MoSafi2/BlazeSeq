@@ -30,10 +30,10 @@ specific cases. Full differential coverage is still open.
 
 | noodles source and operation | BlazeSeq | Evidence or remaining acceptance test |
 |---|---|---|
-| BAM io/indexed_reader.rs | BamIndex.discover, plan, BamReader.query, execute, query_unmapped, tell and seek | bam/test_index covers BAI, CSI, placed unmapped rows, unplaced tails, empty intervals, seeks and multi-region unions. Add comparisons for missing optional bins and long references. |
-| CSI binning_index/index/reference_sequence/metadata.rs | BamIndex.metadata and unplaced_count | bam/test_index checks both counts and seekable bounds, high unsigned counts, absent metadata, invalid IDs and malformed pseudo-bins. |
-| BAM fs/index.rs and index/indexer.rs | BamIndex.build and BamIndexBuilder | bam/test_build_index covers sort order, tied positions, empty references, unplaced tails, truncation, forward-only sources, virtual offset continuity, cross-member records and the BAI/CSI boundary. Construction is in memory only. |
-| SAM fs/index.rs and io/indexed_reader.rs | SamIndex.build, SamIndexBuilder, discover, plan, SamReader.open_bgzf, tell, seek, query, query_many, query_unmapped and execute | sam/test_index compares in-memory CSI with samtools 1.25 and noodles-sam 0.96.0 sidecars. bam/test_positioning covers split records, CRLF, missing final newline, empty inputs, unplaced tails and references beyond the BAI limit. |
+| BAM io/indexed_reader.rs | Index.discover, plan, BamReader.query, execute, query_unmapped, tell and seek | bam/test_index covers BAI, CSI, placed unmapped rows, unplaced tails, empty intervals, seeks and multi-region unions. Add comparisons for missing optional bins and long references. |
+| CSI binning_index/index/reference_sequence/metadata.rs | Index.metadata and unplaced_count | bam/test_index checks both counts and seekable bounds, high unsigned counts, absent metadata, invalid IDs and malformed pseudo-bins. |
+| BAM fs/index.rs and index/indexer.rs | Index.build and IndexBuilder | bam/test_build_index covers sort order, tied positions, empty references, unplaced tails, truncation, forward-only sources, virtual offset continuity, cross-member records and the BAI/CSI boundary. Construction is in memory only. |
+| SAM fs/index.rs and io/indexed_reader.rs | Index.build, IndexBuilder, discover, plan, SamReader.open_bgzf, tell, seek, query, query_many, query_unmapped and execute | sam/test_index compares in-memory BAI and CSI with samtools 1.25 sidecars and noodles-sam 0.96.0 CSI. bam/test_positioning covers split records, CRLF, missing final newline, empty inputs, unplaced tails and references beyond the BAI limit. |
 
 ## Comparison rules
 

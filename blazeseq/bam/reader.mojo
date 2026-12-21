@@ -33,7 +33,6 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
     """Read BGZF-compressed BAM from a path or an injected compressed source."""
 
     comptime Position = VirtualOffset
-    comptime _sam = False
     comptime _Row[o: MutOrigin] = AlignmentView[
         type_of(Span[Self, o]()[0]._buffer.view()).origin,
         type_of(Span(Span[Self, o]()[0]._header._bytes)).origin,
@@ -97,6 +96,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             raise Error("Invalid BAM capacity")
         self._buffer = BufferedReader(decoded^, capacity)
         self._header = AlignmentHeader()
+        self._header._sam = False
         self._maximum = max_capacity
         self._number = 0
         self._failed = False

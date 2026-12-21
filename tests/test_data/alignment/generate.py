@@ -59,6 +59,7 @@ for fmt in ("-b", "-c"):
 sam_bgzf = root / "indexed.sam.bgz"
 write(sam_bgzf.name, (root / "indexed.sam").read_bytes())
 subprocess.run(["samtools", "index", "-c", sam_bgzf], check=True)
+subprocess.run(["samtools", "index", "-b", sam_bgzf], check=True)
 
 # Optional cross-check fixture: run the noodles-sam 0.96.0 sam_index example
 # on indexed.sam.bgz and redirect stdout to indexed.noodles.csi.

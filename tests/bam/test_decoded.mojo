@@ -5,7 +5,7 @@ from blazeseq import (
     AlignmentRecord,
     AlignmentView,
     BamReader,
-    BamIndex,
+    Index,
     SamReader,
     MemoryReader,
     DecodedAlignment,
@@ -202,7 +202,7 @@ def test_parse_error_preserves_owner() raises:
 
 def test_indexed() raises:
     var r = BamReader(ROOT + "indexed.bam")
-    var idx = BamIndex.discover(ROOT + "indexed.bam")
+    var idx = Index.discover(ROOT + "indexed.bam")
     var q = r.query(idx, "chr1", 0, 5)
     var row = DecodedAlignment()
     assert_true(q.read_into(row))

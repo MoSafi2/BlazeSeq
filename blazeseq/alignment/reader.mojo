@@ -86,10 +86,12 @@ trait _QueryRow(Alignment, Deinitable, ImplicitlyCopyable):
 trait _IndexSource(Movable):
     """Project the same interior origins as each concrete next_view()."""
 
-    comptime _sam: Bool
     comptime _Row[o: MutOrigin]: _QueryRow
 
     def header(ref[_] self) -> ref[self] AlignmentHeader:
+        ...
+
+    def _first_offset(self) -> VirtualOffset:
         ...
 
     def tell(self) -> VirtualOffset:

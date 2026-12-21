@@ -3,8 +3,9 @@
 from blazeseq import (
     BamReader,
     BgzfReader,
-    BamIndex,
-    BamIndexBuilder,
+    Index,
+    IndexBuilder,
+    IndexFormat,
     MemoryReader,
     VirtualOffset,
     AlignmentRecord,
@@ -39,8 +40,8 @@ def _row(id: Int, pos: Int, unmapped: Bool = False) -> List[Byte]:
     return frame(data)
 
 
-def _scan[R: Reader](mut r: BamReader[BgzfReader[R]]) raises -> BamIndex:
-    var builder = BamIndexBuilder(r.header())
+def _scan[R: Reader](mut r: BamReader[BgzfReader[R]]) raises -> Index:
+    var builder = IndexBuilder(r.header(), format=.auto)
     var start = r.tell()
     while case .some(row) = r.next_view():
         var end = r.tell()
@@ -54,13 +55,13 @@ def test_build_from_path() raises:
         var reader = BamReader(SAMPLE, capacity=1, workers=workers)
         _ = reader.next_view()
         var saved = reader.tell()
-        var idx = BamIndex.build(SAMPLE)
+        var idx = Index.build(SAMPLE)
         assert_true(reader.tell() == saved)
         assert_equal(String(reader.next_view().value().qname()), "two")
-        assert_true(not idx.is_csi())
+        assert_true(idx.format() == IndexFormat.bai)
         assert_equal(len(idx), 2)
         assert_equal(idx.unplaced_count().value(), UInt64(1))
-        var disk = BamIndex(SAMPLE + ".bai")
+        var disk = Index(SAMPLE + ".bai")
         for id in range(2):
             var a = idx.metadata(id).value()
             var b = disk.metadata(id).value()
@@ -87,6 +88,21 @@ def test_build_from_path() raises:
         assert_true(not tail.next_view())
 
 
+def test_build_reader() raises:
+    for mode in [IndexFormat.auto, IndexFormat.bai, IndexFormat.csi]:
+        var reader = BamReader(SAMPLE)
+        var start = reader.tell()
+        assert_true(Bool(reader.next_view()))
+        with assert_raises(contains="first alignment"):
+            _ = Index.build(reader, format=mode)
+        reader.seek(start)
+        var index = Index.build(reader, format=mode)
+        assert_equal(index.is_csi(), mode == IndexFormat.csi)
+        assert_true(not reader.next_view())
+        var hits = reader.query(index, "chr1", 0, 5)
+        assert_equal(String(hits.next_view().value().qname()), "one")
+
+
 def test_boundary() raises:
     for length in [LIMIT - 1, LIMIT, LIMIT + 1, 2147483647]:
         var data = _header(length)
@@ -96,6 +112,9 @@ def test_boundary() raises:
         stream.extend(member(List(first[9:])))
         stream.extend(member(List[Byte]()))
         var reader = BamReader(MemoryReader(stream^), capacity=1, workers=2)
+        if length > LIMIT:
+            with assert_raises(contains="BAI"):
+                _ = Index.build(reader, format=.bai)
         var idx = _scan(reader)
         assert_equal(idx.is_csi(), length > LIMIT)
         assert_true(not idx.metadata(0))
@@ -199,7 +218,7 @@ struct _ForwardOnly(Reader):
 def test_forward_only() raises:
     var f = open(SAMPLE, "r")
     var r = BamReader(_ForwardOnly(MemoryReader(f.read_bytes())), capacity=1)
-    var builder = BamIndexBuilder(r.header())
+    var builder = IndexBuilder(r.header())
     var encoded = AlignmentRecord()
     var decoded = DecodedAlignment()
     var start = r.tell()
@@ -227,7 +246,7 @@ def test_offset_validation() raises:
     var r = BamReader(SAMPLE)
     var row = r.next_record()
     for start, end in [(10, 10), (11, 10), (9, 20), (12, 20)]:
-        var builder = BamIndexBuilder(r.header())
+        var builder = IndexBuilder(r.header())
         builder.add(row.value(), VirtualOffset(1), VirtualOffset(10))
         with assert_raises(contains="offsets"):
             builder.add(

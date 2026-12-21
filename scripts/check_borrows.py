@@ -28,7 +28,7 @@ EXPECTED = {
     "sam_query_iterator_stale": "use of invalidated interior reference",
     "sam_plan_stale": "use of invalidated interior reference",
     "sam_gzip_query": "no matching method in call to 'query'",
-    "sam_bam_index": "no matching method in call to 'query'",
+    "sam_plain_build": "no matching function in call to 'build'",
     "bam_plan_stale": "use of invalidated interior reference",
     "bam_query_iterator_stale": "use of invalidated interior reference",
     "alignment_self_replace": "aliasing values passed mutably",

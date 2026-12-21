@@ -48,7 +48,7 @@ and document intentional differences.
 
 ## Index ownership
 
-- [x] **Phase 1A — Independent index (B).** Keep `BamIndex` independently
+- [x] **Phase 1A — Independent index (B).** Keep `Index` independently
   owned. Borrow it immutably during region selection. The resulting cursor
   borrows its reader and can continue after the index borrow ends.
 - [ ] **Phase 3 — File-level resource (D).** Revisit `BamFile` for sharing
@@ -75,13 +75,13 @@ and document intentional differences.
 ## Index construction lifecycle
 
 - [x] **Phase 1A — Dedicated and incremental construction (D).** Implement
-  `BamIndex.build(path)` using the same incremental `BamIndexBuilder` exposed
+  `Index.build(path)` using the same incremental `IndexBuilder` exposed
   to callers. Initialize from the header, accept an alignment and explicit
   start and end virtual offsets in `add()`, and consume the builder in
   `finish()`. Validate coordinate order and offset continuity. Support a
   forward-only source when it can report BGZF virtual offsets.
 - [x] **Phase 1A — Shared binning.** Separate private binning logic from
   record extraction. BAM and BGZF SAM now share the index parser, builder,
-  query planner and cursor with format-specific public builders.
+  query planner and cursor with a shared public IndexBuilder.
 
 The reader-integrated indexing adapter (point 3, option C) was rejected.

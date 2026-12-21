@@ -2,8 +2,8 @@ from blazeseq import (
     SamReader,
     BamReader,
     AlignmentQueryPlan,
-    BamRegion,
-    BamIndex,
+    Region,
+    Index,
     VirtualOffset,
     MemoryReader,
 )
@@ -20,7 +20,7 @@ def test_intervals() raises:
 
 def _intervals(workers: Int) raises:
     for suffix in [".bai", ".csi"]:
-        var idx = BamIndex(BAM + suffix)
+        var idx = Index(BAM + suffix)
         assert_equal(len(idx), 2)
         assert_equal(idx.is_csi(), suffix == ".csi")
         assert_equal(idx.unplaced_count().value(), UInt64(1))
@@ -44,11 +44,11 @@ def _intervals(workers: Int) raises:
             for row in b.query(idx, "chr1", start, start + 1):
                 names += String(row.qname())
             assert_equal(names, expected)
-        var windows: List[BamRegion] = [
-            BamRegion("chr2", 99, 100),
-            BamRegion("chr1", 3, 6),
-            BamRegion("chr1", 0, 5),
-            BamRegion("chr1", 0, 5),
+        var windows: List[Region] = [
+            Region("chr2", 99, 100),
+            Region("chr1", 3, 6),
+            Region("chr1", 0, 5),
+            Region("chr1", 0, 5),
         ]
         var q = b.query_many(idx, windows)
         var saved = q.next_record()
@@ -67,7 +67,7 @@ def _intervals(workers: Int) raises:
 
 def test_metadata() raises:
     for suffix in [".bai", ".csi"]:
-        var idx = BamIndex(BAM + suffix)
+        var idx = Index(BAM + suffix)
         var a = idx.metadata(0).value()
         var b = idx.metadata(1).value()
         assert_equal(a.mapped, UInt64(5))
@@ -92,7 +92,7 @@ def test_metadata() raises:
 def test_sam_and_index_together() raises:
     # Exercise gzip seekability and FileHandle.seek in the same program.
     var sam = SamReader(ROOT + "indexed.sam")
-    var index = BamIndex(BAM + ".bai")
+    var index = Index(BAM + ".bai")
     var mapped = List[UInt64](length=len(index), fill=0)
     var unmapped = List[UInt64](length=len(index), fill=0)
     var tail = UInt64(0)
@@ -119,7 +119,7 @@ def test_optional_metadata() raises:
     empty[2] = 73
     empty[3] = 1
     empty[4] = 1
-    var index = BamIndex(Span(empty))
+    var index = Index(Span(empty))
     assert_true(not index.metadata(0))
     assert_true(not index.unplaced_count())
 
@@ -132,22 +132,22 @@ def test_optional_metadata() raises:
     data[13] = 0x92
     data[16] = 2
     data[43] = 0x80
-    var counts = BamIndex(Span(data))
+    var counts = Index(Span(data))
     assert_equal(counts.metadata(0).value().mapped, UInt64(1) << 63)
     assert_equal(counts.metadata(0).value().unmapped, UInt64(0))
     with assert_raises(contains="Truncated"):
-        _ = BamIndex(Span(data)[:51])
+        _ = Index(Span(data)[:51])
     data[20] = 1
     with assert_raises(contains="Reversed"):
-        _ = BamIndex(Span(data))
+        _ = Index(Span(data))
     data[16] = 1
     with assert_raises(contains="metadata"):
-        _ = BamIndex(Span(data))
+        _ = Index(Span(data))
 
 
 def test_validation() raises:
     var b = BamReader(BAM)
-    var idx = BamIndex.discover(BAM)
+    var idx = Index.discover(BAM)
     assert_true(idx.is_csi())
     var q = b.query(idx, "chr1", 0, 0)
     assert_true(not q.next_view())
@@ -158,11 +158,11 @@ def test_validation() raises:
     with assert_raises():
         _ = b.query(idx, "unknown", 0, 1)
     with assert_raises():
-        _ = BamIndex(BAM + ".bai", max_bytes=8)
+        _ = Index(BAM + ".bai", max_bytes=8)
     with assert_raises():
-        _ = BamIndex(BAM)
+        _ = Index(BAM)
     with assert_raises():
-        _ = BamIndex(ROOT + "truncated.bam")
+        _ = Index(ROOT + "truncated.bam")
     with assert_raises():
         _ = VirtualOffset(0, 65536)
     with assert_raises():
@@ -172,7 +172,7 @@ def test_validation() raises:
     var f = open(BAM, "r")
     var m = BamReader(MemoryReader(f.read_bytes()))
     with assert_raises():
-        _ = BamIndex.discover(ROOT + "unknown.bam")
+        _ = Index.discover(ROOT + "unknown.bam")
     var first = m.query(idx, "chr1", 0, 1)
     assert_equal(String(first.next_view().value().qname()), "one")
 
@@ -188,7 +188,7 @@ def _seek(workers: Int) raises:
             var b = BamReader(ROOT + file, capacity=size, workers=workers)
             if file != "reads.bam":
                 with assert_raises():
-                    _ = b.query(BamIndex(BAM + ".bai"), "chr1", 0, 1)
+                    _ = b.query(Index(BAM + ".bai"), "chr1", 0, 1)
             var offsets = List[VirtualOffset]()
             var names = List[String]()
             while True:
@@ -206,15 +206,15 @@ def _seek(workers: Int) raises:
 
 def _saved_plan() raises -> AlignmentQueryPlan:
     var reader = BamReader(BAM)
-    var idx = BamIndex.discover(BAM)
-    var regions: List[BamRegion] = [
-        BamRegion("chr2", 99, 100),
-        BamRegion("chr1", 4, 5),
-        BamRegion("chr1", 0, 4),
-        BamRegion("chr1", 0, 3),
-        BamRegion("chr1", 0, 4),
-        BamRegion("chr1", 100, 100),
-        BamRegion("chr1", 49999, 50000),
+    var idx = Index.discover(BAM)
+    var regions: List[Region] = [
+        Region("chr2", 99, 100),
+        Region("chr1", 4, 5),
+        Region("chr1", 0, 4),
+        Region("chr1", 0, 3),
+        Region("chr1", 0, 4),
+        Region("chr1", 100, 100),
+        Region("chr1", 49999, 50000),
     ]
     return idx.plan(reader.header(), regions)
 
@@ -244,10 +244,10 @@ def test_reusable_plan() raises:
 
 def test_independent_index() raises:
     var r = BamReader(BAM)
-    var region = BamRegion("chr1", 0, 5)
-    var q = r.query(BamIndex.build(BAM), region)
+    var region = Region("chr1", 0, 5)
+    var q = r.query(Index.build(BAM), region)
     assert_equal(String(q.next_view().value().qname()), "one")
-    var index = BamIndex.discover(BAM)
+    var index = Index.discover(BAM)
     var plan = index.plan(r.header(), region)
     var other = BamReader(BAM)
     var direct = r.query(index, region)
@@ -255,7 +255,7 @@ def test_independent_index() raises:
     for name in ["one", "two"]:
         assert_equal(String(direct.next_view().value().qname()), name)
         assert_equal(String(explicit.next_view().value().qname()), name)
-    var empty = index.plan(r.header(), BamRegion("chr1", 5, 5))
+    var empty = index.plan(r.header(), Region("chr1", 5, 5))
     assert_equal(empty.chunk_count(), 0)
     var none = r.execute(empty)
     assert_true(not none.next_view())

@@ -2,7 +2,7 @@
 
 from blazeseq.errors import ParseError, _report_diagnostic
 from blazeseq.io import VirtualOffset
-from .index import _Index, AlignmentRegion
+from .index import Index, Region
 from .query import AlignmentQueryPlan, _PlanStorage
 from .reader import _AlignmentReader, _IndexSource
 from .record import AlignmentRecord
@@ -13,35 +13,30 @@ trait _QuerySource(_IndexSource):
     def seek(mut self, position: VirtualOffset) raises:
         ...
 
-    def _first_offset(self) -> VirtualOffset:
-        ...
-
     def query[
         o: MutOrigin
     ](
         ref[o] self,
-        index: _Index[Self._sam],
+        index: Index,
         name: String,
         start: Int,
         end: Int,
     ) raises -> _Query[Self, o]:
         """Select overlaps with one zero-based, half-open interval."""
-        return self.query(index, AlignmentRegion(name.copy(), start, end))
+        return self.query(index, Region(name.copy(), start, end))
 
     def query[
         o: MutOrigin
-    ](
-        ref[o] self, index: _Index[Self._sam], region: AlignmentRegion
-    ) raises -> _Query[Self, o]:
+    ](ref[o] self, index: Index, region: Region) raises -> _Query[Self, o]:
         """Build a private plan and traverse its matching records."""
         var plan = index.plan(self.header(), region)
         return _Query(Pointer(to=self), plan^, 0, False)
 
     def query_many[
         o: MutOrigin
-    ](
-        ref[o] self, index: _Index[Self._sam], regions: List[AlignmentRegion]
-    ) raises -> _Query[Self, o]:
+    ](ref[o] self, index: Index, regions: List[Region]) raises -> _Query[
+        Self, o
+    ]:
         """Visit the union of intervals in file order, once per record."""
         var plan = index.plan(self.header(), regions)
         return _Query(Pointer(to=self), plan^, 0, False)
@@ -49,7 +44,7 @@ trait _QuerySource(_IndexSource):
     def query_unmapped[
         o: MutOrigin
     ](
-        ref[o] self, index: _Index[Self._sam], *, include_placed: Bool = False
+        ref[o] self, index: Index, *, include_placed: Bool = False
     ) raises -> _Query[Self, o]:
         """Read the unplaced tail or scan all flag-unmapped rows if requested.
         """
@@ -64,7 +59,7 @@ trait _QuerySource(_IndexSource):
     ]:
         """Borrow a plan built for this exact input and reposition this reader on iteration.
         """
-        if plan._sam != Self._sam:
+        if plan._sam.or_else(self.header()._sam) != self.header()._sam:
             raise Error("Alignment plan format mismatch")
         if plan._reference_count != len(self.header().names):
             raise Error("Alignment plan reference count mismatch")

@@ -1,13 +1,13 @@
-"""CSI interoperability for BGZF SAM with records spanning 23-byte members."""
+"""BAI and CSI interoperability for BGZF SAM with records spanning 23-byte members."""
 
 from blazeseq import (
     SamReader,
-    SamIndex,
-    SamIndexBuilder,
-    SamRegion,
+    Index,
+    IndexBuilder,
+    Region,
     SamQuery,
     BamReader,
-    BamIndex,
+    IndexFormat,
     AlignmentRecord,
     DecodedAlignment,
     AlignmentQueryPlan,
@@ -29,8 +29,8 @@ comptime SQ = "@SQ\tSN:r\tLN:1000\n"
 comptime TAIL = "tail\t4\t*\t0\t0\t*\t*\t0\t0\t*\t*"
 
 
-def _check(index: SamIndex, workers: Int) raises:
-    assert_true(index.is_csi())
+def _check(index: Index, workers: Int, expected: IndexFormat = .csi) raises:
+    assert_true(index.format() == expected)
     assert_equal(len(index), 2)
     assert_equal(index.unplaced_count().value(), UInt64(1))
     var sam = SamReader.open_bgzf(SOURCE, workers=workers, capacity=1)
@@ -62,11 +62,11 @@ def _check(index: SamIndex, workers: Int) raises:
         while case .some(row) = hits.next_view():
             names.write(row.qname())
         assert_equal(names, expected)
-    var windows: List[SamRegion] = [
-        SamRegion("chr2", 99, 100),
-        SamRegion("chr1", 4, 5),
-        SamRegion("chr1", 0, 5),
-        SamRegion("chr1", 0, 5),
+    var windows: List[Region] = [
+        Region("chr2", 99, 100),
+        Region("chr1", 4, 5),
+        Region("chr1", 0, 5),
+        Region("chr1", 0, 5),
     ]
     var union_hits = sam.query_many(index, windows)
     var record = AlignmentRecord()
@@ -88,15 +88,18 @@ def _check(index: SamIndex, workers: Int) raises:
 
 def test_interoperability() raises:
     for workers in [1, 3]:
-        _check(SamIndex.build(SOURCE), workers)
-        _check(SamIndex.discover(SOURCE), workers)
-        _check(SamIndex(ROOT + "indexed.noodles.csi"), workers)
+        _check(Index.build(SOURCE), workers, .bai)
+        _check(Index.build(SOURCE, format=.csi), workers)
+        _check(Index.build(SOURCE, format=.bai), workers, .bai)
+        _check(Index(SOURCE + ".bai"), workers, .bai)
+        _check(Index.discover(SOURCE), workers)
+        _check(Index(ROOT + "indexed.noodles.csi"), workers)
 
 
 def _plan() raises -> AlignmentQueryPlan:
     var sam = SamReader.open_bgzf(SOURCE)
-    var idx = SamIndex.build(SOURCE)
-    return idx.plan(sam.header(), SamRegion("chr1", 0, 5))
+    var idx = Index.build(SOURCE)
+    return idx.plan(sam.header(), Region("chr1", 0, 5))
 
 
 def test_reuse() raises:
@@ -111,7 +114,7 @@ def test_reuse() raises:
     assert_true(not left.next_view())
     assert_true(not right.next_view())
     var hits: SamQuery[BgzfReader[FileReader], origin_of(a)] = a.query(
-        SamIndex.build(SOURCE), SamRegion("chr1", 0, 5)
+        Index.build(SOURCE), Region("chr1", 0, 5)
     )
     var names = String()
     for hit in hits.views():
@@ -120,7 +123,7 @@ def test_reuse() raises:
     var bam = BamReader(ROOT + "indexed.bam")
     with assert_raises(contains="format"):
         _ = bam.execute(plan)
-    var other = BamIndex.build(ROOT + "indexed.bam").plan_unmapped()
+    var other = Index.build(ROOT + "indexed.bam").plan_unmapped()
     with assert_raises(contains="format"):
         _ = a.execute(other)
 
@@ -135,10 +138,13 @@ struct _Stream(Reader):
 
 
 def test_forward_only() raises:
+    var stream = SamReader(BgzfReader(_Stream(FileReader(Path(SOURCE)))))
+    _check(Index.build(stream, format=.auto), 1, .bai)
+    assert_true(not stream.next_view())
     var sam = SamReader(BgzfReader(_Stream(FileReader(Path(SOURCE)))))
     comptime assert conforms_to(type_of(sam), Tellable)
     comptime assert not conforms_to(type_of(sam), Seekable)
-    var builder = SamIndexBuilder(sam.header())
+    var builder = IndexBuilder(sam.header(), format=.csi)
     var start = sam.tell()
     while case .some(row) = sam.next_view():
         var end = sam.tell()
@@ -148,15 +154,16 @@ def test_forward_only() raises:
 
 
 def test_validation() raises:
-    with assert_raises(contains="CSI"):
-        _ = SamIndex(ROOT + "indexed.bam.bai")
+    var reader = SamReader.open_bgzf(SOURCE)
+    with assert_raises(contains="format"):
+        _ = reader.query(Index.build(ROOT + "indexed.bam"), "chr1", 0, 1)
     for name in ["reads.sam", "reads.sam.gz"]:
         with assert_raises(contains="BGZF"):
-            _ = SamIndex.build(ROOT + name)
+            _ = Index.build(ROOT + name)
     with assert_raises(contains="SO:coordinate"):
-        _ = SamIndex.build(ROOT + "reads.sam.bgz")
+        _ = Index.build(ROOT + "reads.sam.bgz")
     var sam = SamReader.open_bgzf(SOURCE)
-    var idx = SamIndex.discover(SOURCE)
+    var idx = Index.discover(SOURCE)
     with assert_raises(contains="Unknown"):
         _ = sam.query(idx, "missing", 0, 1)
     with assert_raises(contains="invalid"):
@@ -166,7 +173,7 @@ def test_validation() raises:
     var wrong = SamReader.open_bgzf(ROOT + "reads.sam.bgz")
     # Same reference count alone cannot identify a file. Use a one-entry index.
     var single = SamReader(MemoryReader(HD + SQ))
-    var builder = SamIndexBuilder(single.header())
+    var builder = IndexBuilder(single.header(), format=.csi)
     var one = builder^.finish()
     assert_true(one.is_csi())
     assert_true(not one.metadata(0))
@@ -182,7 +189,7 @@ def test_invalid_streams() raises:
         (HD + "x\t4\tr\t0\t0\t*\t*\t0\t0\t*\t*", "reference"),
     ]:
         var r = SamReader(MemoryReader(text.copy()))
-        var builder = SamIndexBuilder(r.header())
+        var builder = IndexBuilder(r.header())
         var pos = 0
         with assert_raises(contains=reason):
             while case .some(view) = r.next_view():

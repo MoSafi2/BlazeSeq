@@ -3,7 +3,7 @@
 from blazeseq import (
     BamReader,
     SamReader,
-    SamIndexBuilder,
+    IndexBuilder,
     BgzfReader,
     FileReader,
     MemoryReader,
@@ -130,14 +130,17 @@ def test_sam_index_boundaries() raises:
             data.extend(member(List(tail.as_bytes())))
         data.extend(member(List[Byte]()))
         var r = SamReader(BgzfReader(MemoryReader(data^)), capacity=2)
-        var builder = SamIndexBuilder(r.header())
+        if mode == 2:
+            with assert_raises(contains="BAI"):
+                _ = IndexBuilder(r.header(), format=.bai)
+        var builder = IndexBuilder(r.header())
         var start = r.tell()
         while case .some(row) = r.next_view():
             var end = r.tell()
             builder.add(row, start, end)
             start = end
         var index = builder^.finish()
-        assert_true(index.is_csi())
+        assert_equal(index.is_csi(), mode == 2)
         var hits = r.query_unmapped(index)
         if mode:
             assert_equal(String(hits.next_view().value().qname()), "last")

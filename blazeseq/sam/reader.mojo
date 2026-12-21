@@ -33,7 +33,6 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
     """Use checked next_view() or next_record() for error-sensitive reads."""
 
     comptime Position = VirtualOffset
-    comptime _sam = True
     comptime _Row[o: MutOrigin] = AlignmentView[
         type_of(Span[Self, o]()[0]._lines.buffer.view()).origin
     ]
