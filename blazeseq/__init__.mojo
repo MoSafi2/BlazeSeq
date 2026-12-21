@@ -111,4 +111,10 @@ from blazeseq.alignment import (
     AlignmentRecord,
 )
 from blazeseq.sam import SamReader
-from blazeseq.bam import BamReader, BamQuery, BamIndex, BamRegion
+from blazeseq.bam import (
+    BamReader,
+    BamQuery,
+    BamIndex,
+    BamIndexMetadata,
+    BamRegion,
+)

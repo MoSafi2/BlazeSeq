@@ -2,7 +2,7 @@
 
 from std.collections import Set
 from std.pathlib import Path
-from blazeseq.io import BgzfReader, FileReader, read_into_span
+from blazeseq.io import BgzfReader, FileReader, VirtualOffset, read_into_span
 from blazeseq.alignment.fields import _le32
 
 
@@ -39,10 +39,25 @@ struct _Bin(ImplicitlyCopyable):
 
 
 @fieldwise_init
+struct BamIndexMetadata(ImplicitlyCopyable):
+    """Optional per-reference statistics stored in a BAI or CSI pseudo-bin."""
+
+    var start: VirtualOffset
+    """First record on this reference."""
+    var end: VirtualOffset
+    """Exclusive end of the last record on this reference."""
+    var mapped: UInt64
+    """Mapped record count."""
+    var unmapped: UInt64
+    """Unmapped records assigned to this reference, excluding the unplaced tail."""
+
+
+@fieldwise_init
 struct _Reference(Movable):
     var bins: List[_Bin]
     var chunks: List[_Chunk]
     var linear: List[UInt64]
+    var metadata: Optional[BamIndexMetadata]
 
 
 @fieldwise_init
@@ -109,7 +124,11 @@ struct BamIndex(Movable, Sized):
     ) raises:
         """Load a raw or BGZF-wrapped index with bounded decoded size."""
         var data = _read_index(path, max_bytes)
-        var c = _Cursor(Span(data), 0)
+        self = Self(Span(data))
+
+    def __init__(out self, data: Span[Byte, _]) raises:
+        """Parse uncompressed BAI or CSI bytes without retaining the source."""
+        var c = _Cursor(data, 0)
         var magic = c.word()
         self._csi = magic == 0x01495343
         self._shift = 14
@@ -132,6 +151,7 @@ struct BamIndex(Movable, Sized):
             var bins = List[_Bin]()
             var chunks = List[_Chunk]()
             var linear = List[UInt64]()
+            var metadata = Optional[BamIndexMetadata](None)
             var seen = Set[Int]()
             var n = c.count(16 if self._csi else 8)
             for _ in range(n):
@@ -147,7 +167,13 @@ struct BamIndex(Movable, Sized):
                 if number == bin_count + 1:
                     if m != 2:
                         raise Error("Invalid BAM index metadata")
-                    c.pos += 32  # Virtual range, mapped count, unmapped count.
+                    var begin = VirtualOffset(c.offset())
+                    var limit = VirtualOffset(c.offset())
+                    if limit.packed < begin.packed:
+                        raise Error("Reversed BAM index metadata range")
+                    var mapped = c.offset()
+                    var unmapped = c.offset()
+                    metadata = BamIndexMetadata(begin, limit, mapped, unmapped)
                     continue
                 if number >= bin_count:
                     raise Error("Invalid BAM index bin")
@@ -164,7 +190,7 @@ struct BamIndex(Movable, Sized):
                 var windows = c.count(8)
                 for _ in range(windows):
                     linear.append(c.offset())
-            self._refs.append(_Reference(bins^, chunks^, linear^))
+            self._refs.append(_Reference(bins^, chunks^, linear^, metadata))
         if c.pos != len(data):
             self._unplaced = c.offset()
         if c.pos != len(data):
@@ -177,6 +203,13 @@ struct BamIndex(Movable, Sized):
     def is_csi(self) -> Bool:
         """Return true for CSI and false for BAI."""
         return self._csi
+
+    def metadata(self, reference_id: Int) raises -> Optional[BamIndexMetadata]:
+        """Return None if the reference lacks a pseudo-bin. Invalid IDs raise.
+        """
+        if reference_id < 0 or reference_id >= len(self):
+            raise Error("Invalid BAM index reference ID")
+        return self._refs[reference_id].metadata
 
     def unplaced_count(self) -> Optional[UInt64]:
         """Return the optional count of records without coordinates."""

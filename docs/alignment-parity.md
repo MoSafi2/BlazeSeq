@@ -1,0 +1,55 @@
+# Phase 1A — synchronous SAM and BAM reading
+
+The comparison uses [noodles-sam 0.96.0](https://docs.rs/crate/noodles-sam/0.96.0/source/src/),
+[noodles-bam 0.101.0](https://docs.rs/crate/noodles-bam/0.101.0/source/src/)
+and [noodles-csi 0.65.0](https://docs.rs/crate/noodles-csi/0.65.0/source/src/).
+The [benchmark lockfile](../benchmark/alignments/readers/Cargo.lock) pins these versions.
+Paths in the first column are relative to the relevant crate's src directory.
+Test paths are relative to [tests](../tests). Existing coverage establishes
+specific cases. Full differential coverage is still open.
+
+## Record operations
+
+| noodles source and operation | BlazeSeq | Evidence or remaining acceptance test |
+|---|---|---|
+| Both io/reader.rs, read_header and read_record | SamReader and BamReader, next_view, next_record, read_into | sam/test_reader, bam/test_reader, bam/test_boundaries. Test EOF separately from corruption and retain the previous owner on either outcome. |
+| SAM alignment/record.rs, core fields | Alignment and AlignmentView | bam/compare compares mandatory fields. Names and tags require a concrete view. Add generic access with independent header and record lifetimes. |
+| SAM alignment/record/flags.rs | AlignmentFlags, twelve named masks and predicates, contains, intersects, bitwise operations | sam/test_reader and bam/test_fields cover the standard bits. BlazeSeq retains reserved bits. |
+| SAM alignment/record/cigar.rs | CigarOperations, query_length, reference_span, decode_into | bam/test_cigar covers all nine operations, empty fields and logical long CIGARs. Compare long decoded lists with noodles. |
+| SAM alignment/record/sequence.rs and quality_scores.rs | Iteration and decode_into on sequence and quality | bam/test_fields covers retained and borrowed rows, missing fields, odd lengths, Phred limits and stored orientation. |
+| SAM alignment/record/data.rs | tags, tag, typed access and borrowed arrays | bam/test_tags covers native representations. Add owned copies of every scalar, string and array subtype with the decoded buffer. |
+| SAM alignment/record_buf.rs and both io/reader.rs, read_record_buf and record_bufs | **Missing** reusable decoded owner and iteration | Decode the same fixture through both readers. Compare all fields with RecordBuf after advancing and dropping the reader. Test reuse, failure and EOF. |
+| SAM record/data/field/value/base_modifications.rs | **Missing** structured MM groups | Compare group order, strands, status, multiple codes, numeric IDs and delta expansion for both orientations. Reject malformed or out-of-range groups. |
+| SAM header.rs and header/record | AlignmentHeader, records, info, reference, sequence, program, read_group, comment | bam/test_header and sam/test_reader cover dictionaries and metadata. Compare ordered comments, duplicate IDs, missing fields and program chains. |
+| Both io/reader/builder.rs and io/reader.rs | Paths and injected sources, checked reads and convenience loops | Compare plain, gzip and BGZF input where applicable. Review raw header access and source recovery separately. |
+
+## Index operations
+
+| noodles source and operation | BlazeSeq | Evidence or remaining acceptance test |
+|---|---|---|
+| BAM io/indexed_reader.rs | BamReader.load_index, query, query_unmapped, tell and seek | bam/test_index covers BAI, CSI, placed unmapped rows, unplaced tails, empty intervals, seeks and multi-region unions. Add comparisons for missing optional bins and long references. |
+| CSI binning_index/index/reference_sequence/metadata.rs | BamIndex.metadata and unplaced_count | bam/test_index checks both counts and seekable bounds, high unsigned counts, absent metadata, invalid IDs and malformed pseudo-bins. |
+| BAM fs/index.rs and index/indexer.rs | **Missing** index construction | Build in memory, check coordinate order and header, select CSI above the BAI reference limit, compare query results and metadata with noodles at the boundary. |
+| SAM fs/index.rs and io/indexed_reader.rs | **Missing** BGZF SAM indexing and queries | Build CSI, compare mapped intervals and unplaced tail with noodles, handle cross-block lines and reject ordinary gzip for random access. |
+
+## Comparison rules
+
+- Convert noodles one-based positions to zero-based starts. A nonempty
+  reference span has the same numeric inclusive one-based end and exclusive
+  zero-based end. Compare span and placement separately for zero-span rows.
+  BlazeSeq uses overlap_end for the minimum one-base interval and returns
+  no alignment_end for unmapped or missing-CIGAR rows.
+- Compare logical CIGARs and integer values. Track physical CG retention,
+  integer widths and raw tag payloads separately.
+- Use checked reads in differential tests. Convenience loops diagnose and
+  stop on malformed input. Never count that stop as clean EOF.
+- Index metadata is optional. Missing counts remain unknown. Placed
+  unmapped records contribute to a reference's unmapped count. The
+  unplaced tail is counted separately.
+
+## Scope after 1A
+
+Review coordinate projection, basic streaming pileup and modification
+probabilities against HTSlib after the noodles gaps close. Keep command
+policies, BAQ, multi-sample pileup, writers, editing, async runtimes and
+performance work outside this initial comparison.

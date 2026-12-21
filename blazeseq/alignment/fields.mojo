@@ -25,12 +25,40 @@ def _le32(data: Span[Byte, _], p: Int) -> Int:
     )
 
 
-trait AlignmentBytes(Deinitable, Sized, Writable):
+trait AlignmentBytes(Deinitable, ImplicitlyCopyable, Sized, Writable):
     """Read an ASCII base or a numeric Phred score by index."""
 
     def __getitem__(self, i: Int) raises -> Byte:
         """Read one byte by zero-based index, raising for missing positions."""
         ...
+
+    def _byte_at(self, i: Int) -> Byte:
+        """Read a decoded value at a known valid index."""
+        ...
+
+    def __iter__(self) -> _ByteIter[Self]:
+        """Iterate over ASCII bases or numeric Phred scores in stored order."""
+        return _ByteIter[Self](self, 0)
+
+    def decode_into(self, mut dst: List[Byte]):
+        """Replace dst with decoded values, clearing it for a missing field."""
+        dst.clear()
+        dst.reserve(len(self))
+        for value in self:
+            dst.append(value)
+
+
+@fieldwise_init
+struct _ByteIter[Field: AlignmentBytes](Iterator):
+    comptime Element = Byte
+    var field: Self.Field
+    var index: Int
+
+    def __next__(mut self) raises StopIteration -> Byte:
+        if self.index >= len(self.field):
+            raise StopIteration()
+        self.index += 1
+        return self.field._byte_at(self.index - 1)
 
 
 @fieldwise_init
@@ -51,9 +79,9 @@ struct AlignmentSequence[o: ImmOrigin, encoding: Int](
         """Read one byte by zero-based index, raising for missing positions."""
         if i < 0 or i >= self._size:
             raise Error("Invalid base index")
-        return self._base(i)
+        return self._byte_at(i)
 
-    def _base(self, i: Int) -> Byte:
+    def _byte_at(self, i: Int) -> Byte:
         var packed = (
             self._packed if Self.encoding == OWNED else Self.encoding == BAM
         )
@@ -66,7 +94,7 @@ struct AlignmentSequence[o: ImmOrigin, encoding: Int](
     def write_to[w: Writer](self, mut writer: w):
         """Write bases as ASCII text."""
         for i in range(self._size):
-            writer.write(chr(Int(self._base(i))))
+            writer.write(chr(Int(self._byte_at(i))))
 
 
 @fieldwise_init
@@ -84,6 +112,9 @@ struct AlignmentQuality[o: ImmOrigin](AlignmentBytes, ImplicitlyCopyable):
         """Read one byte by zero-based index, raising for missing positions."""
         if i < 0 or i >= len(self):
             raise Error("Missing quality or invalid quality index")
+        return self._byte_at(i)
+
+    def _byte_at(self, i: Int) -> Byte:
         return self._bytes[i] - self._offset
 
     def write_to[w: Writer](self, mut writer: w):
@@ -236,6 +267,14 @@ trait CigarOperations(Deinitable, Sized, Writable):
             A forward iterator borrowing the alignment.
         """
         ...
+
+    def decode_into(self, mut dst: List[CigarOp]):
+        """Replace dst with logical operations, clearing it for a missing CIGAR.
+        """
+        dst.clear()
+        dst.reserve(len(self))
+        for op in self:
+            dst.append(op)
 
     def query_length(self) -> Int:
         """Count query bases consumed, including soft clips.

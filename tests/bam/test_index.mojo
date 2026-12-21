@@ -1,4 +1,11 @@
-from blazeseq import BamReader, BamRegion, BamIndex, VirtualOffset, MemoryReader
+from blazeseq import (
+    SamReader,
+    BamReader,
+    BamRegion,
+    BamIndex,
+    VirtualOffset,
+    MemoryReader,
+)
 from std.testing import TestSuite, assert_equal, assert_true, assert_raises
 
 comptime ROOT = "tests/test_data/alignment/"
@@ -56,6 +63,86 @@ def _intervals(workers: Int) raises:
         assert_equal(String(all_unmapped.next_view().value().qname()), "placed")
         assert_equal(String(all_unmapped.next_view().value().qname()), "tail")
         assert_true(not all_unmapped.next_view())
+
+
+def test_metadata() raises:
+    for suffix in [".bai", ".csi"]:
+        var idx = BamIndex(BAM + suffix)
+        var a = idx.metadata(0).value()
+        var b = idx.metadata(1).value()
+        assert_equal(a.mapped, UInt64(5))
+        assert_equal(a.unmapped, UInt64(1))
+        assert_equal(b.mapped, UInt64(1))
+        assert_equal(b.unmapped, UInt64(0))
+        assert_equal(idx.unplaced_count().value(), UInt64(1))
+        var reader = BamReader(BAM)
+        reader.seek(a.start)
+        assert_equal(String(reader.next_view().value().qname()), "one")
+        assert_true(a.end == b.start)
+        reader.seek(b.start)
+        assert_equal(String(reader.next_view().value().qname()), "other")
+        reader.seek(b.end)
+        assert_equal(String(reader.next_view().value().qname()), "tail")
+        with assert_raises():
+            _ = idx.metadata(-1)
+        with assert_raises():
+            _ = idx.metadata(2)
+
+
+def test_sam_and_index_together() raises:
+    # Exercise gzip seekability and FileHandle.seek in the same program.
+    var sam = SamReader(ROOT + "indexed.sam")
+    var index = BamIndex(BAM + ".bai")
+    var mapped = List[UInt64](length=len(index), fill=0)
+    var unmapped = List[UInt64](length=len(index), fill=0)
+    var tail = UInt64(0)
+    while case .some(row) = sam.next_view():
+        if case .some(i) = row.reference_id():
+            if row.flags().is_unmapped():
+                unmapped[i] += 1
+            else:
+                mapped[i] += 1
+        else:
+            tail += 1
+    for i in range(len(index)):
+        var counts = index.metadata(i).value()
+        assert_equal(counts.mapped, mapped[i])
+        assert_equal(counts.unmapped, unmapped[i])
+    assert_equal(tail, index.unplaced_count().value())
+
+
+def test_optional_metadata() raises:
+    # BAI with a single reference and no bins or linear windows.
+    var empty = List[Byte](length=16, fill=0)
+    empty[0] = 66
+    empty[1] = 65
+    empty[2] = 73
+    empty[3] = 1
+    empty[4] = 1
+    var index = BamIndex(Span(empty))
+    assert_true(not index.metadata(0))
+    assert_true(not index.unplaced_count())
+
+    # One metadata pseudo-bin (37450), two 16-byte entries, no windows.
+    var data = List[Byte](length=56, fill=0)
+    for i in range(8):
+        data[i] = empty[i]
+    data[8] = 1
+    data[12] = 0x4A
+    data[13] = 0x92
+    data[16] = 2
+    data[43] = 0x80
+    var counts = BamIndex(Span(data))
+    assert_equal(counts.metadata(0).value().mapped, UInt64(1) << 63)
+    assert_equal(counts.metadata(0).value().unmapped, UInt64(0))
+    with assert_raises(contains="Truncated"):
+        _ = BamIndex(Span(data)[:51])
+    data[20] = 1
+    with assert_raises(contains="Reversed"):
+        _ = BamIndex(Span(data))
+    data[16] = 1
+    with assert_raises(contains="metadata"):
+        _ = BamIndex(Span(data))
 
 
 def test_validation() raises:

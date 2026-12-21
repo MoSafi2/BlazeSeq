@@ -1,6 +1,13 @@
 """CIGAR operations, exact coordinates and one-base overlap conventions."""
 
-from blazeseq import Alignment, BamReader, CigarKind, MemoryReader, SamReader
+from blazeseq import (
+    Alignment,
+    BamReader,
+    CigarOp,
+    CigarKind,
+    MemoryReader,
+    SamReader,
+)
 from std.testing import TestSuite, assert_equal, assert_true
 
 comptime ROOT = "tests/test_data/alignment/"
@@ -22,9 +29,15 @@ def check_ops[A: Alignment](ref row: A) raises:
         CigarKind.HARD_CLIP,
     ]
     var lengths = [1, 2, 3, 1, 2, 3, 1, 4, 6, 1]
+    var decoded = List[CigarOp]()
+    cigar.decode_into(decoded)
+    cigar.decode_into(decoded)
+    assert_equal(len(decoded), len(cigar))
     var text = String()
     var i = 0
     for op in cigar:
+        assert_equal(decoded[i].kind, expected[i])
+        assert_equal(decoded[i].length, lengths[i])
         assert_equal(op.kind, expected[i])
         assert_equal(op.length, lengths[i])
         assert_equal(op.kind.consumes_query(), i in [1, 2, 3, 7, 8])
@@ -129,6 +142,9 @@ def test_missing_bam_cigar() raises:
     _ = reader.next_view()
     var unplaced = reader.next_view().value()
     assert_equal(len(unplaced.cigar()), 0)
+    var dst: List[CigarOp] = [CigarOp(1, CigarKind.MATCH)]
+    unplaced.cigar().decode_into(dst)
+    assert_equal(len(dst), 0)
     assert_true(not unplaced.alignment_end())
     assert_true(not unplaced.overlap_end())
     var placed = reader.next_view().value()

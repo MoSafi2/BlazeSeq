@@ -14,59 +14,108 @@ from .fields import (
 
 
 @fieldwise_init
-struct AlignmentFlags(ImplicitlyCopyable):
+struct AlignmentFlags(Equatable, ImplicitlyCopyable):
     """SAM bit mask. Mapping state is independent of whether POS is present."""
 
     var bits: UInt16
     """Original 16-bit SAM flag mask."""
 
+    comptime PAIRED = Self(0x001)
+    """Mask for is_paired()."""
+    comptime PROPER_PAIR = Self(0x002)
+    """Mask for is_proper_pair()."""
+    comptime UNMAPPED = Self(0x004)
+    """Mask for is_unmapped()."""
+    comptime MATE_UNMAPPED = Self(0x008)
+    """Mask for is_mate_unmapped()."""
+    comptime REVERSE = Self(0x010)
+    """Mask for is_reverse()."""
+    comptime MATE_REVERSE = Self(0x020)
+    """Mask for is_mate_reverse()."""
+    comptime FIRST_SEGMENT = Self(0x040)
+    """Mask for is_first_segment()."""
+    comptime LAST_SEGMENT = Self(0x080)
+    """Mask for is_last_segment()."""
+    comptime SECONDARY = Self(0x100)
+    """Mask for is_secondary()."""
+    comptime QC_FAIL = Self(0x200)
+    """Mask for is_qc_fail()."""
+    comptime DUPLICATE = Self(0x400)
+    """Mask for is_duplicate()."""
+    comptime SUPPLEMENTARY = Self(0x800)
+    """Mask for is_supplementary()."""
+
+    def __eq__(self, other: Self) -> Bool:
+        """Compare all 16 bits, including reserved bits."""
+        return self.bits == other.bits
+
+    def __or__(self, other: Self) -> Self:
+        """Combine two flag masks."""
+        return Self(self.bits | other.bits)
+
+    def __and__(self, other: Self) -> Self:
+        """Keep bits common to both masks."""
+        return Self(self.bits & other.bits)
+
+    def __xor__(self, other: Self) -> Self:
+        """Keep bits set in exactly one mask."""
+        return Self(self.bits ^ other.bits)
+
+    def contains(self, mask: Self) -> Bool:
+        """Return whether every bit in the mask is set."""
+        return (self.bits & mask.bits) == mask.bits
+
+    def intersects(self, mask: Self) -> Bool:
+        """Return whether any bit in the mask is set."""
+        return (self.bits & mask.bits) != 0
+
     def is_paired(self) -> Bool:
         """Return whether the template has multiple segments."""
-        return (self.bits & 1) != 0
+        return self.contains(Self.PAIRED)
 
     def is_proper_pair(self) -> Bool:
         """Return the aligner's proper-pair flag."""
-        return (self.bits & 2) != 0
+        return self.contains(Self.PROPER_PAIR)
 
     def is_mate_unmapped(self) -> Bool:
         """Return whether the mate is flagged unmapped."""
-        return (self.bits & 8) != 0
+        return self.contains(Self.MATE_UNMAPPED)
 
     def is_mate_reverse(self) -> Bool:
         """Return whether the mate is on the reverse strand."""
-        return (self.bits & 32) != 0
+        return self.contains(Self.MATE_REVERSE)
 
     def is_first_segment(self) -> Bool:
         """Return the first-segment flag."""
-        return (self.bits & 64) != 0
+        return self.contains(Self.FIRST_SEGMENT)
 
     def is_last_segment(self) -> Bool:
         """Return the last-segment flag."""
-        return (self.bits & 128) != 0
+        return self.contains(Self.LAST_SEGMENT)
 
     def is_qc_fail(self) -> Bool:
         """Return whether the read failed vendor quality checks."""
-        return (self.bits & 512) != 0
+        return self.contains(Self.QC_FAIL)
 
     def is_unmapped(self) -> Bool:
         """Return the unmapped flag, independent of stored coordinates."""
-        return (self.bits & 4) != 0
+        return self.contains(Self.UNMAPPED)
 
     def is_reverse(self) -> Bool:
         """Return whether the sequence is reverse complemented."""
-        return (self.bits & 16) != 0
+        return self.contains(Self.REVERSE)
 
     def is_secondary(self) -> Bool:
         """Return the secondary alignment flag."""
-        return (self.bits & 256) != 0
+        return self.contains(Self.SECONDARY)
 
     def is_duplicate(self) -> Bool:
         """Return the optical or PCR duplicate flag."""
-        return (self.bits & 1024) != 0
+        return self.contains(Self.DUPLICATE)
 
     def is_supplementary(self) -> Bool:
         """Return the supplementary alignment flag."""
-        return (self.bits & 2048) != 0
+        return self.contains(Self.SUPPLEMENTARY)
 
     def is_primary(self) -> Bool:
         """Return true when neither secondary nor supplementary."""
