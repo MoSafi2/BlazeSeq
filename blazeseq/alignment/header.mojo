@@ -22,6 +22,10 @@ struct AlignmentHeaderField[o: ImmOrigin](ImplicitlyCopyable):
         """
         return StringSpan(unsafe_from_utf8=self._field[:2])
 
+    def value_bytes(self) -> Span[Byte, Self.o]:
+        """Borrow the original value without UTF-8 conversion."""
+        return self._field[3:]
+
     def value(self) raises -> StringSpan[origin=Self.o]:
         """Read everything after the first colon.
 
@@ -31,7 +35,7 @@ struct AlignmentHeaderField[o: ImmOrigin](ImplicitlyCopyable):
         Raises:
             If the value is invalid UTF-8.
         """
-        return StringSpan(from_utf8=self._field[3:])
+        return StringSpan(from_utf8=self.value_bytes())
 
 
 @fieldwise_init
@@ -72,6 +76,12 @@ struct AlignmentHeaderRecord[o: ImmOrigin](ImplicitlyCopyable):
         """
         return StringSpan(unsafe_from_utf8=self._line[:3])
 
+    def comment_bytes(self) -> Optional[Span[Byte, Self.o]]:
+        """Borrow the exact comment bytes including embedded tabs."""
+        if self.kind() != "@CO":
+            return None
+        return self._line[min(4, len(self._line)) :]
+
     def comment(self) raises -> Optional[StringSpan[origin=Self.o]]:
         """Read a free-form comment.
 
@@ -81,9 +91,9 @@ struct AlignmentHeaderRecord[o: ImmOrigin](ImplicitlyCopyable):
         Raises:
             If the comment is invalid UTF-8.
         """
-        if self.kind() != "@CO":
-            return None
-        return StringSpan(from_utf8=self._line[min(4, len(self._line)) :])
+        if case .some(data) = self.comment_bytes():
+            return StringSpan(from_utf8=data)
+        return None
 
     def __iter__(self) -> _HeaderFields[Self.o]:
         """Visit fields in input order.
@@ -112,9 +122,13 @@ struct AlignmentHeaderRecord[o: ImmOrigin](ImplicitlyCopyable):
         var key = name.as_bytes()
         if len(key) != 2 or not _valid_tag_name(key[0], key[1]):
             raise Error("Invalid header field name")
+        # Older SAM versions permit repeated keys. The last value wins.
+        var found = Optional[AlignmentHeaderField[Self.o]](None)
         for field in self:
             if field.name() == name:
-                return field.value()
+                found = field
+        if found:
+            return found.value().value()
         return None
 
 
@@ -122,6 +136,7 @@ struct AlignmentHeaderRecord[o: ImmOrigin](ImplicitlyCopyable):
 struct _HeaderRecords[o: ImmOrigin](Movable):
     var lines: Span[List[Byte], Self.o]
     var offset: Int
+    var kind: StringSpan[origin=ImmStaticOrigin]
 
     def __iter__(var self) -> Self:
         return self^
@@ -131,11 +146,13 @@ struct _HeaderRecords[o: ImmOrigin](Movable):
     ) raises StopIteration -> AlignmentHeaderRecord[
         type_of(Span(self.lines[0])).origin
     ]:
-        var i = self.offset
-        if i >= len(self.lines):
-            raise StopIteration()
-        self.offset += 1
-        return AlignmentHeaderRecord(Span(self.lines[i]))
+        while self.offset < len(self.lines):
+            var i = self.offset
+            self.offset += 1
+            var row = AlignmentHeaderRecord(Span(self.lines[i]))
+            if not self.kind.byte_length() or row.kind() == self.kind:
+                return row
+        raise StopIteration()
 
 
 @fieldwise_init
@@ -171,6 +188,8 @@ struct AlignmentHeader(Movable):
     var _locations: List[_Slice]
     var _sequences: List[Int]
     var _ids: Dict[String, Int]
+    var _version: Optional[Tuple[UInt32, UInt32]]
+    var _allow_duplicate_fields: Bool
 
     def __init__(out self):
         """Create an empty header."""
@@ -183,6 +202,8 @@ struct AlignmentHeader(Movable):
         self._locations = List[_Slice]()
         self._sequences = List[Int]()
         self._ids = Dict[String, Int]()
+        self._version = None
+        self._allow_duplicate_fields = False
 
     def records(self) -> _HeaderRecords[type_of(Span(self.lines)).origin]:
         """Visit all text records, including comments.
@@ -190,7 +211,109 @@ struct AlignmentHeader(Movable):
         Returns:
             A fresh iterator borrowing the original header lines.
         """
-        return _HeaderRecords(Span(self.lines), 0)
+        return _HeaderRecords(Span(self.lines), 0, "")
+
+    def is_empty(self) -> Bool:
+        """Return whether both the text and binary dictionary are empty."""
+        return not len(self.lines) and not len(self.names)
+
+    def version(self) -> Optional[Tuple[UInt32, UInt32]]:
+        """Return the numeric major and minor VN components, absent without HD.
+        """
+        return self._version
+
+    def references(self) -> _References[origin_of(self)]:
+        """Iterate all reference entries, including binary-only BAM entries."""
+        return _References(Pointer(to=self), 0)
+
+    def read_group_records(
+        self,
+    ) -> _HeaderRecords[type_of(Span(self.lines)).origin]:
+        """Visit read groups in input order."""
+        return _HeaderRecords(Span(self.lines), 0, "@RG")
+
+    def program_records(
+        self,
+    ) -> _HeaderRecords[type_of(Span(self.lines)).origin]:
+        """Visit programs in input order."""
+        return _HeaderRecords(Span(self.lines), 0, "@PG")
+
+    def comments(
+        self,
+    ) raises -> List[StringSpan[origin=type_of(Span(self.lines[0])).origin]]:
+        """Borrow comment text in order. Invalid UTF-8 raises."""
+        var result = List[
+            StringSpan[origin=type_of(Span(self.lines[0])).origin]
+        ]()
+        for row in self.records():
+            if case .some(text) = row.comment():
+                result.append(text)
+        return result^
+
+    def program_roots(
+        self,
+    ) raises -> List[
+        AlignmentHeaderRecord[type_of(Span(self.lines[0])).origin]
+    ]:
+        """Borrow programs without PP in header order."""
+        var roots = List[
+            AlignmentHeaderRecord[type_of(Span(self.lines[0])).origin]
+        ]()
+        for row in self.program_records():
+            if not row.get("PP"):
+                roots.append(row)
+        return roots^
+
+    def program_leaves(
+        self,
+    ) raises -> List[
+        AlignmentHeaderRecord[type_of(Span(self.lines[0])).origin]
+    ]:
+        """Borrow terminal programs. Missing parents and cycles raise."""
+        var rows = List[
+            AlignmentHeaderRecord[type_of(Span(self.lines[0])).origin]
+        ]()
+        var ids = Dict[String, Int]()
+        for row in self.program_records():
+            ids[String(row.get("ID").value())] = len(rows)
+            rows.append(row)
+        var n = len(rows)
+        var parents = List[Int](length=n, fill=-1)
+        var slots = List[Int](length=n, fill=0)
+        var leaves = List[Int](capacity=n)
+        for i in range(n):
+            leaves.append(i)
+            slots[i] = i
+        for i in range(n):
+            if case .some(pp) = rows[i].get("PP"):
+                var parent = ids.get(String(pp)).or_else(-1)
+                if parent < 0:
+                    raise Error("Unknown previous program ID: ", pp)
+                parents[i] = parent
+                # Match noodles' IndexSet.swap_remove, even for branching chains.
+                var slot = slots[parent]
+                if slot >= 0:
+                    var last = leaves.pop()
+                    if slot < len(leaves):
+                        leaves[slot] = last
+                        slots[last] = slot
+                    slots[parent] = -1
+        # Each node has at most one parent. Mark paths iteratively so deep
+        # chains take linear time and no stack space proportional to depth.
+        var seen = List[Int](length=n, fill=-1)
+        for i in range(n):
+            var node = i
+            while node >= 0 and seen[node] < 0:
+                seen[node] = i
+                node = parents[node]
+            if node >= 0 and seen[node] == i:
+                raise Error("Cycle in SAM program chain")
+        var result = List[
+            AlignmentHeaderRecord[type_of(Span(self.lines[0])).origin]
+        ]()
+        for i in leaves:
+            result.append(rows[i])
+        return result^
 
     def _record(
         self, i: Int
@@ -294,3 +417,22 @@ struct AlignmentHeader(Movable):
         self._locations.append(_Slice(start, len(self._bytes)))
         self.names.append(name^)
         self.lengths.append(length)
+
+
+@fieldwise_init
+struct _References[o: ImmOrigin](Movable):
+    var header: Pointer[AlignmentHeader, Self.o]
+    var index: Int
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(
+        mut self,
+    ) raises StopIteration -> AlignmentReference[
+        type_of(Span(self.header[]._bytes)).origin
+    ]:
+        if self.index >= len(self.header[].names):
+            raise StopIteration()
+        self.index += 1
+        return self.header[].reference(self.index - 1).value()

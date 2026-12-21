@@ -1,6 +1,6 @@
 """Shared alignment operations and storage. Positions are zero based."""
 
-from .tags import AlignmentTags, AlignmentTag
+from .tags import AlignmentTags, AlignmentTag, TagCollection
 from .fields import (
     AlignmentBytes,
     AlignmentSequence,
@@ -123,26 +123,67 @@ struct AlignmentFlags(Equatable, ImplicitlyCopyable):
 
 
 trait Alignment:
-    """Common operations for borrowed rows and views of retained records."""
+    """Common operations on encoded views and decoded owners."""
 
-    comptime Sequence: AlignmentBytes
+    comptime Name[borrow: ImmOrigin]: Writable & ImplicitlyCopyable & Deinitable
+    """Borrowed query name."""
+    comptime ReferenceName[
+        borrow: ImmOrigin
+    ]: Writable & ImplicitlyCopyable & Deinitable
+    """Reference names may borrow a separate header."""
+    comptime Tags[borrow: ImmOrigin]: TagCollection
+    """Auxiliary fields in record order."""
+
+    def qname[borrow: ImmOrigin](ref[borrow] self) -> Self.Name[borrow]:
+        """Borrow the query name."""
+        ...
+
+    def reference_name[
+        borrow: ImmOrigin
+    ](ref[borrow] self) -> Self.ReferenceName[borrow]:
+        """Borrow the resolved reference name."""
+        ...
+
+    def mate_reference_name[
+        borrow: ImmOrigin
+    ](ref[borrow] self) -> Self.ReferenceName[borrow]:
+        """Borrow the resolved mate reference name."""
+        ...
+
+    def tags[borrow: ImmOrigin](ref[borrow] self) -> Self.Tags[borrow]:
+        """Borrow the auxiliary fields."""
+        ...
+
+    def tag[
+        borrow: ImmOrigin
+    ](ref[borrow] self, name: StringSpan) raises -> Optional[
+        Self.Tags[borrow].Iter.Element
+    ]:
+        """Look up a two-character auxiliary key."""
+        return self.tags().get(name)
+
+    comptime Sequence[borrow: ImmOrigin]: AlignmentBytes
     """Borrowed sequence type."""
-    comptime Quality: AlignmentBytes
+    comptime Quality[borrow: ImmOrigin]: AlignmentBytes
     """Borrowed quality type."""
-    comptime Cigar: CigarOperations
+    comptime Cigar[borrow: ImmOrigin]: CigarOperations
     """Borrowed CIGAR type."""
 
-    def sequence(self) -> Self.Sequence:
+    def sequence[borrow: ImmOrigin](ref[borrow] self) -> Self.Sequence[borrow]:
         """Borrow bases in stored orientation, indexed as ASCII bytes."""
         ...
 
-    def quality(self) -> Self.Quality:
+    def quality[borrow: ImmOrigin](ref[borrow] self) -> Self.Quality[borrow]:
         """Borrow numeric Phred scores, empty when missing."""
         ...
 
-    def cigar(self) -> Self.Cigar:
+    def cigar[borrow: ImmOrigin](ref[borrow] self) -> Self.Cigar[borrow]:
         """Borrow the logical CIGAR for typed iteration and formatting."""
         ...
+
+    def phred(self, index: Int) raises -> Byte:
+        """Read a numeric Phred score by zero-based index."""
+        return self.quality()[index]
 
     def query_length(self) -> Int:
         """Return query bases consumed by the CIGAR, zero when missing.
@@ -271,34 +312,48 @@ struct AlignmentView[o: ImmOrigin, h: ImmOrigin = o, encoding: Int = SAM](
     Missing fields use empty spans. Use phred() for a numeric score.
     """
 
-    comptime Sequence = AlignmentSequence[Self.o, Self.encoding]
+    comptime Name[borrow: ImmOrigin] = StringSpan[origin=Self.o]
+    """Query name borrowed from record bytes."""
+    comptime ReferenceName[borrow: ImmOrigin] = StringSpan[origin=Self.h]
+    """Reference names borrowed from the dictionary."""
+    comptime Tags[borrow: ImmOrigin] = AlignmentTags[Self.o]
+    """Encoded auxiliary fields."""
+    comptime Sequence[borrow: ImmOrigin] = AlignmentSequence[
+        Self.o, Self.encoding
+    ]
     """Borrowed sequence type."""
-    comptime Quality = AlignmentQuality[Self.o]
+    comptime Quality[borrow: ImmOrigin] = AlignmentQuality[Self.o]
     """Borrowed quality type."""
-    comptime Cigar = AlignmentCigar[Self.o]
+    comptime Cigar[borrow: ImmOrigin] = AlignmentCigar[Self.o]
     """Borrowed CIGAR type."""
 
     var _data: Span[Byte, Self.o]
     var _layout: _Layout
     var _references: Span[Byte, Self.h]
 
-    def qname(self) -> StringSpan[origin=Self.o]:
+    def qname[borrow: ImmOrigin](ref[borrow] self) -> StringSpan[origin=Self.o]:
         """Borrow the query name, empty for an unavailable name."""
         return StringSpan(unsafe_from_utf8=self._layout.name.get(self._data))
 
-    def reference_name(self) -> StringSpan[origin=Self.h]:
+    def reference_name[
+        borrow: ImmOrigin
+    ](ref[borrow] self) -> StringSpan[origin=Self.h]:
         """Borrow the reference name, empty when absent."""
         return StringSpan(
             unsafe_from_utf8=self._layout.reference.get(self._references)
         )
 
-    def mate_reference_name(self) -> StringSpan[origin=Self.h]:
+    def mate_reference_name[
+        borrow: ImmOrigin
+    ](ref[borrow] self) -> StringSpan[origin=Self.h]:
         """Borrow the mate reference name, resolving SAM equals notation."""
         return StringSpan(
             unsafe_from_utf8=self._layout.mate.get(self._references)
         )
 
-    def sequence(self) -> AlignmentSequence[Self.o, Self.encoding]:
+    def sequence[
+        borrow: ImmOrigin
+    ](ref[borrow] self) -> AlignmentSequence[Self.o, Self.encoding]:
         """Borrow bases in stored orientation, indexed as ASCII bytes."""
         return AlignmentSequence[Self.o, Self.encoding](
             self._layout.bases.get(self._data),
@@ -310,18 +365,16 @@ struct AlignmentView[o: ImmOrigin, h: ImmOrigin = o, encoding: Int = SAM](
         """Count stored bases, returning zero for missing sequence."""
         return self._layout.length
 
-    def quality(self) -> AlignmentQuality[Self.o]:
+    def quality[
+        borrow: ImmOrigin
+    ](ref[borrow] self) -> AlignmentQuality[Self.o]:
         """Borrow numeric Phred scores, empty when missing."""
         return AlignmentQuality(
             self._layout.scores.get(self._data),
             Byte(0 if self._layout.packed else 33),
         )
 
-    def phred(self, index: Int) raises -> Byte:
-        """Read one numeric Phred score at a zero-based index."""
-        return self.quality()[index]
-
-    def cigar(self) -> AlignmentCigar[Self.o]:
+    def cigar[borrow: ImmOrigin](ref[borrow] self) -> AlignmentCigar[Self.o]:
         """Borrow the logical CIGAR for typed iteration and formatting."""
         return AlignmentCigar(
             self._layout.cigar.get(self._data),
@@ -333,27 +386,13 @@ struct AlignmentView[o: ImmOrigin, h: ImmOrigin = o, encoding: Int = SAM](
         """Return whether the backing record uses BAM encoding."""
         return self._layout.packed
 
-    def tags(self) -> AlignmentTags[Self.o]:
+    def tags[borrow: ImmOrigin](ref[borrow] self) -> AlignmentTags[Self.o]:
         """Borrow auxiliary fields in their original order.
 
         Returns:
             An iterable view over the original SAM or BAM fields.
         """
         return AlignmentTags(self.raw_tags(), self.is_bam())
-
-    def tag(self, name: StringSpan) raises -> Optional[AlignmentTag[Self.o]]:
-        """Find a two-character tag or return None.
-
-        Args:
-            name: Case-sensitive two-character tag name.
-
-        Returns:
-            The matching field or None when absent.
-
-        Raises:
-            If the name fails the SAM tag naming rules.
-        """
-        return self.tags().get(name)
 
     def raw_tags(self) -> Span[Byte, Self.o]:
         """Native BAM auxiliary bytes or tab-delimited SAM tags."""

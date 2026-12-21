@@ -1,7 +1,14 @@
 """Owned typed auxiliary values. Offsets survive list growth and owner moves."""
 
 from .fields import _valid_tag_name
-from .tags import AlignmentTag, _subtype, _integer
+from .tags import (
+    TagValue,
+    TagIterator,
+    TagCollection,
+    AlignmentTag,
+    _subtype,
+    _integer,
+)
 
 comptime _DTYPES = (
     DType.int8,
@@ -100,10 +107,13 @@ struct _TagStore(Movable):
 
 
 @fieldwise_init
-struct DecodedTag[o: ImmOrigin](ImplicitlyCopyable):
+struct DecodedTag[o: ImmOrigin](TagValue):
     """Borrow one materialized auxiliary value from a DecodedAlignment."""
 
     var _store: Pointer[_TagStore, Self.o]
+    comptime Text = StringSpan[
+        origin=type_of(Span(Span[_TagStore, Self.o]()[0].text)).origin
+    ]
     var _entry: _Entry
 
     def _code(self) -> Byte:
@@ -182,6 +192,12 @@ struct DecodedTag[o: ImmOrigin](ImplicitlyCopyable):
             ]
         )
 
+    def decode_array_into[d: DType](self, mut dst: List[Scalar[d]]) raises:
+        """Copy the matching B array into reusable typed storage."""
+        var values = self.as_array[d]()
+        dst.clear()
+        dst.extend(values)
+
     def as_array[
         d: DType
     ](self) raises -> Span[
@@ -196,7 +212,7 @@ struct DecodedTag[o: ImmOrigin](ImplicitlyCopyable):
 
 
 @fieldwise_init
-struct DecodedTags[o: ImmOrigin](ImplicitlyCopyable, Sized):
+struct DecodedTags[o: ImmOrigin](Sized, TagCollection):
     """Borrow ordered decoded tags until the owner is replaced."""
 
     var _store: Pointer[_TagStore, Self.o]
@@ -204,6 +220,8 @@ struct DecodedTags[o: ImmOrigin](ImplicitlyCopyable, Sized):
     def __len__(self) -> Int:
         """Count logical fields."""
         return len(self._store[].entries)
+
+    comptime Iter = _DecodedTagIter[Self.o]
 
     def __iter__(self) -> _DecodedTagIter[Self.o]:
         """Visit tags in input order."""
@@ -221,7 +239,7 @@ struct DecodedTags[o: ImmOrigin](ImplicitlyCopyable, Sized):
 
 
 @fieldwise_init
-struct _DecodedTagIter[o: ImmOrigin](Iterator):
+struct _DecodedTagIter[o: ImmOrigin](Iterator, TagIterator):
     comptime Element = DecodedTag[Self.o]
     var store: Pointer[_TagStore, Self.o]
     var index: Int

@@ -1,7 +1,7 @@
 """Reusable, independently owned logical alignment fields."""
 
 from blazeseq.errors import ParseError, _report_diagnostic
-from .record import AlignmentFlags, AlignmentView, _Slice
+from .record import Alignment, AlignmentFlags, AlignmentView, _Slice
 from .fields import (
     AlignmentSequence,
     AlignmentQuality,
@@ -65,12 +65,32 @@ struct DecodedCigar[o: ImmOrigin](CigarOperations, ImplicitlyCopyable):
             writer.write(op)
 
 
-struct DecodedAlignment(Movable):
+struct DecodedAlignment(Alignment, Movable):
     """Own decoded fields, reusing storage across successful reads.
 
     A new owner represents an unmapped read with missing fields. Borrowed
     names, bases, scores, CIGARs and tags expire when the owner is replaced.
     """
+
+    # type_of is unevaluated. A hypothetical owner borrowed at 'borrow'
+    # projects the exact list origins without casting any field's lifetime.
+    comptime Sequence[borrow: ImmOrigin] = type_of(
+        Span[Self, borrow]()[0].sequence()
+    )
+    """ASCII bases borrowed from this owner."""
+    comptime Quality[borrow: ImmOrigin] = type_of(
+        Span[Self, borrow]()[0].quality()
+    )
+    """Phred scores borrowed from this owner."""
+    comptime Cigar[borrow: ImmOrigin] = type_of(Span[Self, borrow]()[0].cigar())
+    """Operations borrowed from this owner."""
+
+    comptime Name[borrow: ImmOrigin] = type_of(Span[Self, borrow]()[0].qname())
+    """Names share the owner's name storage."""
+    comptime ReferenceName[borrow: ImmOrigin] = Self.Name[borrow]
+    """Resolved reference names."""
+    comptime Tags[borrow: ImmOrigin] = type_of(Span[Self, borrow]()[0].tags())
+    """Logical tag collection."""
 
     var _names: List[Byte]
     var _name: _Slice
@@ -143,21 +163,31 @@ struct DecodedAlignment(Movable):
                 continue
             self._tags.append(field)
 
-    def qname(self) -> StringSpan[origin=type_of(Span(self._names)).origin]:
+    def qname[
+        borrow: ImmOrigin
+    ](ref[borrow] self) -> StringSpan[origin=type_of(Span(self._names)).origin]:
         """Borrow the query name, empty if absent."""
         return StringSpan(unsafe_from_utf8=self._name.get(Span(self._names)))
 
-    def reference_name(
-        self,
-    ) -> StringSpan[origin=type_of(Span(self._names)).origin]:
+    def reference_name[
+        borrow: ImmOrigin
+    ](
+        ref[borrow] self,
+    ) -> StringSpan[
+        origin=type_of(Span(self._names)).origin
+    ]:
         """Borrow the resolved reference name."""
         return StringSpan(
             unsafe_from_utf8=self._reference.get(Span(self._names))
         )
 
-    def mate_reference_name(
-        self,
-    ) -> StringSpan[origin=type_of(Span(self._names)).origin]:
+    def mate_reference_name[
+        borrow: ImmOrigin
+    ](
+        ref[borrow] self,
+    ) -> StringSpan[
+        origin=type_of(Span(self._names)).origin
+    ]:
         """Borrow the resolved mate reference name."""
         return StringSpan(unsafe_from_utf8=self._mate.get(Span(self._names)))
 
@@ -193,61 +223,35 @@ struct DecodedAlignment(Movable):
         """Count stored bases."""
         return len(self._bases)
 
-    def sequence(
-        self,
-    ) -> AlignmentSequence[type_of(Span(self._bases)).origin, SAM]:
+    def sequence[
+        borrow: ImmOrigin
+    ](
+        ref[borrow] self,
+    ) -> AlignmentSequence[
+        type_of(Span(self._bases)).origin, SAM
+    ]:
         """Borrow ASCII bases in stored orientation."""
         return AlignmentSequence[type_of(Span(self._bases)).origin, SAM](
             Span(self._bases), len(self._bases), False
         )
 
-    def quality(self) -> AlignmentQuality[type_of(Span(self._scores)).origin]:
+    def quality[
+        borrow: ImmOrigin
+    ](ref[borrow] self) -> AlignmentQuality[type_of(Span(self._scores)).origin]:
         """Borrow numeric Phred scores, empty when absent."""
         return AlignmentQuality(Span(self._scores), 0)
 
-    def phred(self, index: Int) raises -> Byte:
-        """Read a zero-based numeric quality."""
-        return self.quality()[index]
-
-    def cigar(self) -> DecodedCigar[type_of(Span(self._ops)).origin]:
+    def cigar[
+        borrow: ImmOrigin
+    ](ref[borrow] self) -> DecodedCigar[type_of(Span(self._ops)).origin]:
         """Borrow logical operations including expanded long CIGARs."""
         return DecodedCigar(Span(self._ops), self._stats)
 
-    def query_length(self) -> Int:
-        """Return query bases consumed by the CIGAR."""
-        return self._stats.query
-
-    def reference_span(self) -> Int:
-        """Return reference bases consumed by the CIGAR."""
-        return self._stats.span
-
-    def alignment_end(self) -> Optional[Int]:
-        """Return the exclusive end when positioned, mapped and carrying a CIGAR.
-        """
-        if (
-            not self._position
-            or self._flags.is_unmapped()
-            or not len(self._ops)
-        ):
-            return None
-        return self._position.value() + self.reference_span()
-
-    def overlap_end(self) -> Optional[Int]:
-        """Return the exclusive end for overlap tests."""
-        if not self._position:
-            return None
-        var span = 0 if self._flags.is_unmapped() else self.reference_span()
-        return self._position.value() + max(1, span)
-
-    def tags(self) -> DecodedTags[origin_of(self._tags)]:
+    def tags[
+        borrow: ImmOrigin
+    ](ref[borrow] self) -> DecodedTags[origin_of(self._tags)]:
         """Borrow ordered logical auxiliary fields."""
         return DecodedTags(Pointer(to=self._tags))
-
-    def tag(
-        self, name: StringSpan
-    ) raises -> Optional[DecodedTag[origin_of(self._tags)]]:
-        """Look up a logical auxiliary field by name."""
-        return self.tags().get(name)
 
 
 trait _DecodedReader(Movable):

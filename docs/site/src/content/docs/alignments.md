@@ -59,6 +59,39 @@ A long BAM CIGAR expands into logical operations. The decoded tag list omits
 the consumed `CG` field. Use the encoded view or `AlignmentRecord` when you
 need physical tags or the original bytes.
 
+## Write a generic alignment consumer
+
+Pass an `AlignmentView`, an `AlignmentRecord.view()` or a `DecodedAlignment`
+directly to a function constrained by `Alignment`. Use `ref` to borrow
+the argument. The same calls expose names, coordinates, flags, bases,
+scores, CIGARs and ordered auxiliary fields.
+
+```mojo
+from blazeseq import Alignment, BamReader, DecodedAlignment
+
+def report[A: Alignment](ref row: A) raises:
+    if case .some(nm) = row.tag("NM"):
+        print(row.qname(), row.reference_name(), row.alignment_end(), nm.as_int())
+
+def main() raises:
+    var reader = BamReader("reads.bam")
+    var decoded = DecodedAlignment()
+    while case .some(row) = reader.next_view():
+        report(row)
+        decoded.replace(row)
+        report(decoded)
+```
+
+Generic tag code can call `tag.decode_array_into(dst)` with a typed list
+such as `List[Int16]`. A type mismatch raises before replacing `dst`.
+Use `as_array[dtype]()` on a concrete tag for zero-copy access.
+
+For generic functions that return a borrowed field, supply the origin
+of the argument to the associated type, for example
+`def bases[A: Alignment, src: ImmOrigin](ref[src] row: A) -> A.Sequence[src]`.
+The same applies to `Quality` and `Cigar`. Callers that infer field types
+can continue using `row.sequence()`, `row.quality()` and `row.cigar()`.
+
 ## Choose a BAM decoder
 
 By default, `BamReader` and `BgzfReader` use `backend=.auto`. They prefer libdeflate and select zlib if the library or a required symbol is unavailable. Use `backend=.libdeflate` to require libdeflate or `backend=.zlib` to skip probing. Both path and byte-source BAM constructors accept this option.
@@ -191,6 +224,14 @@ def main() raises:
 | Header call | Result when present |
 | --- | --- |
 | `info()` | File metadata from `@HD`, including version (`VN`) and sort order (`SO`) |
+| `version()` | Numeric major and minor components of `VN`, or `None` if there is no `@HD` |
+| `is_empty()` | True only if both header text and reference dictionary are empty |
+| `references()` | All references in dictionary order, including binary-only entries |
+| `read_group_records()` | Read groups in header order |
+| `program_records()` | Programs in header order |
+| `program_roots()` | Programs with no previous program |
+| `program_leaves()` | Terminal programs after checking all previous-program links |
+| `comments()` | Borrowed comment text in order, preserving tabs, empty comments and duplicates |
 | `reference_id(name)` | Zero-based numeric reference ID |
 | `reference(id)` | Reference with `id`, `name` and `length`, including binary-only BAM entries |
 | `sequence(id)` | Original `@SQ` record with optional metadata such as `M5` and `UR` |
@@ -199,7 +240,17 @@ def main() raises:
 
 Lookups return `None` for missing entries. For example, a BAM binary dictionary can supply a reference even when `sequence(id)` returns `None`. Read a program's `PP` field with `record.get("PP")` and pass its value as a `String` to `program()` to find the previous program.
 
-Field names are case-sensitive. `get()` returns borrowed text or `None` for a missing field. Invalid keys raise. A value containing colons or spaces stays intact. The reader checks UTF-8 when you request text. Access the original bytes through `header.lines` if decoding fails.
+Program links can point forward or branch. `program_leaves()` raises for an
+unknown `PP` or a cycle. Other header operations remain available. Roots
+follow header order. Leaves follow noodles' order, which can differ from
+header order when a parent is removed from the candidate list.
+
+For SAM versions before 1.6, repeated keys within a header record resolve
+to the last value. Iteration preserves all original fields. Without `@HD`
+or from 1.6 onward, duplicate keys raise. Duplicate sequence names,
+read group IDs and program IDs across records always raise.
+
+Field names are case-sensitive. `get()` returns borrowed text or `None` for a missing field. Invalid keys raise. A value containing colons or spaces stays intact. The reader checks UTF-8 when you request text. Use `field.value_bytes()`, `record.comment_bytes()` or `header.lines` for the original bytes.
 
 Header views borrow the reader. Finish using them before the next read, or copy text into a `String` to keep it.
 

@@ -235,7 +235,9 @@ def add_header_line(mut header: AlignmentHeader, line: Span[Byte, _]) raises:
         raise Error("@HD must be first")
     var name = String()
     var length = 0
-    var version = False
+    if line[len(line) - 1] == 9:
+        raise Error("Empty SAM header field")
+    var duplicate = False
     var tags = _TagNames()
     var i = 4
     while i < len(line):
@@ -245,7 +247,7 @@ def add_header_line(mut header: AlignmentHeader, line: Span[Byte, _]) raises:
         var field = line[start:i]
         if len(field) < 4 or field[2] != 58:
             raise Error("Invalid SAM header field")
-        tags.add(field[0], field[1])
+        duplicate = tags.mark(field[0], field[1]) or duplicate
         var value = field[3:]
         if (sq and field[0] == 83 and field[1] == 78) or (
             (rg or pg) and field[0] == 73 and field[1] == 68
@@ -257,16 +259,25 @@ def add_header_line(mut header: AlignmentHeader, line: Span[Byte, _]) raises:
         elif sq and field[0] == 76 and field[1] == 78:
             length = _unsigned(value, 2147483647)
         elif hd and field[0] == 86 and field[1] == 78:
-            var dot = False
-            for j in range(len(value)):
-                if value[j] == 46 and not dot and j and j + 1 < len(value):
-                    dot = True
-                elif not 48 <= value[j] <= 57:
-                    raise Error("Invalid @HD version")
-            version = dot
+            var dot = 0
+            while dot < len(value) and value[dot] != 46:
+                dot += 1
+            if dot == 0 or dot + 1 >= len(value):
+                raise Error("Invalid @HD version")
+            var major = UInt32(_unsigned(value[:dot], 4294967295))
+            var minor = UInt32(_unsigned(value[dot + 1 :], 4294967295))
+            # The first VN selects the parser policy even when legacy
+            # headers repeat VN. Lookup still returns the last value.
+            if not header._version:
+                header._allow_duplicate_fields = major < 1 or (
+                    major == 1 and minor < 6
+                )
+            header._version = (major, minor)
         i += 1
-    if hd and not version:
-        raise Error("Missing or invalid @HD version")
+    if hd and not header._version:
+        raise Error("Missing @HD version")
+    if duplicate and not header._allow_duplicate_fields:
+        raise Error("Duplicate SAM header field")
     if sq:
         header._add_reference(name^, length)
         header._sequences.append(len(header.lines))

@@ -90,6 +90,10 @@ def test_both_formats() raises:
 
 def test_binary_only_dictionary() raises:
     var bam = BamReader(MemoryReader(member(header("@CO\tno SQ\n", 1))))
+    var only = BamReader(MemoryReader(member(header("", 1))))
+    assert_true(not only.header().is_empty())
+    var it = only.header().references()
+    assert_equal(String(it.__next__().name), "r")
     assert_true(not bam.header().info())
     assert_true(not bam.header().sequence(0))
     assert_equal(bam.header().reference_id("r").value(), 0)
@@ -100,6 +104,10 @@ def test_binary_only_dictionary() raises:
 
 def test_empty_header() raises:
     var empty = AlignmentHeader()
+    assert_true(empty.is_empty())
+    assert_true(not empty.version())
+    assert_equal(len(empty.comments()), 0)
+    assert_equal(len(empty.program_leaves()), 0)
     assert_true(not empty.info())
     assert_true(not empty.sequence(0))
     assert_true(not empty.reference(0))
@@ -121,10 +129,113 @@ def test_invalid_utf8_is_local() raises:
     assert_equal(String(group.get("ID").value()), "one")
     with assert_raises():
         _ = group.get("SM")
+    with assert_raises():
+        _ = bam.header().comments()
+    for field in group:
+        if field.name() == "SM":
+            assert_equal(field.value_bytes()[0], Byte(255))
     for entry in bam.header().records():
         if entry.kind() == "@CO":
+            assert_equal(entry.comment_bytes().value()[0], Byte(255))
             with assert_raises():
                 _ = entry.comment()
+
+
+def check_collections(ref h: AlignmentHeader) raises:
+    assert_true(not h.is_empty())
+    var version = h.version().value()
+    assert_equal(version[0], UInt32(1))
+    assert_equal(version[1], UInt32(5))
+    var comments = h.comments()
+    assert_equal(len(comments), 3)
+    assert_equal(String(comments[0]), "")
+    assert_equal(String(comments[1]), "two\tlines")
+    assert_equal(String(comments[2]), "two\tlines")
+    var groups = String()
+    for rg in h.read_group_records():
+        groups.write(rg.get("ID").value())
+    assert_equal(groups, "zx")
+    assert_equal(String(h.read_group("x").value().get("SM").value()), "new")
+    var programs = String()
+    for pg in h.program_records():
+        programs.write(pg.get("ID").value())
+    assert_equal(programs, "abcd")
+    var roots = h.program_roots()
+    var leaves = h.program_leaves()
+    assert_equal(len(roots), 2)
+    assert_equal(len(leaves), 2)
+    assert_equal(String(roots[0].get("ID").value()), "a")
+    assert_equal(String(roots[1].get("ID").value()), "d")
+    assert_equal(String(leaves[0].get("ID").value()), "d")
+    assert_equal(String(leaves[1].get("ID").value()), "c")
+    var n = 0
+    for entry in h.references():
+        assert_equal(entry.id, n)
+        assert_equal(entry.length, 100)
+        assert_equal(String(entry.name), "r")
+        n += 1
+    assert_equal(n, 1)
+
+
+def test_collections() raises:
+    var text = String(
+        "@HD\tSO:coordinate\tVN:1.5\n@RG\tID:z\n@CO\t\n@PG\tID:a\n"
+        "@RG\tID:x\tSM:old\tSM:new\n@PG\tID:b\tPP:a\n@CO\ttwo\tlines\n"
+        "@PG\tID:c\tPP:b\n@PG\tID:d\n@SQ\tSN:r\tLN:100\n@CO\ttwo\tlines\n"
+    )
+    var sam = SamReader(MemoryReader(text), capacity=1)
+    var bam = BamReader(MemoryReader(member(header(text, 1))), capacity=1)
+    check_collections(sam.header())
+    check_collections(bam.header())
+
+
+def test_program_graph() raises:
+    var text = String("@PG\tID:a\tPP:b\n@PG\tID:b\n@PG\tID:c\tPP:b\n")
+    var r = SamReader(MemoryReader(text))
+    var leaves = r.header().program_leaves()
+    assert_equal(len(leaves), 2)
+    assert_equal(String(leaves[0].get("ID").value()), "a")
+    assert_equal(String(leaves[1].get("ID").value()), "c")
+    for bad in [
+        "@PG\tID:a\tPP:missing\n",
+        "@PG\tID:a\tPP:a\n",
+        "@PG\tID:a\tPP:b\n@PG\tID:b\tPP:a\n",
+        "@PG\tID:z\tPP:a\n@PG\tID:a\tPP:b\n@PG\tID:b\tPP:a\n",
+    ]:
+        var sam = SamReader(MemoryReader(bad))
+        var bam = BamReader(MemoryReader(member(header(bad))))
+        assert_true(sam.header().program("a"))
+        with assert_raises():
+            _ = sam.header().program_leaves()
+        with assert_raises():
+            _ = bam.header().program_leaves()
+
+
+def test_version_and_keys() raises:
+    for bad in [
+        "@HD\tVN:4294967296.0\n",
+        "@HD\tVN:1.4294967296\n",
+        "@HD\tVN:1.6\t\n",
+        "@RG\tID:x\tSM:one\tSM:two\n",
+        "@HD\tVN:1.6\n@RG\tID:x\tSM:one\tSM:two\n",
+        "@HD\tVN:1.5\n@PG\tID:x\n@PG\tID:x\n",
+        "@RG\tID:x\n@RG\tID:x\n",
+        "@SQ\tSN:r\tLN:1\n@SQ\tSN:r\tLN:1\n",
+        "@PG\tPN:missing\n",
+        "@SQ\tSN:r\n",
+        "@RG\tID:r\tSM:\n",
+    ]:
+        with assert_raises():
+            _ = SamReader(MemoryReader(bad))
+        with assert_raises():
+            _ = BamReader(MemoryReader(member(header(bad))))
+    var legacy = SamReader(
+        MemoryReader("@HD\tVN:1.5\tVN:1.6\n@RG\tID:r\tSM:1\tSM:2\n")
+    )
+    assert_equal(legacy.header().version().value()[1], UInt32(6))
+    assert_equal(
+        String(legacy.header().read_group("r").value().get("SM").value()), "2"
+    )
 
 
 def main() raises:

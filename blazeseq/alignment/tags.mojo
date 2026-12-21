@@ -22,13 +22,18 @@ struct _TagNames(Movable):
         self.seen = Array[UInt64, 52](fill=0)
 
     def add(mut self, a: Byte, b: Byte) raises:
+        if self.mark(a, b):
+            raise Error("Duplicate alignment tag")
+
+    def mark(mut self, a: Byte, b: Byte) raises -> Bool:
+        """Validate a key and return whether it was already present."""
         if not _valid_tag_name(a, b):
             raise Error("Invalid alignment tag name")
         var i = _index(a)
         var bit = UInt64(1) << UInt64(_index(b))
-        if self.seen[i] & bit:
-            raise Error("Duplicate alignment tag")
+        var duplicate = (self.seen[i] & bit) != 0
         self.seen[i] |= bit
+        return duplicate
 
 
 def _hex(data: Span[Byte, _]) raises:
@@ -196,14 +201,70 @@ struct _ArrayIter[d: DType, o: ImmOrigin](Iterator):
         return self.array._read(self.offset)
 
 
+trait TagValue(Deinitable, ImplicitlyCopyable):
+    """Common scalar and text access on native and decoded tags."""
+
+    comptime Text: Writable & Deinitable & ImplicitlyCopyable
+
+    def name(self) -> Self.Text:
+        ...
+
+    def kind(self) -> Self.Text:
+        ...
+
+    def subtype(self) raises -> Self.Text:
+        ...
+
+    def as_string(self) raises -> Self.Text:
+        ...
+
+    def as_hex(self) raises -> Self.Text:
+        ...
+
+    def as_int(self) raises -> Int:
+        ...
+
+    def as_float(self) raises -> Float64:
+        ...
+
+    def as_char(self) raises -> Byte:
+        ...
+
+    def decode_array_into[d: DType](self, mut dst: List[Scalar[d]]) raises:
+        """Replace dst with typed elements, preserving it on a type mismatch."""
+        ...
+
+
+trait TagIterator(Deinitable, Movable):
+    """Iterate borrowed tag values."""
+
+    comptime Element: TagValue
+
+    def __next__(mut self) raises StopIteration -> Self.Element:
+        ...
+
+
+trait TagCollection(Deinitable, ImplicitlyCopyable):
+    """Auxiliary fields with ordered iteration and lookup."""
+
+    comptime Iter: TagIterator
+
+    def __iter__(self) -> Self.Iter:
+        ...
+
+    def get(self, name: StringSpan) raises -> Optional[Self.Iter.Element]:
+        ...
+
+
 @fieldwise_init
-struct AlignmentTag[o: ImmOrigin](ImplicitlyCopyable):
+struct AlignmentTag[o: ImmOrigin](TagValue):
     """One validated native tag borrowed from an alignment.
 
     Parameters:
         o: Lifetime of the backing alignment bytes.
     """
 
+    comptime Text = StringSpan[origin=Self.o]
     var _name: Span[Byte, Self.o]
     var _kind: Span[Byte, Self.o]
     var _value: Span[Byte, Self.o]
@@ -345,6 +406,14 @@ struct AlignmentTag[o: ImmOrigin](ImplicitlyCopyable):
             raise Error("Wrong alignment array dtype")
         return self._array[d]()
 
+    def decode_array_into[d: DType](self, mut dst: List[Scalar[d]]) raises:
+        """Decode a B array into reusable typed storage."""
+        var values = self.as_array[d]()
+        dst.clear()
+        dst.reserve(len(values))
+        for value in values:
+            dst.append(value)
+
     def _array[d: DType](self) -> AlignmentArray[d, Self.o]:
         if self._packed:
             return AlignmentArray[d, Self.o](
@@ -359,7 +428,7 @@ struct AlignmentTag[o: ImmOrigin](ImplicitlyCopyable):
 
 
 @fieldwise_init
-struct AlignmentTags[o: ImmOrigin](ImplicitlyCopyable):
+struct AlignmentTags[o: ImmOrigin](TagCollection):
     """Ordered access to native auxiliary fields without an index or copies.
 
     Parameters:
@@ -368,6 +437,8 @@ struct AlignmentTags[o: ImmOrigin](ImplicitlyCopyable):
 
     var _data: Span[Byte, Self.o]
     var _packed: Bool
+
+    comptime Iter = _TagIter[Self.o]
 
     def __iter__(self) -> _TagIter[Self.o]:
         """Visit every stored tag, including a physical BAM CG tag.
@@ -399,7 +470,7 @@ struct AlignmentTags[o: ImmOrigin](ImplicitlyCopyable):
 
 
 @fieldwise_init
-struct _TagIter[o: ImmOrigin](Iterator):
+struct _TagIter[o: ImmOrigin](Iterator, TagIterator):
     comptime Element = AlignmentTag[Self.o]
     var data: Span[Byte, Self.o]
     var packed: Bool

@@ -1,9 +1,9 @@
 """Shared field operations on SAM, packed BAM and retained alignments."""
 
-from std.testing import TestSuite, assert_equal, assert_true
+from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 from blazeseq import (
     Alignment,
-    AlignmentView,
+    DecodedAlignment,
     AlignmentFlags,
     BamReader,
     SamReader,
@@ -66,14 +66,27 @@ def check[
     assert_equal(dst, scores)
 
 
-def check_names[
-    o: ImmOrigin, h: ImmOrigin, e: Int
-](ref row: AlignmentView[o, h, e]) raises:
+def check_names[A: Alignment](ref row: A) raises:
     assert_equal(String(row.qname()), "pair1")
     assert_equal(String(row.reference_name()), "chr1")
     assert_equal(String(row.mate_reference_name()), "chr2")
     assert_equal(row.tag("NM").value().as_int(), 1)
     assert_true(not row.tag("RG"))
+    assert_equal(String(row.tag("ZZ").value().as_string()), "a b")
+    assert_equal(String(row.tag("XY").value().subtype()), "s")
+    var values = List[Int16]()
+    row.tag("XY").value().decode_array_into(values)
+    assert_equal(values[0], Int16(-2))
+    assert_equal(values[1], Int16(7))
+    with assert_raises():
+        row.tag("NM").value().decode_array_into(values)
+    assert_equal(len(values), 2)
+    assert_equal(row.phred(4), Byte(40))
+    assert_equal(row.reference_id().value(), 0)
+    assert_equal(row.mate_reference_id().value(), 1)
+    assert_equal(row.alignment_end().value(), 3)
+    assert_equal(row.overlap_end().value(), 3)
+    assert_equal(String(row.cigar()), "1S2M1I1M")
     var names = String()
     for tag in row.tags():
         names.write(tag.name())
@@ -88,6 +101,12 @@ def test_iteration() raises:
     var packed = bam.next_view().value()
     check(text, "ACGTN", [0, 10, 20, 30, 40], dst)
     check(packed, "ACGTN", [0, 10, 20, 30, 40], dst)
+    var owner = DecodedAlignment()
+    owner.replace(text)
+    check_names(owner)
+    check(owner, "ACGTN", [0, 10, 20, 30, 40], dst)
+    owner.replace(packed)
+    check_names(owner)
     check_names(text)
     check_names(packed)
     var saved_text = text.to_record()

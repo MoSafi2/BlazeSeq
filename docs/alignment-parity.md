@@ -13,14 +13,15 @@ specific cases. Full differential coverage is still open.
 | noodles source and operation | BlazeSeq | Evidence or remaining acceptance test |
 |---|---|---|
 | Both io/reader.rs, read_header and read_record | SamReader and BamReader, next_view, next_record, read_into | sam/test_reader, bam/test_reader, bam/test_boundaries. Test EOF separately from corruption and retain the previous owner on either outcome. |
-| SAM alignment/record.rs, core fields | Alignment and AlignmentView | bam/compare compares mandatory fields. Names and tags require a concrete view. Add generic access with independent header and record lifetimes. |
+| SAM alignment/record.rs, core fields | AlignmentView and DecodedAlignment implement Alignment | bam/test_fields runs generic consumers over SAM, BAM, retained views and decoded owners. generic_decoded_stale checks invalidation on reuse. |
 | SAM alignment/record/flags.rs | AlignmentFlags, twelve named masks and predicates, contains, intersects, bitwise operations | sam/test_reader and bam/test_fields cover the standard bits. BlazeSeq retains reserved bits. |
 | SAM alignment/record/cigar.rs | CigarOperations, query_length, reference_span, decode_into | bam/test_cigar covers all nine operations, empty fields and logical long CIGARs. Compare long decoded lists with noodles. |
 | SAM alignment/record/sequence.rs and quality_scores.rs | Iteration and decode_into on sequence and quality | bam/test_fields covers retained and borrowed rows, missing fields, odd lengths, Phred limits and stored orientation. |
 | SAM alignment/record/data.rs | tags, tag, typed access and borrowed arrays | bam/test_tags covers native fields and decoded scalar, text, hex and array values for all seven array subtypes. |
 | SAM alignment/record_buf.rs and both io/reader.rs, read_record_buf and record_bufs | DecodedAlignment, read_decoded_into, next_decoded, decoded_records | bam/test_decoded covers ownership after reader destruction, storage reuse, EOF, failures, long CIGARs and indexed queries. Compile-failure tests check stale sequence and array borrows. |
 | SAM record/data/field/value/base_modifications.rs | **Missing** structured MM groups | Compare group order, strands, status, multiple codes, numeric IDs and delta expansion for both orientations. Reject malformed or out-of-range groups. |
-| SAM header.rs and header/record | AlignmentHeader, records, info, reference, sequence, program, read_group, comment | bam/test_header and sam/test_reader cover dictionaries and metadata. Compare ordered comments, duplicate IDs, missing fields and program chains. |
+| SAM header.rs and header/record | AlignmentHeader metadata, ordered collections, field lookup and byte access | bam/test_header and sam/test_reader cover dictionaries, version-dependent repeated keys, duplicate IDs, missing fields, ordered comments and invalid UTF-8. |
+| SAM header/programs.rs | program_roots and program_leaves | bam/test_header covers forward links, branching, leaf order, missing links and cycles. program_leaf_stale checks the list of borrowed records. |
 | Both io/reader/builder.rs and io/reader.rs | Paths and injected sources, checked reads and convenience loops | Compare plain, gzip and BGZF input where applicable. Review raw header access and source recovery separately. |
 
 ## Index operations
@@ -46,6 +47,18 @@ specific cases. Full differential coverage is still open.
 - Index metadata is optional. Missing counts remain unknown. Placed
   unmapped records contribute to a reference's unmapped count. The
   unplaced tail is counted separately.
+
+## Header compatibility
+
+- Like noodles, use the first VN to select the duplicate-key policy.
+  Before 1.6 the last value wins. Raw iteration preserves every occurrence.
+- BlazeSeq also accepts bare `@CO` as an empty comment for compatibility
+  with existing inputs. noodles requires a tab after the prefix.
+- BlazeSeq requires printable ASCII identifiers and limits reference
+  lengths to 2147483647. Free-form field and comment bytes remain accessible
+  even if UTF-8 conversion fails.
+- A binary-only BAM dictionary populates `references()` without inventing
+  text records. Program graph validation runs on `program_leaves()`.
 
 ## Scope after 1A
 
