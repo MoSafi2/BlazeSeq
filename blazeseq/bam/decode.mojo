@@ -1,5 +1,7 @@
 """Checked BAM core and variable-field boundaries over a complete record."""
 
+from blazeseq.CONSTS import simd_width
+from blazeseq.utils import memchr
 from blazeseq.alignment.fields import _le32, _CigarStats, CigarKind
 from blazeseq.alignment.tags import _TagNames, _hex, _width
 from blazeseq.alignment.record import _Slice, _Layout, AlignmentFlags
@@ -36,9 +38,8 @@ def _check_aux(
             raise Error("Expected CG:B,I for BAM CIGAR placeholder")
         if kind == 90 or kind == 72:  # Z, H
             var value = i
-            while i < len(d) and d[i]:
-                i += 1
-            if i == len(d):
+            i = memchr(d, 0, value)
+            if i < 0:
                 raise Error("Unterminated BAM tag")
             if kind == 72:
                 _hex(d[value:i])
@@ -70,6 +71,45 @@ def _check_aux(
     return actual
 
 
+@inline(.always)
+def _valid_name(name: Span[Byte, _]) -> Bool:
+    # Short QNAMEs often fit one 16-byte vector plus a few trailing bytes.
+    # Load only complete vectors, excluding the terminator and CIGAR.
+    comptime width = 16
+    var i = 0
+    while i + width <= len(name):
+        var v = name.unsafe_ptr().unsafe_load[width=width](i)
+        if (v.lt(33) | v.gt(126) | v.eq(64)).reduce_or():
+            return False
+        i += width
+    for ch in name[i:]:
+        if ch < 33 or ch > 126 or ch == 64:
+            return False
+    return True
+
+
+@inline(.always)
+def _valid_scores[missing: Bool](scores: Span[Byte, _]) -> Bool:
+    var i = 0
+    while i + simd_width <= len(scores):
+        var v = scores.unsafe_ptr().unsafe_load[width=simd_width](i)
+        comptime if missing:
+            if v.ne(255).reduce_or():
+                return False
+        else:
+            if v.gt(93).reduce_or():
+                return False
+        i += simd_width
+    for score in scores[i:]:
+        comptime if missing:
+            if score != 255:
+                return False
+        else:
+            if score > 93:
+                return False
+    return True
+
+
 def decode(d: Span[Byte, _], header: AlignmentHeader) raises -> _Layout:
     """Validate one BAM record body and locate its variable fields."""
     if len(d) < 32:
@@ -89,9 +129,8 @@ def decode(d: Span[Byte, _], header: AlignmentHeader) raises -> _Layout:
     var aux = qual + n
     if aux > len(d) or name_end < 34 or d[name_end - 1] != 0:
         raise Error("Invalid BAM record layout")
-    for ch in d[32 : name_end - 1]:
-        if ch < 33 or ch > 126 or ch == 64:
-            raise Error("Invalid BAM QNAME")
+    if not _valid_name(d[32 : name_end - 1]):
+        raise Error("Invalid BAM QNAME")
     var name = _Slice(32, name_end - 1)
     if name_end == 34 and d[32] == 42:
         name.end = 32
@@ -113,14 +152,11 @@ def decode(d: Span[Byte, _], header: AlignmentHeader) raises -> _Layout:
     var scores = _Slice(qual, aux)
     if n and d[qual] == 255:
         # SAM v1 section 4.2.3 requires the entire missing field to be 0xff.
-        for score in d[qual:aux]:
-            if score != 255:
-                raise Error("Inconsistent missing BAM quality")
+        if not _valid_scores[True](d[qual:aux]):
+            raise Error("Inconsistent missing BAM quality")
         scores.end = qual
-    else:
-        for score in d[qual:aux]:
-            if score > 93:
-                raise Error("Invalid BAM quality score")
+    elif not _valid_scores[False](d[qual:aux]):
+        raise Error("Invalid BAM quality score")
     return _Layout(
         name,
         _reference(header, ref_id),

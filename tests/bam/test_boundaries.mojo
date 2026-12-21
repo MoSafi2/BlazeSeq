@@ -1,5 +1,6 @@
 """Exercise the public reader with independently framed, byte-exact BAM data."""
 
+from blazeseq.CONSTS import simd_width
 from blazeseq import AlignmentRecord, BamReader, MemoryReader
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
@@ -452,3 +453,79 @@ def test_short_cg() raises:
     reject(data, "opcode")
     data[48] = 67
     reject(data, "CG:B,I")
+
+
+def test_qname_chunk_boundaries() raises:
+    for size in [15, 16, 17, 31, 32, 33, 254]:
+        var data = body()
+        data[8] = Byte(size + 1)
+        data[32] = 33
+        data[33] = 126
+        for _ in range(size - 2):
+            data.append(126)
+        data.append(0)
+        var valid = reader(data)
+        assert_equal(valid.next_view().value().qname().byte_length(), size)
+        for offset in [0, 14, size // 2, size - 1]:
+            for invalid in [32, 64, 127, 255]:
+                var bad = data.copy()
+                bad[32 + offset] = Byte(invalid)
+                reject(bad, "QNAME")
+
+
+def test_quality_chunk_boundaries() raises:
+    for size in [
+        simd_width - 1,
+        simd_width,
+        simd_width + 1,
+        2 * simd_width + 3,
+    ]:
+        var data = body()
+        data[16] = Byte(size)
+        for _ in range((size + 1) // 2):
+            data.append(0x11)
+        var start = len(data)
+        for _ in range(size):
+            data.append(93)
+        # A following tag with a 255 byte must not affect validation.
+        data.extend([88, 89, 67, 255])
+        var valid = reader(data)
+        assert_equal(len(valid.next_view().value().quality()), size)
+        for i in [0, size // 2, size - 1]:
+            var bad = data.copy()
+            bad[start + i] = 94
+            reject(bad, "quality score")
+        for i in range(size):
+            data[start + i] = 255
+        var missing = reader(data)
+        assert_equal(len(missing.next_view().value().quality()), 0)
+        for i in [1, size // 2, size - 1]:
+            var bad = data.copy()
+            bad[start + i] = 93
+            reject(bad, "missing BAM quality")
+
+
+def test_tag_terminator_boundaries() raises:
+    for size in [
+        0,
+        1,
+        simd_width - 1,
+        simd_width,
+        simd_width + 1,
+        2 * simd_width,
+    ]:
+        for kind in [90, 72]:
+            var data = body()
+            data.extend([88, 89, Byte(kind)])
+            for _ in range(size):
+                data.append(65)
+            reject(data, "Unterminated BAM tag")
+            data.append(0)
+            data.extend([78, 77, 67, 0])
+            if kind == 72 and size % 2:
+                reject(data, "Odd-length hex")
+                continue
+            var valid = reader(data)
+            var row = valid.next_view().value()
+            assert_equal(len(row.tag("XY").value().raw_value()), size)
+            assert_equal(row.tag("NM").value().as_int(), 0)

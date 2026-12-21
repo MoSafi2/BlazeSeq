@@ -1,5 +1,7 @@
 # Single-core BGZF and BAM benchmarks
 
+See the [subsequent BAM validation profile](validation.md) for updated filtering times. The codec comparison below used the phase 5 decoder at `6720e543`.
+
 BlazeSeq uses libdeflate by default for complete BGZF members. In this run,
 switching from zlib to libdeflate improved raw BGZF throughput by 2.78× on
 chromosome 11 and 2.83× on chromosome 20. Checked BAM filtering improved by
