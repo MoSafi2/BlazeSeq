@@ -1,0 +1,105 @@
+"""Regression tests for the comparison harness. No native dependencies."""
+
+import io
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(
+    0, str(Path(__file__).resolve().parents[2] / "benchmark/alignments/suite")
+)
+
+import bench
+import datasets
+import differential as diff
+import report
+
+ROW = b"q\t0\tref\t1\t30\t1M4N1M\t=\t10\t-5\tAC\t!!\tNM:i:1\tXB:B:s,-1,2\n"
+
+
+class Records(unittest.TestCase):
+    def compare_rows(self, expected, actual):
+        return diff.compare(
+            {"htslib": io.BytesIO(expected), "dump": io.BytesIO(actual)}
+        )
+
+    def test_normalization(self):
+        other = ROW.replace(b"\t=\t", b"\tref\t").replace(
+            b"NM:i:1\tXB:B:s,-1,2", b"XB:B:s,-1,2\tNM:i:1"
+        )
+        self.assertEqual(
+            self.compare_rows(ROW, other), dict(records=1, tags=2, references=0)
+        )
+
+    def test_tlen(self):
+        encoded = b"-2147483648\t" + ROW.replace(b"-5", b"0")
+        self.assertEqual(diff.record(encoded, "noodles")["TLEN"], b"-2147483648")
+
+    def test_field_difference(self):
+        for before, after, key in [
+            (b"AC", b"AG", "SEQ"),
+            (b"!!", b"!#", "QUAL"),
+            (b"1M4N", b"1M4D", "CIGAR"),
+            (b"-1,2", b"-1,3", "tags"),
+            (b"B:s", b"B:i", "tags"),
+            (b"NM:i:1", b"NM:i:2", "tags"),
+        ]:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                self.compare_rows(ROW, ROW.replace(before, after))
+
+    def test_duplicate_and_short_read(self):
+        for actual in [b"", ROW + ROW]:
+            with self.assertRaisesRegex(ValueError, "EOF"):
+                self.compare_rows(ROW, actual)
+
+    def test_dictionary_order(self):
+        a, b = b"@SQ\tSN:a\tLN:5\n", b"@SQ\tSN:b\tLN:5\n"
+        with self.assertRaisesRegex(ValueError, "SN"):
+            self.compare_rows(a + b, b + a)
+
+    def test_overlap(self):
+        row = diff.record(ROW, "htslib")
+        self.assertTrue(diff.overlaps(row, ("ref", 4, 5)))
+        self.assertFalse(diff.overlaps(row, ("ref", 6, 7)))
+        row["CIGAR"] = b"2I"
+        self.assertTrue(diff.overlaps(row, ("ref", 0, 1)))
+        self.assertFalse(diff.overlaps(row, ("ref", 1, 2)))
+
+    def test_generator(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "seed.sam"
+            datasets.generate(path, 10, 7, 23, True)
+            data = path.read_bytes()
+            datasets.generate(path, 10, 7, 23, True)
+            self.assertEqual(path.read_bytes(), data)
+            self.assertEqual(self.compare_rows(data, data)["tags"], 120)
+
+
+class Reports(unittest.TestCase):
+    def test_summary(self):
+        trials = [
+            dict(
+                path="p",
+                mode="full",
+                workers=1,
+                reader="blaze",
+                seconds=t,
+                cpu_seconds=t,
+                rss_mib=2,
+                records_s=6 / t,
+                input_mib_s=10 / t,
+            )
+            for t in (1, 2, 9)
+        ]
+        (row,) = bench.summarize(trials)
+        self.assertEqual(row["seconds"], 2)
+        self.assertEqual(row["mad_seconds"], 1)
+        base = dict(
+            cpu="CPU", cpus=[1], platform="Linux", hashes={"p": "abc"}, summary=[row]
+        )
+        candidate = dict(base, summary=[dict(row, seconds=3)])
+        self.assertEqual(list(report.compare(base, candidate))[0][2], 50)
+        for changed in [dict(hashes={"p": "bad"}), dict(cpus=[1, 2])]:
+            with self.assertRaises(ValueError):
+                list(report.compare(base, dict(candidate, **changed)))

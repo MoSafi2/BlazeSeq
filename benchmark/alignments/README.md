@@ -1,5 +1,7 @@
 # Single-core BGZF and BAM benchmarks
 
+Use the [SAM/BAM correctness and performance suite](suite/README.md) for new comparisons. The tables below describe earlier revisions.
+
 See [raw, checked and fully decoded BAM scans](readers/README.md) for BlazeSeq, HTSlib, noodles, Sambamba/BioD and pbsamoa.
 
 See [parallel decoding](parallel.md) for one, two and four workers on both codecs.

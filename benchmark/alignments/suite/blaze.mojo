@@ -1,0 +1,189 @@
+"""Public alignment reader workloads. Text output is for untimed comparisons."""
+
+from blazeseq import (
+    Alignment,
+    AlignmentRecord,
+    AlignmentHeader,
+    BamReader,
+    DecodedAlignment,
+    SamReader,
+)
+from blazeseq.io import Reader
+from blazeseq.alignment.reader import _AlignmentReader
+from blazeseq.alignment.tags import TagValue
+from std.sys import argv
+
+
+def array_text[d: DType, T: TagValue](tag: T, mut line: String) raises:
+    var values = List[Scalar[d]]()
+    tag.decode_array_into[d](values)
+    for value in values:
+        line.write(",", value)
+
+
+def field(var text: String) -> String:
+    if not text:
+        return "*"
+    return text^
+
+
+def emit[A: Alignment](ref row: A) raises:
+    var line = String()
+    line.write(
+        field(String(row.qname())),
+        "\t",
+        row.flags().bits,
+        "\t",
+        field(String(row.reference_name())),
+        "\t",
+        row.position().or_else(-1) + 1,
+        "\t",
+        Int(row.mapping_quality().or_else(255)),
+        "\t",
+        field(String(row.cigar())),
+        "\t",
+        field(String(row.mate_reference_name())),
+        "\t",
+        row.mate_position().or_else(-1) + 1,
+        "\t",
+        row.template_length(),
+        "\t",
+        field(String(row.sequence())),
+        "\t",
+        field(String(row.quality())),
+    )
+    for tag in row.tags():
+        var k = String(tag.kind())
+        line.write("\t", tag.name(), ":")
+        if k == "B":
+            var sub = String(tag.subtype())
+            line.write("B:", sub)
+            if sub == "c":
+                array_text[DType.int8](tag, line)
+            elif sub == "C":
+                array_text[DType.uint8](tag, line)
+            elif sub == "s":
+                array_text[DType.int16](tag, line)
+            elif sub == "S":
+                array_text[DType.uint16](tag, line)
+            elif sub == "i":
+                array_text[DType.int32](tag, line)
+            elif sub == "I":
+                array_text[DType.uint32](tag, line)
+            elif sub == "f":
+                array_text[DType.float32](tag, line)
+            else:
+                raise Error("Unknown subtype")
+        elif k == "Z":
+            line.write("Z:", tag.as_string())
+        elif k == "H":
+            line.write("H:", tag.as_hex())
+        elif k == "A":
+            line.write("A:", chr(Int(tag.as_char())))
+        elif k == "f":
+            line.write("f:", tag.as_float())
+        else:
+            line.write("i:", tag.as_int())
+    print(line)
+
+
+def owners[R: _AlignmentReader](mut reader: R, mode: String) raises:
+    var count = 0
+    var total = 0
+    if mode == "full" or mode == "dump":
+        var row = DecodedAlignment()
+        var dump = mode == "dump"
+        while reader.read_into(row):
+            count += 1
+            if dump:
+                emit(row)
+            else:
+                total += (
+                    row.sequence_length()
+                    + len(row.quality())
+                    + len(row.cigar())
+                    + len(row.tags())
+                )
+    elif mode == "dump-owned":
+        var record = AlignmentRecord()
+        while reader.read_into(record):
+            emit(record)
+    elif mode == "dump-record":
+        while case .some(var record) = reader.next_record():
+            emit(record)
+    elif mode == "dump-decoded":
+        while case .some(var row) = reader.next_decoded():
+            emit(row)
+    else:
+        raise Error("Unknown workload")
+    if not mode.startswith("dump"):
+        print(count, total)
+
+
+def dictionary(header: AlignmentHeader):
+    for i in range(header.reference_count()):
+        print(
+            "@SQ\tSN:",
+            header.reference(i).value().name,
+            "\tLN:",
+            header.lengths[i],
+            sep="",
+        )
+
+
+def scan[R: Reader](var reader: SamReader[R], mode: String) raises:
+    if mode.startswith("dump"):
+        dictionary(reader.header())
+    if mode != "dump-view" and mode != "filter" and mode != "scan":
+        owners(reader, mode)
+        return
+    var count = 0
+    var total = 0
+    var dump = mode == "dump-view"
+    var filtering = mode == "filter"
+    while case .some(view) = reader.next_view():
+        count += 1
+        if dump:
+            emit(view)
+        elif filtering:
+            if (
+                view.flags().bits & 2308
+            ) == 0 and view.mapping_quality().or_else(255) >= 30:
+                total += 1
+    if not mode.startswith("dump"):
+        print(count, total)
+
+
+def scan(var reader: BamReader, mode: String) raises:
+    if mode.startswith("dump"):
+        dictionary(reader.header())
+    if mode != "dump-view" and mode != "filter" and mode != "scan":
+        owners(reader, mode)
+        return
+    var count = 0
+    var total = 0
+    var dump = mode == "dump-view"
+    var filtering = mode == "filter"
+    while case .some(view) = reader.next_view():
+        count += 1
+        if dump:
+            emit(view)
+        elif filtering:
+            if (
+                view.flags().bits & 2308
+            ) == 0 and view.mapping_quality().or_else(255) >= 30:
+                total += 1
+    if not mode.startswith("dump"):
+        print(count, total)
+
+
+def main() raises:
+    var args = argv()
+    var path = args[1]
+    var workers = Int(args[3])
+    if path.endswith(".bam"):
+        scan(BamReader(path, workers=workers), args[2])
+    elif path.endswith(".bgz"):
+        scan(SamReader.open_bgzf(path, workers=workers), args[2])
+    else:
+        scan(SamReader(path), args[2])

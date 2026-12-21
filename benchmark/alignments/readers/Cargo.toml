@@ -1,5 +1,6 @@
 [package]
 name="compare-bam"
+default-run="compare-bam"
 edition="2024"
 version="0.1.0"
 [dependencies]
