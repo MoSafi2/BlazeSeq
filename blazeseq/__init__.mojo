@@ -93,6 +93,9 @@ from blazeseq.fastq.device_reader import DeviceBatches
 from blazeseq.alignment import (
     Alignment,
     AlignmentHeader,
+    AlignmentHeaderRecord,
+    AlignmentHeaderField,
+    AlignmentReference,
     AlignmentFlags,
     CigarKind,
     CigarOp,

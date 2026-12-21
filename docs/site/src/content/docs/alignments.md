@@ -99,6 +99,46 @@ Both readers borrow the original bytes. BAM supports constant-time length and in
 
 `tag.raw_value()` includes the array subtype and framing. `values.raw_bytes()` returns only the comma-separated SAM elements or little-endian BAM payload. Finish using tags, text and arrays before advancing the reader or replacing the owning record. A physical BAM `CG` tag remains accessible even when it supplies the logical CIGAR.
 
+## Inspect the header
+
+Both readers expose the header before the first alignment. Iterate over `reader.header().records()` for text records in input order. Each record yields its fields in storage order. Comments preserve tabs and have no fields.
+
+```mojo
+from blazeseq import BamReader
+
+def main() raises:
+    var reader = BamReader("reads.bam")
+    for record in reader.header().records():
+        if case .some(text) = record.comment():
+            print(text)
+        for field in record:
+            print(record.kind(), field.name(), field.value())
+
+    while case .some(row) = reader.next_view():
+        if case .some(id) = row.reference_id():
+            print(reader.header().reference(id).value().length)
+        if case .some(rg) = row.tag("RG"):
+            var key = String(rg.as_string())
+            if case .some(group) = reader.header().read_group(key):
+                if case .some(sample) = group.get("SM"):
+                    print(sample)
+```
+
+| Header call | Result when present |
+| --- | --- |
+| `info()` | File metadata from `@HD`, including version (`VN`) and sort order (`SO`) |
+| `reference_id(name)` | Zero-based numeric reference ID |
+| `reference(id)` | Reference with `id`, `name` and `length`, including binary-only BAM entries |
+| `sequence(id)` | Original `@SQ` record with optional metadata such as `M5` and `UR` |
+| `read_group(id)` | `@RG` record for a read group |
+| `program(id)` | `@PG` record for a program |
+
+Lookups return `None` for missing entries. For example, a BAM binary dictionary can supply a reference even when `sequence(id)` returns `None`. Read a program's `PP` field with `record.get("PP")` and pass its value as a `String` to `program()` to find the previous program.
+
+Field names are case-sensitive. `get()` returns borrowed text or `None` for a missing field. Invalid keys raise. A value containing colons or spaces stays intact. The reader checks UTF-8 when you request text. Access the original bytes through `header.lines` if decoding fails.
+
+Header views borrow the reader. Finish using them before the next read, or copy text into a `String` to keep it.
+
 ## References and validation
 
 With an `@SQ` dictionary, every named SAM reference and mate must match a declared `SN`. The reader resolves `=` to the current reference. Unknown names raise a parse error. The reader preserves FLAG bits, including on placed unmapped reads.

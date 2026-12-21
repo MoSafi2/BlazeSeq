@@ -269,6 +269,7 @@ def add_header_line(mut header: AlignmentHeader, line: Span[Byte, _]) raises:
         raise Error("Missing or invalid @HD version")
     if sq:
         header._add_reference(name^, length)
+        header._sequences.append(len(header.lines))
     elif rg or pg:
         if not name.byte_length():
             raise Error("Missing SAM header ID")
