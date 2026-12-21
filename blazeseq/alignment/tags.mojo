@@ -1,5 +1,6 @@
 """Shared validation and borrowed access for SAM and BAM auxiliary fields."""
 
+from std.builtin.globals import global_constant
 from std.memory import bitcast
 from std.os import abort
 from .fields import _valid_tag_name, _le32
@@ -38,17 +39,24 @@ def _hex(data: Span[Byte, _]) raises:
             raise Error("Invalid hex tag")
 
 
+def _tag_widths() -> Array[Byte, 256]:
+    # BAM scalar widths in bytes. Zero marks an unsupported type.
+    var widths = Array[Byte, 256](fill=0)
+    for code in [65, 67, 99]:  # A, C, c
+        widths[code] = 1
+    for code in [83, 115]:  # S, s
+        widths[code] = 2
+    for code in [73, 105, 102]:  # I, i, f
+        widths[code] = 4
+    widths[100] = 8  # d
+    return widths^
+
+
+comptime _TAG_WIDTHS = _tag_widths()
+
+
 def _width(kind: Byte) -> Int:
-    # Width of a validated BAM numeric code or character.
-    if kind == 99 or kind == 67 or kind == 65:
-        return 1
-    if kind == 115 or kind == 83:
-        return 2
-    if kind == 100:
-        return 8
-    if kind == 105 or kind == 73 or kind == 102:
-        return 4
-    return 0
+    return Int(global_constant[_TAG_WIDTHS]()[Int(kind)])
 
 
 def _integer(kind: Byte, data: Span[Byte, _], packed: Bool) -> Int:
