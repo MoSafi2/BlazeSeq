@@ -4,6 +4,7 @@ from std.testing import TestSuite, assert_equal, assert_true, assert_raises
 from blazeseq import (
     Alignment,
     AlignmentRecord,
+    AlignmentView,
     BaseModificationGroup,
     DecodedAlignment,
     MemoryReader,
@@ -379,6 +380,89 @@ def test_legacy_precedence() raises:
     data.extend("MmZA+m,0;\x00".as_bytes())
     var bam = reader(data)
     expect_error(bam.next_view().value(), .position_out_of_range, 0, 4)
+
+
+def check_mn[
+    A: Alignment
+](ref row: A, expected: Optional[ModificationErrorKind]) raises:
+    var groups: Optional[List[BaseModificationGroup]]
+    try:
+        groups = row.base_modifications()
+    except e:
+        assert_true(Bool(expected), String(e))
+        assert_true(e.kind == expected.value(), String(e))
+        assert_true(not e.group_index and not e.byte_offset)
+        return
+    assert_true(not expected)
+    assert_equal(len(groups.value()), 1)
+
+
+def check_mn_forms[
+    o: ImmOrigin, h: ImmOrigin, e: Int
+](
+    row: AlignmentView[o, h, e], expected: Optional[ModificationErrorKind]
+) raises:
+    check_mn(row, expected)
+    check_mn(AlignmentRecord(row), expected)
+    check_mn(DecodedAlignment(row), expected)
+
+
+def test_mn() raises:
+    comptime K = ModificationErrorKind
+    for missing in [False, True]:
+        var row = String(ROW)
+        if missing:
+            row = "r\t4\t*\t0\t0\t*\t*\t0\t0\t*\t*"
+        for text, binary, invalid, mismatch in [
+            ("i:6", "C\x06", False, False),
+            ("i:0", "i\x00\x00\x00\x00", False, True),
+            ("i:7", "S\x07\x00", False, True),
+            ("i:5", "s\x05\x00", False, True),
+            ("i:-1", "c", True, False),
+            ("i:4294967295", "I", False, True),
+            ("Z:6", "Z6\x00", True, False),
+        ]:
+            var expected: Optional[K] = None
+            if invalid:
+                expected = K.invalid_mn
+            elif mismatch and not missing:
+                expected = K.sequence_length_mismatch
+            var sam = SamReader(
+                MemoryReader(String(row, "\tMN:", text, "\tMm:Z:C+m;"))
+            )
+            var data = body() if missing else packed_bases(False)
+            data.extend("MMZC+m;\x00MN".as_bytes())
+            data.extend(binary.as_bytes())
+            # Write raw 0xff bytes without UTF-8 encoding.
+            if binary == "c" or binary == "I":
+                for _ in range(1 if binary == "c" else 4):
+                    data.append(255)
+            var bam = reader(data)
+            check_mn_forms(sam.next_view().value(), expected)
+            check_mn_forms(bam.next_view().value(), expected)
+
+
+def test_mn_validation_order() raises:
+    var sam = SamReader(
+        MemoryReader(
+            ROW
+            + "\tMN:Z:x\n"
+            + ROW
+            + "\tMM:i:1\tMN:Z:x\n"
+            + ROW
+            + "\tMM:Z:\tMN:i:7\n"
+            + ROW
+            + "\tMM:Z:bad\tMN:i:-1\n"
+            + "r\t4\t*\t0\t0\t*\t*\t0\t0\t*\t*\tMM:Z:C+m,0;\tMN:i:6"
+        )
+    )
+    assert_true(not sam.next_view().value().base_modifications())
+    wrong_type(sam.next_view().value())
+    check_mn(
+        sam.next_view().value(), ModificationErrorKind.sequence_length_mismatch
+    )
+    check_mn(sam.next_view().value(), ModificationErrorKind.invalid_mn)
+    expect_error(sam.next_view().value(), .missing_sequence, 0, 4)
 
 
 def main() raises:

@@ -76,7 +76,10 @@ specific cases. Full differential coverage is still open.
   an explicit plus sign.
 - As in HTSlib 1.25, `MM` takes precedence over legacy `Mm` regardless
   of field order. An empty or malformed `MM` never triggers fallback.
-  The group parser leaves ML probabilities and MN length checks to callers.
+- After checking the MM type, BlazeSeq checks optional `MN` against stored
+  SEQ length before parsing groups. With missing SEQ, both BlazeSeq and
+  HTSlib 1.25 skip the length comparison. BlazeSeq still rejects negative
+  and non-integer MN values. ML probabilities remain separate.
 
 ## Header compatibility
 

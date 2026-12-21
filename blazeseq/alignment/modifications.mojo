@@ -115,6 +115,8 @@ enum ModificationErrorKind(Equatable, TrivialRegisterPassable):
     case invalid_sequence
     case missing_sequence
     case position_out_of_range
+    case invalid_mn
+    case sequence_length_mismatch
 
     def _message(self) -> StaticString:
         match self:
@@ -142,6 +144,10 @@ enum ModificationErrorKind(Equatable, TrivialRegisterPassable):
                 return "positions require a sequence"
             case .position_out_of_range:
                 return "position exceeds available sequence bases"
+            case .invalid_mn:
+                return "expected MN to be a nonnegative integer"
+            case .sequence_length_mismatch:
+                return "MN does not match stored SEQ length"
 
 
 @fieldwise_init

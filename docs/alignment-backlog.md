@@ -54,7 +54,7 @@ and document intentional differences.
   independently. Fall back only if the standard spelling is absent.
   A malformed standard tag must still raise. The private resolver supports
   both pairs. Probability decoding remains a separate task.
-- [ ] **R3 — MN validation.** Check the sequence length recorded in `MN`
+- [x] **R3 — MN validation.** Check the sequence length recorded in `MN`
   against stored SEQ when reading modifications. Accept absent `MN`. Reject
   malformed or mismatched lengths. Skip the length comparison for missing
   SEQ, where only groups without positions are valid.

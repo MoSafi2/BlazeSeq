@@ -184,12 +184,32 @@ trait Alignment:
         except:
             raise ModificationError(.tag_access, None, None)
 
+    def _validate_mn(self, sequence_length: Int) raises ModificationError:
+        """Check MN even when missing SEQ prevents a length comparison."""
+        var tag: type_of(self.tag("MN"))
+        try:
+            tag = self.tag("MN")
+        except:
+            raise ModificationError(.tag_access, None, None)
+        if case .some(field) = tag:
+            var recorded: Int
+            try:
+                recorded = field.as_int()
+            except:
+                raise ModificationError(.invalid_mn, None, None)
+            if recorded < 0:
+                raise ModificationError(.invalid_mn, None, None)
+            if sequence_length and recorded != sequence_length:
+                raise ModificationError(.sequence_length_mismatch, None, None)
+
     def base_modifications(
         self,
     ) raises ModificationError -> Optional[List[BaseModificationGroup]]:
         """Decode MM, falling back to Mm only when MM is absent.
 
-        Missing tags return None. Malformed groups raise.
+        Missing tags return None. When present, MN must be a nonnegative
+        integer matching the stored sequence length if SEQ is available.
+        Malformed groups raise.
 
         Positions index the stored sequence. Groups own all returned data
         and remain valid after reader advancement or owner replacement.
@@ -202,8 +222,10 @@ trait Alignment:
             ) raises ModificationError {imm self} -> List[
                 BaseModificationGroup
             ]:
+                var sequence = self.sequence()
+                self._validate_mn(len(sequence))
                 return _parse_modifications(
-                    data, self.sequence(), self.flags().is_reverse()
+                    data, sequence, self.flags().is_reverse()
                 )
 
             return field._with_z_bytes[

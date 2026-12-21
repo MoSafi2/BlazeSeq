@@ -301,7 +301,13 @@ offset starts after `MM:Z:`. An invalid position points to the first digit
 of its delta, overflow points to the offending digit and unexpected EOF
 points to the value length. Tag-level failures have no group or offset.
 
-Read `ML` (legacy `Ml`) and `MN` separately. Generic `row.tag()` lookups
+When `MM` or `Mm` is present, `base_modifications()` checks optional `MN`
+before parsing groups. A negative or non-integer value raises `.invalid_mn`.
+A length different from the stored SEQ length raises
+`.sequence_length_mismatch`, which can indicate stale calls after hard
+clipping. If SEQ is missing, only the length comparison is skipped.
+
+Read `ML` (legacy `Ml`) separately. Generic `row.tag()` lookups
 are case-sensitive and use the exact spelling requested.
 
 ### Parse an MM value without a record
