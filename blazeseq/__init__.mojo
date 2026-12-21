@@ -70,6 +70,8 @@ from blazeseq.io import (
     MemoryReader,
     GZFile,
     Reader,
+    Tellable,
+    Seekable,
     EOFError,
     LineIteratorError,
     BufferedReader,

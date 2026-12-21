@@ -1,7 +1,7 @@
 """Exercise the public reader with independently framed, byte-exact BAM data."""
 
 from blazeseq.CONSTS import simd_width
-from blazeseq import AlignmentRecord, BamReader, MemoryReader
+from blazeseq import AlignmentRecord, BamReader, MemoryReader, BgzfReader
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
 
@@ -80,7 +80,7 @@ def frame(data: List[Byte]) -> List[Byte]:
     return result^
 
 
-def reader(data: List[Byte]) raises -> BamReader[MemoryReader]:
+def reader(data: List[Byte]) raises -> BamReader[BgzfReader[MemoryReader]]:
     var stream = header()
     stream.extend(frame(data))
     return BamReader(MemoryReader(member(stream)), capacity=1)

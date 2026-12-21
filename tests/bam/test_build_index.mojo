@@ -2,6 +2,7 @@
 
 from blazeseq import (
     BamReader,
+    BgzfReader,
     BamIndex,
     BamIndexBuilder,
     MemoryReader,
@@ -38,7 +39,7 @@ def _row(id: Int, pos: Int, unmapped: Bool = False) -> List[Byte]:
     return frame(data)
 
 
-def _scan[R: Reader](mut r: BamReader[R]) raises -> BamIndex:
+def _scan[R: Reader](mut r: BamReader[BgzfReader[R]]) raises -> BamIndex:
     var builder = BamIndexBuilder(r.header())
     var start = r.tell()
     while case .some(row) = r.next_view():
@@ -184,7 +185,7 @@ def test_truncated() raises:
 
 @fieldwise_init
 struct _ForwardOnly(Reader):
-    # Reader's default seek raises.
+    # BGZF can track virtual offsets even when this reader cannot seek.
     var source: MemoryReader
     comptime requires_init = False
 

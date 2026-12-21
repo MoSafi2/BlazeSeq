@@ -8,6 +8,7 @@ it pass through to a normal reader that is quite fast when paired with a
 
 """
 
+from std.builtin.rebind import downcast
 from std.memory import unsafe_memset_zero, Pointer, unsafe_memcpy
 from std.ffi import OwnedDLHandle, c_char
 from std.sys.info import CompilationTarget
@@ -78,10 +79,32 @@ trait ByteSink:
         ...
 
 
-trait Reader(Deinitable, Movable):
-    def _seek_absolute(mut self, offset: Int) raises:
-        raise Error("Source does not support seeking")
+trait Tellable:
+    """Report the next logical position in the source's own coordinate system.
+    """
 
+    comptime Position: Deinitable & Copyable
+
+    def tell(self) raises -> Self.Position:
+        ...
+
+
+trait Seekable(Tellable):
+    """Restore a position returned by tell() on the same stream."""
+
+    def seek(mut self, position: Self.Position) raises:
+        ...
+
+
+comptime _can_seek[R: AnyType, P: AnyType] = (
+    conforms_to(R, Seekable) and downcast[R, Seekable].Position == P
+)
+comptime _can_tell[R: AnyType, P: AnyType] = (
+    conforms_to(R, Tellable) and downcast[R, Tellable].Position == P
+)
+
+
+trait Reader(Deinitable, Movable):
     def exhausted(self) -> Bool:
         """True only if no further bytes can be delivered without probing."""
         return False
@@ -187,7 +210,7 @@ def read_into_span[
     return UInt64(sink._written)
 
 
-struct FileReader(Movable, Reader):
+struct FileReader(Movable, Reader, Seekable):
     """Reader that reads from a file on disk. Use with `FastqReader` for .fastq files.
 
     Example:
@@ -203,8 +226,17 @@ struct FileReader(Movable, Reader):
 
     var handle: FileHandle
 
-    def _seek_absolute(mut self, offset: Int) raises:
+    comptime Position = Int
+
+    def tell(self) raises -> Int:
+        """Return the descriptor position in bytes. Pipes cannot report it."""
+        return Int(self.handle.seek(0, 1))
+
+    def seek(mut self, offset: Int) raises:
+        """Move to an absolute byte offset, including EOF."""
+        var previous = self.tell()
         if offset < 0 or UInt64(offset) > self.handle.seek(0, 2):
+            _ = self.handle.seek(previous)
             raise Error("Offset beyond EOF")
         _ = self.handle.seek(offset)
 
@@ -230,7 +262,7 @@ struct FileReader(Movable, Reader):
         dst.read_from(self.handle)
 
 
-struct MemoryReader(Movable, Reader):
+struct MemoryReader(Movable, Reader, Seekable):
     """Reader that reads from an in-memory buffer.
 
     Use for testing, benchmarking (without disk I/O), or when FASTQ data is
@@ -269,7 +301,14 @@ struct MemoryReader(Movable, Reader):
     def exhausted(self) -> Bool:
         return self.position == len(self.data)
 
-    def _seek_absolute(mut self, offset: Int) raises:
+    comptime Position = Int
+
+    def tell(self) -> Int:
+        """Return the next byte offset."""
+        return self.position
+
+    def seek(mut self, offset: Int) raises:
+        """Move to an absolute byte offset, including EOF."""
         if offset < 0 or offset > len(self.data):
             raise Error("Offset beyond EOF")
         self.position = offset

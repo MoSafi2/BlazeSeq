@@ -3,7 +3,14 @@
 from max.algorithm import parallelize
 from blazeseq.io.buffered import BufferedReader
 from .bgzf_backend import BgzfBackend, _Decoder
-from blazeseq.io.readers import ByteSink, Reader
+from blazeseq.io.readers import (
+    ByteSink,
+    Reader,
+    Tellable,
+    Seekable,
+    _can_seek,
+    _can_tell,
+)
 
 comptime _LIMIT = 65536
 
@@ -91,13 +98,37 @@ struct _Slot(Movable):
             self.error = String(e)
 
 
-struct BgzfReader[R: Reader](Reader):
+trait _BgzfSource(Reader, Tellable):
+    """A refill publishes bytes from one member, allowing read-ahead correction.
+    """
+
+    def _tell(self, unread: Int) -> VirtualOffset:
+        ...
+
+    def backend(self) -> BgzfBackend:
+        ...
+
+    def workers(self) -> Int:
+        ...
+
+    def missing_eof_marker(self) -> Bool:
+        ...
+
+
+comptime _positioned[R: Reader] = conforms_to(R, _BgzfSource) and _can_tell[
+    R, VirtualOffset
+]
+comptime _indexed[R: Reader] = _positioned[R] and _can_seek[R, VirtualOffset]
+
+
+struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
     """Feed a byte reader containing BGZF members. A short read is not EOF.
 
     Returns bytes from at most one nonempty member per call. This ensures a
     corrupt later block cannot mask valid bytes from a preceding block.
     """
 
+    comptime Position = VirtualOffset
     comptime requires_init = False
     """BGZF fills uninitialized destinations."""
     var _input: BufferedReader[Self.R]
@@ -177,11 +208,13 @@ struct BgzfReader[R: Reader](Reader):
         """Return the virtual offset of the next byte."""
         return self._tell(0)
 
-    def seek(mut self, position: VirtualOffset) raises:
+    def seek(
+        mut self, position: VirtualOffset
+    ) raises where _can_seek[Self.R, Int]:
         """Seek a file or memory source, discarding read-ahead and prior EOF."""
         var addr = position.compressed()
         self._failed = True
-        self._input.source._seek_absolute(addr)
+        self._input.source.seek(rebind[Self.R.Position](addr))
         self._input._after_seek(addr)
         self._next_block = addr
         self._cursor = 0

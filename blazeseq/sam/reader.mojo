@@ -5,13 +5,31 @@ from blazeseq.alignment.decoded import DecodedAlignment
 from blazeseq.alignment.reader import _AlignmentReader
 from blazeseq.alignment import AlignmentHeader, AlignmentRecord, AlignmentView
 from blazeseq.errors import ParseError, _report_diagnostic
-from blazeseq.io import Reader, FileReader, GzipReader, LineIterator
+from std.pathlib import Path
+from blazeseq.io import (
+    Reader,
+    FileReader,
+    GzipReader,
+    LineIterator,
+    Tellable,
+    Seekable,
+    BgzfBackend,
+    BgzfReader,
+    VirtualOffset,
+)
+from blazeseq.io.bgzf import _positioned, _indexed
 from blazeseq.sam.scan import scan, add_header_line
 
 
-struct SamReader[R: Reader = GzipReader[FileReader]](_AlignmentReader):
+struct SamReader[R: Reader = GzipReader[FileReader]](
+    Seekable where _indexed[R],
+    Tellable where _positioned[R],
+    _AlignmentReader,
+):
     """Use checked next_view() or next_record() for error-sensitive reads."""
 
+    comptime Position = VirtualOffset
+    var _first: VirtualOffset
     var _lines: LineIterator[Self.R]
     var _header: AlignmentHeader
     var _require_dictionary: Bool
@@ -35,6 +53,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](_AlignmentReader):
         self._header = AlignmentHeader()
         self._failed = False
         self._number = 0
+        self._first = VirtualOffset(0)
         self._require_dictionary = require_dictionary
         # Probe one byte before consuming a line, including after a refill.
         while True:
@@ -46,6 +65,8 @@ struct SamReader[R: Reader = GzipReader[FileReader]](_AlignmentReader):
             if self._lines.stream_position() > max_header_bytes:
                 raise Error("SAM header exceeds byte limit")
             add_header_line(self._header, line)
+        comptime if _positioned[Self.R]:
+            self._first = self.tell()
 
     def __init__(
         out self: SamReader[GzipReader[FileReader]],
@@ -66,6 +87,47 @@ struct SamReader[R: Reader = GzipReader[FileReader]](_AlignmentReader):
             max_header_bytes=max_header_bytes,
             require_dictionary=require_dictionary,
         )
+
+    @staticmethod
+    def open_bgzf(
+        path: String,
+        *,
+        backend: BgzfBackend = .auto,
+        workers: Int = 1,
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = MAX_CAPACITY,
+        max_header_bytes: Int = MAX_CAPACITY,
+        require_dictionary: Bool = False,
+    ) raises -> SamReader[BgzfReader[FileReader]]:
+        """Open BGZF SAM with virtual offsets and explicit decoder settings."""
+        return SamReader(
+            BgzfReader(
+                FileReader(Path(path)), backend=backend, workers=workers
+            ),
+            capacity=capacity,
+            max_capacity=max_capacity,
+            max_header_bytes=max_header_bytes,
+            require_dictionary=require_dictionary,
+        )
+
+    def tell(self) -> VirtualOffset where _positioned[Self.R]:
+        """Return the next SAM record boundary, including buffered lookahead."""
+        ref buffer = self._lines.buffer
+        return buffer.source._tell(len(buffer))
+
+    def seek(
+        mut self, position: VirtualOffset
+    ) raises where (
+        _indexed[Self.R]
+    ) else "SAM seek requires seekable BGZF input":
+        """Resume at a saved boundary. Line and record counts restart here."""
+        if position.packed < self._first.packed:
+            raise Error("Cannot seek into the SAM header")
+        self._failed = True
+        self._lines._after_seek()
+        self._lines.buffer.source.seek(rebind[Self.R.Position](position))
+        self._number = 0
+        self._failed = False
 
     def has_more(self) -> Bool:
         """Check for possible input. Use next_view() to confirm clean EOF."""

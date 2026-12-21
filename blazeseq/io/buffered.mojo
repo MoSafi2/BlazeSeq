@@ -398,6 +398,12 @@ struct LineIterator[R: Reader](Movable):
         self._current_line_number = 0
         self._file_position = 0
 
+    def _after_seek(mut self):
+        self.buffer._after_seek(0)
+        self._limit_failed = False
+        self._current_line_number = 0
+        self._file_position = 0
+
     @inline(.always)
     def stream_position(self) -> Int:
         """Logical byte position of next line start (for errors and compaction).

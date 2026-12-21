@@ -122,6 +122,43 @@ def main() raises:
 
 The selection lasts for the reader's lifetime. Allocation errors fail construction. Both decoders check the gzip checksum, compressed member boundary and decoded size. A corrupt block stops the reader at the failing compressed offset. The reader never retries damaged input with another codec.
 
+## Save and restore alignment positions
+
+Use `SamReader.open_bgzf(path)` for BGZF SAM when you need virtual offsets.
+The usual `SamReader(path)` reads plain or gzipped text sequentially.
+`BamReader(path)` opens BGZF by default.
+
+```mojo
+from blazeseq import SamReader
+
+def main() raises:
+    var reader = SamReader.open_bgzf("reads.sam.bgz", workers=2)
+    var start = reader.tell()
+    if case .some(row) = reader.next_view():
+        print(row.qname())
+    reader.seek(start)
+```
+
+Save a position before reading a record and reuse it only on the same input.
+Seeking invalidates borrowed rows and restarts diagnostic counts. A BGZF reader
+can report a `VirtualOffset` even on a forward-only stream. Seeking and BAM
+queries require a seekable byte source. A file descriptor backed by a pipe can
+still fail at runtime. SAM region queries are pending.
+
+`Tellable` defines `Position` and `tell()`. `Seekable` adds `seek(position)`.
+`MemoryReader` and `FileReader` use `Int` byte offsets. The alignment readers
+account for buffered data when reporting BGZF positions.
+
+### Inject a source
+
+- `BamReader(source)` takes BGZF-compressed bytes. For an explicit type annotation,
+  use `BamReader[BgzfReader[MemoryReader]]` for compressed in-memory BAM.
+- `BamReader(decoded=source)` takes a stream of BAM bytes starting with the
+  binary header. Supply an existing `BgzfReader` to retain virtual offsets, or a
+  `MemoryReader` containing raw BAM for sequential reading.
+- `SamReader(source)` takes decoded SAM text. Pass a `BgzfReader` to retain
+  virtual offsets.
+
 ## Parallel BGZF decoding
 
 Use `BamReader("reads.bam", workers=4)` for a parallel scan. Both BAM constructors and `BgzfReader` accept `workers` from 1 to 64. The default of 1 keeps decoding serial. The `workers()` method reports the configured task limit. The Mojo runtime schedules those tasks on its CPU pool.

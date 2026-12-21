@@ -24,7 +24,7 @@ specific cases. Full differential coverage is still open.
 | SAM record/data/field/value/base_modifications.rs | Alignment.base_modifications and BaseModificationGroup | bam/test_modifications covers ordered MM groups, strands, skipped-base status, multiple codes, ChEBI IDs, reverse reads, missing and malformed tags and invalid positions. |
 | SAM header.rs and header/record | AlignmentHeader metadata, ordered collections, field lookup and byte access | bam/test_header and sam/test_reader cover dictionaries, version-dependent repeated keys, duplicate IDs, missing fields, ordered comments and invalid UTF-8. |
 | SAM header/programs.rs | program_roots and program_leaves | bam/test_header covers forward links, branching, leaf order, missing links and cycles. program_leaf_stale checks the list of borrowed records. |
-| Both io/reader/builder.rs and io/reader.rs | Paths and injected sources, checked reads and convenience loops | Compare plain, gzip and BGZF input where applicable. Review raw header access and source recovery separately. |
+| Both io/reader/builder.rs and io/reader.rs | Paths and injected sources, checked reads and convenience loops | bam/test_positioning covers decoded BAM injection, byte and virtual offsets, forward-only BGZF and seek constraints. Review raw header access and source recovery separately. |
 
 ## Index operations
 
@@ -33,7 +33,7 @@ specific cases. Full differential coverage is still open.
 | BAM io/indexed_reader.rs | BamIndex.discover, plan, BamReader.query, execute, query_unmapped, tell and seek | bam/test_index covers BAI, CSI, placed unmapped rows, unplaced tails, empty intervals, seeks and multi-region unions. Add comparisons for missing optional bins and long references. |
 | CSI binning_index/index/reference_sequence/metadata.rs | BamIndex.metadata and unplaced_count | bam/test_index checks both counts and seekable bounds, high unsigned counts, absent metadata, invalid IDs and malformed pseudo-bins. |
 | BAM fs/index.rs and index/indexer.rs | BamIndex.build and BamIndexBuilder | bam/test_build_index covers sort order, tied positions, empty references, unplaced tails, truncation, forward-only sources, virtual offset continuity, cross-member records and the BAI/CSI boundary. Construction is in memory only. |
-| SAM fs/index.rs and io/indexed_reader.rs | **Missing** BGZF SAM indexing and queries | Build CSI, compare mapped intervals and unplaced tail with noodles, handle cross-block lines and reject ordinary gzip for random access. |
+| SAM fs/index.rs and io/indexed_reader.rs | SamReader.open_bgzf, tell and seek. **Missing** CSI construction and region queries | bam/test_positioning covers split records, header lookahead and CRLF. Compare mapped intervals and unplaced tails with noodles when CSI support lands. |
 
 ## Comparison rules
 

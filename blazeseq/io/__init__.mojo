@@ -3,6 +3,8 @@ from blazeseq.io.bgzf import BgzfReader, VirtualOffset
 from blazeseq.io.bgzf_backend import BgzfBackend
 from blazeseq.io.readers import (
     Reader,
+    Tellable,
+    Seekable,
     ByteSink,
     read_into_span,
     FileReader,

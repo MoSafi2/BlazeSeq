@@ -5,8 +5,11 @@ from blazeseq.io import (
     VirtualOffset,
     BufferedReader,
     Reader,
+    Tellable,
+    Seekable,
     FileReader,
 )
+from blazeseq.io.bgzf import _positioned, _indexed, _BgzfSource
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
 from blazeseq.alignment.decoded import DecodedAlignment
 from blazeseq.alignment.reader import _AlignmentReader
@@ -20,19 +23,26 @@ from blazeseq.alignment.query import AlignmentQueryPlan, _PlanStorage
 from std.pathlib import Path
 
 
-struct BamReader[R: Reader = FileReader](_AlignmentReader):
+struct BamReader[R: Reader = BgzfReader[FileReader]](
+    Seekable where _indexed[R],
+    Tellable where _positioned[R],
+    _AlignmentReader,
+):
     """Read BGZF-compressed BAM from a path or an injected compressed source."""
 
-    var _buffer: BufferedReader[BgzfReader[Self.R]]
+    comptime Position = VirtualOffset
+    var _buffer: BufferedReader[Self.R]
     var _header: AlignmentHeader
     var _maximum: Int
     var _number: Int
     var _failed: Bool
     var _first: VirtualOffset
 
-    def __init__(
-        out self,
-        var source: Self.R,
+    def __init__[
+        S: Reader
+    ](
+        out self: BamReader[BgzfReader[S]],
+        var source: S,
         *,
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
@@ -53,6 +63,22 @@ struct BamReader[R: Reader = FileReader](_AlignmentReader):
         Raises:
             On invalid limits, decoder initialization failure or header errors.
         """
+        self = type_of(self)(
+            decoded=BgzfReader(source^, backend=backend, workers=workers),
+            capacity=capacity,
+            max_capacity=max_capacity,
+            max_header_bytes=max_header_bytes,
+        )
+
+    def __init__(
+        out self,
+        *,
+        var decoded: Self.R,
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = MAX_CAPACITY,
+        max_header_bytes: Int = MAX_CAPACITY,
+    ) raises:
+        """Read already decompressed BAM bytes, including the BAM header."""
         if (
             capacity <= 0
             or max_capacity < capacity
@@ -60,19 +86,18 @@ struct BamReader[R: Reader = FileReader](_AlignmentReader):
             or max_header_bytes < 12
         ):
             raise Error("Invalid BAM capacity")
-        self._buffer = BufferedReader(
-            BgzfReader(source^, backend=backend, workers=workers), capacity
-        )
+        self._buffer = BufferedReader(decoded^, capacity)
         self._header = AlignmentHeader()
         self._maximum = max_capacity
         self._number = 0
         self._failed = False
         self._first = VirtualOffset(0)
         self._read_header(max_header_bytes)
-        self._first = self.tell()
+        comptime if _positioned[Self.R]:
+            self._first = self.tell()
 
     def __init__(
-        out self: BamReader[FileReader],
+        out self: BamReader[BgzfReader[FileReader]],
         path: String,
         *,
         capacity: Int = DEFAULT_CAPACITY,
@@ -105,27 +130,35 @@ struct BamReader[R: Reader = FileReader](_AlignmentReader):
 
     def query(
         mut self, index: BamIndex, name: String, start: Int, end: Int
-    ) raises -> BamQuery[Self.R, origin_of(self)]:
+    ) raises -> BamQuery[Self.R, origin_of(self)] where (
+        _indexed[Self.R]
+    ) else "BAM queries require seekable BGZF input":
         """Select overlaps with one zero-based, half-open interval."""
         return self.query(index, BamRegion(name.copy(), start, end))
 
     def query(
         mut self, index: BamIndex, region: BamRegion
-    ) raises -> BamQuery[Self.R, origin_of(self)]:
+    ) raises -> BamQuery[Self.R, origin_of(self)] where (
+        _indexed[Self.R]
+    ) else "BAM queries require seekable BGZF input":
         """Build a private plan and traverse its matching records."""
         var plan = index.plan(self._header, region)
         return BamQuery(Pointer(to=self), plan^, 0, False)
 
     def query_many(
         mut self, index: BamIndex, regions: List[BamRegion]
-    ) raises -> BamQuery[Self.R, origin_of(self)]:
+    ) raises -> BamQuery[Self.R, origin_of(self)] where (
+        _indexed[Self.R]
+    ) else "BAM queries require seekable BGZF input":
         """Visit the union of intervals in file order, once per record."""
         var plan = index.plan(self._header, regions)
         return BamQuery(Pointer(to=self), plan^, 0, False)
 
     def query_unmapped(
         mut self, index: BamIndex, *, include_placed: Bool = False
-    ) raises -> BamQuery[Self.R, origin_of(self)]:
+    ) raises -> BamQuery[Self.R, origin_of(self)] where (
+        _indexed[Self.R]
+    ) else "BAM queries require seekable BGZF input":
         """Read the unplaced tail or scan all flag-unmapped rows if requested.
         """
         index._check(self._header)
@@ -134,18 +167,20 @@ struct BamReader[R: Reader = FileReader](_AlignmentReader):
 
     def execute(
         mut self, plan: AlignmentQueryPlan
-    ) raises -> BamQuery[Self.R, origin_of(self), type_of(plan._view())]:
+    ) raises -> BamQuery[Self.R, origin_of(self), type_of(plan._view())] where (
+        _indexed[Self.R]
+    ) else "BAM queries require seekable BGZF input":
         """Borrow a plan built for this exact BAM and reposition this reader on iteration.
         """
         if plan._reference_count != len(self._header.names):
             raise Error("BAM plan reference count mismatch")
         return BamQuery(Pointer(to=self), plan._view(), 0, False)
 
-    def workers(self) -> Int:
+    def workers(self) -> Int where conforms_to(Self.R, _BgzfSource):
         """Return the configured BGZF decoder task limit."""
         return self._buffer.source.workers()
 
-    def backend(self) -> BgzfBackend:
+    def backend(self) -> BgzfBackend where conforms_to(Self.R, _BgzfSource):
         """Report the resolved BGZF decoder.
 
         Returns:
@@ -153,17 +188,17 @@ struct BamReader[R: Reader = FileReader](_AlignmentReader):
         """
         return self._buffer.source.backend()
 
-    def tell(self) -> VirtualOffset:
+    def tell(self) -> VirtualOffset where _positioned[Self.R]:
         """Return the next BAM record position, accounting for unread bytes."""
         return self._buffer.source._tell(len(self._buffer))
 
-    def seek(mut self, position: VirtualOffset) raises:
+    def seek(mut self, position: VirtualOffset) raises where _indexed[Self.R]:
         """Resume at a saved record boundary. Diagnostic counts restart here."""
         if position.packed < self._first.packed:
             raise Error("Cannot seek into the BAM header")
         self._failed = True
         self._buffer._after_seek(0)
-        self._buffer.source.seek(position)
+        self._buffer.source.seek(rebind[Self.R.Position](position))
         self._number = 0
         self._failed = False
 
@@ -173,7 +208,7 @@ struct BamReader[R: Reader = FileReader](_AlignmentReader):
             len(self._buffer) > 0 or not self._buffer.is_eof()
         )
 
-    def missing_eof_marker(self) -> Bool:
+    def missing_eof_marker(self) -> Bool where conforms_to(Self.R, _BgzfSource):
         """Report clean exhaustion without a terminal empty BGZF member."""
         return not self._failed and self._buffer.source.missing_eof_marker()
 
@@ -351,7 +386,7 @@ struct _Enumerate[R: Reader, o: MutOrigin](Movable):
 @fieldwise_init
 struct BamQuery[R: Reader, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan](
     _AlignmentReader
-):
+) where _indexed[R]:
     """Borrow a BAM reader while traversing indexed chunks in file order."""
 
     var _src: Pointer[BamReader[Self.R], Self.o]
@@ -434,7 +469,7 @@ struct BamQuery[R: Reader, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan](
 @fieldwise_init
 struct _QueryViews[
     R: Reader, reader: MutOrigin, cursor: MutOrigin, P: _PlanStorage
-](Movable):
+](Movable) where _indexed[R]:
     var src: Pointer[BamQuery[Self.R, Self.reader, Self.P], Self.cursor]
 
     def __iter__(var self) -> Self:

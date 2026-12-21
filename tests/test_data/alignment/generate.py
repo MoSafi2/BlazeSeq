@@ -25,6 +25,7 @@ def write(name, data):
 
 
 write("reads.bam", raw)
+write("reads.sam.bgz", sam.read_bytes())
 write("truncated.bam", raw[:-1])
 write("conflict.bam", raw.replace(b"LN:1000", b"LN:1001"))
 
