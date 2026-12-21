@@ -2,6 +2,7 @@
 from blazeseq.io import (
     BgzfBackend,
     BgzfReader,
+    VirtualOffset,
     BufferedReader,
     Reader,
     FileReader,
@@ -12,6 +13,7 @@ from blazeseq.alignment.fields import BAM, _le32
 from blazeseq.errors import ParseError, _report_diagnostic
 from blazeseq.bam.decode import decode
 from blazeseq.sam.scan import add_header_line
+from .index import BamRegion, BamIndex, _Interval, _Chunk, _merge
 from std.pathlib import Path
 
 
@@ -23,6 +25,9 @@ struct BamReader[R: Reader = FileReader](Movable):
     var _maximum: Int
     var _number: Int
     var _failed: Bool
+    var _path: String
+    var _index: Optional[BamIndex]
+    var _first: VirtualOffset
 
     def __init__(
         out self,
@@ -59,7 +64,11 @@ struct BamReader[R: Reader = FileReader](Movable):
         self._maximum = max_capacity
         self._number = 0
         self._failed = False
+        self._path = String()
+        self._index = None
+        self._first = VirtualOffset(0)
         self._read_header(max_header_bytes)
+        self._first = self.tell()
 
     def __init__(
         out self: BamReader[FileReader],
@@ -89,6 +98,70 @@ struct BamReader[R: Reader = FileReader](Movable):
             max_header_bytes=max_header_bytes,
             backend=backend,
         )
+        self._path = path.copy()
+
+    def load_index(mut self, path: String) raises:
+        """Attach an explicit BAI or CSI file in header dictionary order."""
+        var idx = BamIndex(path)
+        if len(idx) != len(self._header.names):
+            raise Error("BAM index reference count mismatch")
+        self._index = idx^
+
+    def _ensure_index(mut self) raises:
+        if self._index:
+            return
+        if self._path:
+            for suffix in [".csi", ".bai"]:
+                var path = self._path + suffix
+                if Path(path).exists():
+                    self.load_index(path)
+                    return
+        raise Error("BAM index unavailable. Use load_index(path)")
+
+    def query(
+        mut self, name: String, start: Int, end: Int
+    ) raises -> BamQuery[Self.R, origin_of(self)]:
+        """Select overlaps with one zero-based, half-open interval."""
+        var windows = List[BamRegion]()
+        windows.append(BamRegion(name.copy(), start, end))
+        return self.query_many(windows)
+
+    def query_many(
+        mut self, regions: List[BamRegion]
+    ) raises -> BamQuery[Self.R, origin_of(self)]:
+        """Visit the union of intervals in file order, once per record."""
+        self._ensure_index()
+        var windows = List[_Interval]()
+        var chunks = List[_Chunk]()
+        for r in regions:
+            var id = self._header.reference_id(r.name).or_else(-1)
+            if id < 0 or r.start < 0 or r.end < r.start:
+                raise Error("Unknown reference or invalid BAM interval")
+            if r.end > r.start:
+                var window = _Interval(id, r.start, r.end)
+                self._index.value()._select(window, chunks)
+                windows.append(window)
+        _merge(chunks)
+        return BamQuery(Pointer(to=self), chunks^, windows^, 0, False, 0)
+
+    def query_unmapped(
+        mut self, *, include_placed: Bool = False
+    ) raises -> BamQuery[Self.R, origin_of(self)]:
+        """Read the unplaced tail or scan all flag-unmapped rows if requested."""
+        var start = self._first.packed
+        if not include_placed:
+            self._ensure_index()
+            start = max(start, self._index.value()._last)
+        var chunks = List[_Chunk]()
+        chunks.append(_Chunk(start, ~UInt64(0)))
+        return BamQuery(
+            Pointer(to=self),
+            chunks^,
+            List[_Interval](),
+            0,
+            False,
+            2 if include_placed else 1,
+        )
 
     def backend(self) -> BgzfBackend:
         """Report the resolved BGZF decoder.
@@ -97,6 +170,20 @@ struct BamReader[R: Reader = FileReader](Movable):
             The active libdeflate or zlib backend.
         """
         return self._buffer.source.backend()
+
+    def tell(self) -> VirtualOffset:
+        """Return the next BAM record position, accounting for unread bytes."""
+        return self._buffer.source._tell(len(self._buffer))
+
+    def seek(mut self, position: VirtualOffset) raises:
+        """Resume at a saved record boundary. Diagnostic counts restart here."""
+        if position.packed < self._first.packed:
+            raise Error("Cannot seek into the BAM header")
+        self._failed = True
+        self._buffer._after_seek(0)
+        self._buffer.source.seek(position)
+        self._number = 0
+        self._failed = False
 
     def has_more(self) -> Bool:
         """Check for possible input. Use next_view() to confirm clean EOF."""
@@ -291,3 +378,84 @@ struct _Records[R: Reader, o: MutOrigin](IterableOwned, Iterator):
 
     def __next__(mut self) raises StopIteration -> AlignmentRecord:
         return self.cursor.__next__().to_record()
+
+
+@fieldwise_init
+struct BamQuery[R: Reader, o: MutOrigin](Movable):
+    """Borrow a BAM reader while traversing indexed chunks in file order."""
+
+    var _src: Pointer[BamReader[Self.R], Self.o]
+    var _chunks: List[_Chunk]
+    var _windows: List[_Interval]
+    var _i: Int
+    var _started: Bool
+    var _mode: Int
+
+    def next_view(
+        mut self,
+    ) raises ParseError -> Optional[
+        AlignmentView[
+            type_of(self._src[]._buffer.view()).origin,
+            type_of(Span(self._src[]._header._bytes)).origin,
+            BAM,
+        ]
+    ]:
+        """Return the next matching borrowed alignment or propagate errors."""
+        while self._i < len(self._chunks):
+            var chunk = self._chunks[self._i]
+            if not self._started:
+                try:
+                    self._src[].seek(VirtualOffset(chunk.start))
+                except e:
+                    raise ParseError(String(e), 1, 0, 0)
+                self._started = True
+            if self._src[].tell().packed >= chunk.end:
+                self._started = False
+                self._i += 1
+                continue
+            if case .some(row) = self._src[].next_view():
+                var id = row.reference_id().or_else(-1)
+                if self._mode == 1:
+                    if id < 0:
+                        return row
+                elif self._mode == 2:
+                    if row.flags().is_unmapped():
+                        return row
+                else:
+                    var pos = row.position().or_else(-1)
+                    for w in self._windows:
+                        if (
+                            id == w.id
+                            and pos >= 0
+                            and pos < w.end
+                            and row.overlap_end().or_else(-1) > w.start
+                        ):
+                            return row
+            elif chunk.end == ~UInt64(0):
+                self._i += 1
+            else:
+                raise ParseError("Unexpected EOF within indexed chunk", 1, 0, 0)
+        return None
+
+    def next_record(mut self) raises ParseError -> Optional[AlignmentRecord]:
+        """Copy the next matching alignment into independent storage."""
+        if case .some(row) = self.next_view():
+            return row.to_record()
+        return None
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(
+        mut self,
+    ) raises StopIteration -> AlignmentView[
+        type_of(self._src[]._buffer.view()).origin,
+        type_of(Span(self._src[]._header._bytes)).origin,
+        BAM,
+    ]:
+        try:
+            if case .some(row) = self.next_view():
+                return row
+        except err:
+            _report_diagnostic(err)
+        raise StopIteration()

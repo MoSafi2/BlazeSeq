@@ -203,4 +203,33 @@ A successful read replaces the previous alignment. At clean EOF, `read_into` ret
 
 Set `capacity` for the initial buffer, `max_capacity` for the maximum SAM line or BAM record body, and `max_header_bytes` for the header. BAM includes the binary reference dictionary in the header limit. A record can span several BGZF blocks.
 
-Alignment support is sequential and read-only in Mojo. Indexed queries and alignment output are unavailable.
+## Indexed BAM
+
+For a coordinate-sorted BAM, the first query looks for `sample.bam.csi` and then `sample.bam.bai`. Use `reader.load_index(path)` to choose another file or when reading from a seekable injected source. The reader checks the reference count. Always pair the BAM with its own index, since unrelated indexes can have the same count.
+
+```mojo
+from blazeseq import BamReader, BamRegion
+
+def main() raises:
+    var reader = BamReader("sample.bam")
+    var start = reader.tell()
+    for row in reader.query("chr1", 1000, 2000):
+        print(row.qname())
+
+    var regions: List[BamRegion] = [
+        BamRegion("chr1", 1000, 2000),
+        BamRegion("chr1", 1500, 3000),
+    ]
+    var hits = reader.query_many(regions)
+    while case .some(hit) = hits.next_view():
+        print(hit.qname())
+    reader.seek(start)
+```
+
+Intervals are zero-based and half-open. Empty intervals return no hits. Reversed intervals, negative starts and unknown references raise. Overlap includes deletions and reference skips. A placed unmapped alignment or zero-span alignment occupies one base. Multiple intervals return the union in file order, preserving distinct records with identical names.
+
+A query borrows and repositions its reader. Use `next_view()` for checked reads or `next_record()` for an owned copy. A loop reports a diagnostic and stops on a read error. Save a `VirtualOffset` with `tell()` before querying to resume at the same record with `seek()`. After seeking, diagnostic record numbers and decoded byte counts restart at the new position.
+
+Use `reader.query_unmapped()` for the unplaced tail (samtools region `*`). To include placed reads with flag 0x4, use `reader.query_unmapped(include_placed=True)`, which scans the entire file.
+
+Alignment support is read-only in Mojo. Generate indexes externally, for example with `samtools index -c sample.bam`.

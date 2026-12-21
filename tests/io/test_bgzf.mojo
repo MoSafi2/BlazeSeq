@@ -1,4 +1,10 @@
-from blazeseq.io import BgzfBackend, BgzfReader, MemoryReader, read_into_span
+from blazeseq.io import (
+    VirtualOffset,
+    BgzfBackend,
+    BgzfReader,
+    MemoryReader,
+    read_into_span,
+)
 from blazeseq.io.bgzf_backend import _Decoder
 from std.sys.info import CompilationTarget
 from std.testing import TestSuite, assert_equal, assert_true, assert_raises
@@ -247,6 +253,9 @@ def test_full() raises:
         var r = BgzfReader(MemoryReader(full()), backend=mode)
         var buf = List[Byte](length=65536, fill=0)
         assert_equal(read_into_span(r, Span(buf), 65536), UInt64(65536))
+        assert_true(r.tell() == VirtualOffset(len(full()), 0))
+        r.seek(VirtualOffset(0, 65535))
+        assert_equal(read_into_span(r, Span(buf), 1), UInt64(1))
         for b in buf:
             assert_equal(b, Byte(84))
         assert_equal(read_into_span(r, Span(buf), 65536), UInt64(0))

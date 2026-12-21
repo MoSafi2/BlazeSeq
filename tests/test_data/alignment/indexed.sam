@@ -1,0 +1,11 @@
+@HD	VN:1.6	SO:coordinate
+@SQ	SN:chr1	LN:100000
+@SQ	SN:chr2	LN:100000
+one	0	chr1	1	60	5M	*	0	0	AAAAA	*
+two	0	chr1	4	60	2M	*	0	0	CC	*
+skip	0	chr1	10	60	1M20000N1M	*	0	0	GG	*
+del	0	chr1	30000	60	1M5D1M	*	0	0	GG	*
+ins	0	chr1	40000	60	1I	*	0	0	A	*
+placed	4	chr1	50000	0	*	*	0	0	A	*
+other	0	chr2	100	60	1M	*	0	0	A	*
+tail	4	*	0	0	*	*	0	0	A	*

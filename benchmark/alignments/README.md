@@ -121,3 +121,13 @@ done
 Choose an available CPU with `--cpu`. The driver checks the reference
 binaries with `ldd` using the default Pixi library directory. The Mojo scan
 also verifies its resolved decoder before accepting a result.
+
+## Indexed correctness
+
+Generate both indexes next to each input using `samtools index FILE` and
+`samtools index -c FILE`. From the repository root run
+`python3 benchmark/alignments/check_queries.py INPUT_DIRECTORY`. Pass
+`--samtools PATH` to select a build. The check compares the ordered QNAME,
+FLAG and POS for each region against samtools, including empty results,
+one-base windows and a linear index boundary. This checks selection and order,
+not every alignment field. The reader reuses the same index across queries.

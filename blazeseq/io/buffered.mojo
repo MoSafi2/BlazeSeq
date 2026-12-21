@@ -236,6 +236,13 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
         var raw = self._storage.unsafe_ptr().unsafe_bitcast[MaybeUninit[Byte]]()
         return Span(unsafe_ptr=raw, length=self._end).unsafe_assume_init()
 
+    def _after_seek(mut self, offset: Int):
+        # The source has moved. No unread byte or EOF flag remains valid.
+        self._head = 0
+        self._end = 0
+        self._stream_position = offset
+        self._is_eof = False
+
     def view(self) -> type_of(self._prefix()):
         return self._prefix()[self._head :]
 

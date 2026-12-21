@@ -19,6 +19,7 @@ EXPECTED = {
     "packed_stale": "use of invalidated interior reference",
     "unscoped_writer": "has no attribute 'write'",
     "bam_stale": "use of invalidated interior reference",
+    "bam_query_stale": "use of invalidated interior reference",
     "sam_stale": "use of invalidated interior reference",
     "sam_replace": "use of invalidated interior reference",
     "sam_array_replace": "use of invalidated interior reference",

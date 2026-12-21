@@ -80,7 +80,7 @@ Use `reader.device_batches(ctx)` for complete records or `reader.device_batches[
 
 ## Read SAM and BAM
 
-Use `SamReader` for plain or gzip-compressed SAM and `BamReader` for BGZF-compressed BAM. Both support sequential reads in Mojo. See the [alignment guide](docs/site/src/content/docs/alignments.md) for checked reads and record lifetimes.
+Use `SamReader` for plain or gzip-compressed SAM and `BamReader` for BGZF-compressed BAM. Both support sequential reads in Mojo. Coordinate-sorted BAM also supports BAI and CSI queries. See the [alignment guide](docs/site/src/content/docs/alignments.md) for checked reads and record lifetimes.
 
 ```bash
 pixi run mojo run -I . examples/checked_alignments.mojo bam tests/test_data/alignment/reads.bam

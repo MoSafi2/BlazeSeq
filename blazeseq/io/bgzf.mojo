@@ -32,6 +32,40 @@ def _block_size(header: Span[Byte, _]) raises -> Int:
     return size
 
 
+struct VirtualOffset(Equatable, ImplicitlyCopyable):
+    """BGZF position with a 48-bit compressed address and 16-bit byte offset."""
+
+    var packed: UInt64
+    """Raw BAI/CSI representation."""
+
+    def __init__(out self, packed: UInt64):
+        """Wrap a packed index offset."""
+        self.packed = packed
+
+    def __init__(out self, compressed: Int, within: Int) raises:
+        """Combine a member address and an offset within its output."""
+        if (
+            compressed < 0
+            or compressed >= 1 << 48
+            or within < 0
+            or within >= 65536
+        ):
+            raise Error("Invalid BGZF virtual offset")
+        self.packed = (UInt64(compressed) << 16) | UInt64(within)
+
+    def compressed(self) -> Int:
+        """Return the compressed member address."""
+        return Int(self.packed >> 16)
+
+    def within(self) -> Int:
+        """Return the uncompressed position within the member."""
+        return Int(self.packed & 65535)
+
+    def __eq__(self, other: Self) -> Bool:
+        """Compare packed offsets."""
+        return self.packed == other.packed
+
+
 struct BgzfReader[R: Reader](Reader):
     """Feed a byte reader containing BGZF members. A short read is not EOF.
 
@@ -44,6 +78,7 @@ struct BgzfReader[R: Reader](Reader):
     var _input: BufferedReader[Self.R]
     var _decoder: _Decoder
     var _out: List[Byte]
+    var _block: Int
     var _pos: Int
     var _end: Int
     var _finished: Bool
@@ -66,6 +101,7 @@ struct BgzfReader[R: Reader](Reader):
         self._decoder = _Decoder(backend)
         # One spare byte lets zlib finish the trailer even at maximum ISIZE.
         self._out = List[Byte](length=_LIMIT + 1, fill=0)
+        self._block = 0
         self._pos = 0
         self._end = 0
         self._finished = False
@@ -79,6 +115,35 @@ struct BgzfReader[R: Reader](Reader):
             The active libdeflate or zlib backend.
         """
         return self._decoder.backend()
+
+    def _tell(self, unread: Int) -> VirtualOffset:
+        # A read publishes at most one member. Between BAM records, bytes
+        # left by the last refill can only belong to this member.
+        var pos = self._pos - unread
+        if pos == self._end:
+            return VirtualOffset(UInt64(self._input.stream_position()) << 16)
+        return VirtualOffset((UInt64(self._block) << 16) | UInt64(pos))
+
+    def tell(self) -> VirtualOffset:
+        """Return the virtual offset of the next byte."""
+        return self._tell(0)
+
+    def seek(mut self, position: VirtualOffset) raises:
+        """Seek a file or memory source, discarding read-ahead and prior EOF."""
+        var addr = position.compressed()
+        self._failed = True
+        self._input.source._seek_absolute(addr)
+        self._input._after_seek(addr)
+        self._finished = False
+        self._last_empty = False
+        self._pos = 0
+        self._end = 0
+        if position.within() != 0:
+            self._decode()
+            if position.within() > self._end:
+                raise Error("BGZF offset beyond member")
+            self._pos = position.within()
+        self._failed = False
 
     def exhausted(self) -> Bool:
         """Return whether the source has reached clean EOF."""
@@ -95,6 +160,7 @@ struct BgzfReader[R: Reader](Reader):
             raise Error("Truncated BGZF member")
 
     def _decode(mut self) raises:
+        self._block = self._input.stream_position()
         self._ensure(12)
         var prefix = self._input.peek(12)
         if (

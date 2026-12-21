@@ -64,6 +64,7 @@ from blazeseq.gff import (
 
 from blazeseq.io import (
     BgzfReader,
+    VirtualOffset,
     BgzfBackend,
     FileReader,
     MemoryReader,
@@ -110,4 +111,4 @@ from blazeseq.alignment import (
     AlignmentRecord,
 )
 from blazeseq.sam import SamReader
-from blazeseq.bam import BamReader
+from blazeseq.bam import BamReader, BamQuery, BamIndex, BamRegion

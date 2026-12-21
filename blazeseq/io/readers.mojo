@@ -79,6 +79,9 @@ trait ByteSink:
 
 
 trait Reader(Deinitable, Movable):
+    def _seek_absolute(mut self, offset: Int) raises:
+        raise Error("Source does not support seeking")
+
     def exhausted(self) -> Bool:
         """True only if no further bytes can be delivered without probing."""
         return False
@@ -200,6 +203,11 @@ struct FileReader(Movable, Reader):
 
     var handle: FileHandle
 
+    def _seek_absolute(mut self, offset: Int) raises:
+        if offset < 0 or UInt64(offset) > self.handle.seek(0, 2):
+            raise Error("Offset beyond EOF")
+        _ = self.handle.seek(offset)
+
     def __init__(out self, path: Path) raises:
         """Open a file for reading.
 
@@ -260,6 +268,11 @@ struct MemoryReader(Movable, Reader):
 
     def exhausted(self) -> Bool:
         return self.position == len(self.data)
+
+    def _seek_absolute(mut self, offset: Int) raises:
+        if offset < 0 or offset > len(self.data):
+            raise Error("Offset beyond EOF")
+        self.position = offset
 
     def reset(mut self):
         """Reset the read position to the start. Use to re-read the same buffer (e.g. for benchmarking).

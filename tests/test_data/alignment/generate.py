@@ -46,3 +46,10 @@ edges = (
 )
 (root / "edges.bam").write_bytes(subprocess.check_output(
     ["samtools", "view", "--no-PG", "-b", "-"], input=edges))
+
+# Sorted input includes placed and unplaced unmapped reads and a skip
+# crossing a linear-index window.
+indexed = root / "indexed.bam"
+subprocess.run(["samtools", "view", "--no-PG", "-bo", indexed, root / "indexed.sam"], check=True)
+for fmt in ("-b", "-c"):
+    subprocess.run(["samtools", "index", fmt, indexed], check=True)
