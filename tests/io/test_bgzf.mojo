@@ -337,5 +337,72 @@ def test_move_after_decode() raises:
         assert_equal(buf[0], Byte(97))
 
 
+def test_parallel_order_and_seek() raises:
+    for workers in [0, 65]:
+        with assert_raises(contains="BGZF workers"):
+            _ = BgzfReader(MemoryReader(abc()), workers=workers)
+    for mode in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
+        var data = List[Byte]()
+        for _ in range(13):
+            data.extend(abc())
+            data.extend(empty())
+            data.extend(full())
+        var tail = len(data)
+        data.extend(empty())
+        var reader = BgzfReader(MemoryReader(data^), backend=mode, workers=3)
+        assert_equal(reader.workers(), 3)
+        var buf = List[Byte](length=65536, fill=0)
+        var first = reader.tell()
+        assert_equal(read_into_span(reader, Span(buf), 1), UInt64(1))
+        var mark = reader.tell()
+        assert_true(mark == VirtualOffset(0, 1))
+        reader.seek(first)
+        var moved = reader^
+        var stride = len(abc()) + len(empty()) + len(full())
+        for i in range(13):
+            assert_true(moved.tell() == VirtualOffset(i * stride, 0))
+            assert_equal(read_into_span(moved, Span(buf), len(buf)), UInt64(3))
+            assert_equal(buf[0], Byte(97))
+            assert_true(
+                moved.tell() == VirtualOffset(i * stride + len(abc()), 0)
+            )
+            assert_equal(
+                read_into_span(moved, Span(buf), len(buf)), UInt64(65536)
+            )
+            assert_equal(buf[65535], Byte(84))
+        assert_true(moved.tell() == VirtualOffset(tail, 0))
+        assert_equal(read_into_span(moved, Span(buf), 1), UInt64(0))
+        assert_true(moved.exhausted())
+        assert_true(not moved.missing_eof_marker())
+        moved.seek(mark)
+        assert_equal(read_into_span(moved, Span(buf), len(buf)), UInt64(2))
+        assert_equal(buf[0], Byte(98))
+        with assert_raises(contains="beyond member"):
+            moved.seek(VirtualOffset(0, 4))
+
+
+def test_parallel_failure_order() raises:
+    for mode in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
+        for i in [0, 12, 14, 16, 23, 27]:
+            var data = abc()
+            var bad = abc()
+            bad[i] ^= 1
+            data.extend(bad^)
+            data.extend(abc())
+            var reader = BgzfReader(
+                MemoryReader(data^), backend=mode, workers=2
+            )
+            var buf = List[Byte](length=64, fill=0)
+            assert_equal(read_into_span(reader, Span(buf), 64), UInt64(3))
+            with assert_raises(contains="compressed byte 31"):
+                _ = read_into_span(reader, Span(buf), 64)
+            with assert_raises(contains="earlier failure"):
+                _ = read_into_span(reader, Span(buf), 64)
+            reader.seek(VirtualOffset(62, 0))
+            assert_equal(read_into_span(reader, Span(buf), 64), UInt64(3))
+            assert_equal(read_into_span(reader, Span(buf), 64), UInt64(0))
+            assert_true(reader.missing_eof_marker())
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

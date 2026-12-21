@@ -2,11 +2,16 @@
 #include <htslib/bgzf.h>
 #include <inttypes.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 int main(int argc, char **argv) {
-    if (argc != 2) return 2;
+    if (argc != 2 && argc != 3) return 2;
     BGZF *in = bgzf_open(argv[1], "r");
     if (!in) return 3;
+    if (argc == 3 && atoi(argv[2]) > 1 && bgzf_mt(in, atoi(argv[2]), 256)) {
+        (void)bgzf_close(in);
+        return 5;
+    }
     unsigned char data[65536];
     uint64_t bytes = 0;
     ssize_t got;

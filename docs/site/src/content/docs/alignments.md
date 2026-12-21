@@ -3,7 +3,7 @@ title: Read SAM and BAM
 description: Stream alignments with checked reads and choose how long to keep a record.
 ---
 
-Use `SamReader` for text or gzip-compressed SAM and `BamReader` for BGZF-compressed BAM. Both expose the header before the first alignment. BAM decompression processes one verified BGZF member at a time.
+Use `SamReader` for text or gzip-compressed SAM and `BamReader` for BGZF-compressed BAM. Both expose the header before the first alignment. BAM readers deliver verified BGZF members in file order.
 
 ```mojo
 from blazeseq import BamReader
@@ -37,7 +37,13 @@ def main() raises:
 
 The selection lasts for the reader's lifetime. Allocation errors fail construction. Both decoders check the gzip checksum, compressed member boundary and decoded size. A corrupt block stops the reader at the failing compressed offset. The reader never retries damaged input with another codec.
 
-This option is single-threaded. Ordinary gzip-compressed SAM still uses the streaming gzip reader.
+## Parallel BGZF decoding
+
+Use `BamReader("reads.bam", workers=4)` for a parallel scan. Both BAM constructors and `BgzfReader` accept `workers` from 1 to 64. The default of 1 keeps decoding serial. The `workers()` method reports the configured task limit. The Mojo runtime schedules those tasks on its CPU pool.
+
+Each libdeflate or zlib call decodes one member on one thread. With multiple workers, BlazeSeq reads ahead by up to four members per worker and decodes independent members concurrently. The reader waits for the batch, delivers verified output in file order and reports errors when it reaches the failed member. Record parsing and user code remain serial. Seeking discards pending output.
+
+Budget about 512 KiB per worker for the compressed and decoded batch buffers, plus codec state and the normal reader buffers. Start with one worker for small indexed regions and pipes where waiting for more input can delay the first result. Ordinary gzip-compressed SAM uses the streaming gzip reader.
 
 ## Work with CIGARs and coordinates
 

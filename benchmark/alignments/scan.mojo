@@ -7,10 +7,14 @@ from std.time import perf_counter_ns
 from std.sys import argv
 
 
-def scan(path: String, kind: String, backend: BgzfBackend) raises -> Int:
+def scan(
+    path: String, kind: String, backend: BgzfBackend, workers: Int
+) raises -> Int:
     var count = 0
     if kind == "bgzf":
-        var reader = BgzfReader(FileReader(Path(path)), backend=backend)
+        var reader = BgzfReader(
+            FileReader(Path(path)), backend=backend, workers=workers
+        )
         if reader.backend() != backend:
             raise Error("Unexpected BGZF decoder")
         var buf = List[Byte](length=65536, fill=0)
@@ -20,7 +24,7 @@ def scan(path: String, kind: String, backend: BgzfBackend) raises -> Int:
                 break
             count += got
     elif kind == "bam":
-        var bam = BamReader(path, backend=backend)
+        var bam = BamReader(path, backend=backend, workers=workers)
         if bam.backend() != backend:
             raise Error("Unexpected BAM decoder")
         while case .some(row) = bam.next_view():
@@ -40,6 +44,7 @@ def main() raises:
         backend = BgzfBackend.libdeflate
     elif args[2] != "zlib":
         raise Error("Expected libdeflate or zlib")
+    var workers = Int(args[4]) if len(args) > 4 else 1
     var start = perf_counter_ns()
-    var result = scan(args[3], args[1], backend)
+    var result = scan(args[3], args[1], backend, workers)
     print(result, perf_counter_ns() - start)

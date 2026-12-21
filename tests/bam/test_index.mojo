@@ -6,12 +6,18 @@ comptime BAM = ROOT + "indexed.bam"
 
 
 def test_intervals() raises:
+    for workers in [1, 4]:
+        _intervals(workers)
+
+
+def _intervals(workers: Int) raises:
     for suffix in [".bai", ".csi"]:
         var idx = BamIndex(BAM + suffix)
         assert_equal(len(idx), 2)
         assert_equal(idx.is_csi(), suffix == ".csi")
         assert_equal(idx.unplaced_count().value(), UInt64(1))
-        var b = BamReader(BAM, capacity=1)
+        var b = BamReader(BAM, capacity=1, workers=workers)
+        assert_equal(b.workers(), workers)
         b.load_index(BAM + suffix)
         for start, expected in [
             (0, "one"),
@@ -84,9 +90,14 @@ def test_validation() raises:
 
 
 def test_seek() raises:
+    for workers in [1, 4]:
+        _seek(workers)
+
+
+def _seek(workers: Int) raises:
     for file in ["reads.bam", "long.bam", "edges.bam"]:
         for size in [1, 32, 65536]:
-            var b = BamReader(ROOT + file, capacity=size)
+            var b = BamReader(ROOT + file, capacity=size, workers=workers)
             if file != "reads.bam":
                 with assert_raises():
                     b.load_index(BAM + ".bai")

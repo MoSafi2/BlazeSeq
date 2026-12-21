@@ -10,6 +10,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inputs", type=Path)
     parser.add_argument("--samtools", default="samtools")
+    parser.add_argument("--workers", type=int, default=1)
     args = parser.parse_args()
     for chrom, length in [("11", 135006516), ("20", 63025520)]:
         path = args.inputs / f"chr{chrom}.bam"
@@ -30,7 +31,7 @@ def main():
         for suffix in [".bai", ".csi"]:
             cmd = [
                 "pixi", "run", "mojo", "run", "--Werror", "-I", ".",
-                "benchmark/alignments/query.mojo", path, suffix, chrom, *coords,
+                "benchmark/alignments/query.mojo", path, suffix, chrom, str(args.workers), *coords,
             ]
             actual = subprocess.check_output(cmd).splitlines()
             if actual != expected:

@@ -37,6 +37,7 @@ struct BamReader[R: Reader = FileReader](Movable):
         max_capacity: Int = MAX_CAPACITY,
         max_header_bytes: Int = MAX_CAPACITY,
         backend: BgzfBackend = .auto,
+        workers: Int = 1,
     ) raises:
         """Read BGZF-compressed BAM from a byte source.
 
@@ -46,6 +47,7 @@ struct BamReader[R: Reader = FileReader](Movable):
             max_capacity: Maximum BAM record body size in bytes.
             max_header_bytes: Header limit including the reference dictionary.
             backend: BGZF decoder choice. Automatic selection prefers libdeflate.
+            workers: Maximum parallel BGZF decoder tasks, from 1 to 64.
 
         Raises:
             On invalid limits, decoder initialization failure or header errors.
@@ -58,7 +60,7 @@ struct BamReader[R: Reader = FileReader](Movable):
         ):
             raise Error("Invalid BAM capacity")
         self._buffer = BufferedReader(
-            BgzfReader(source^, backend=backend), capacity
+            BgzfReader(source^, backend=backend, workers=workers), capacity
         )
         self._header = AlignmentHeader()
         self._maximum = max_capacity
@@ -78,6 +80,7 @@ struct BamReader[R: Reader = FileReader](Movable):
         max_capacity: Int = MAX_CAPACITY,
         max_header_bytes: Int = MAX_CAPACITY,
         backend: BgzfBackend = .auto,
+        workers: Int = 1,
     ) raises:
         """Open a BAM path and validate its header before reading records.
 
@@ -87,6 +90,7 @@ struct BamReader[R: Reader = FileReader](Movable):
             max_capacity: Maximum BAM record body size in bytes.
             max_header_bytes: Header limit including the reference dictionary.
             backend: BGZF decoder choice. Automatic selection prefers libdeflate.
+            workers: Maximum parallel BGZF decoder tasks, from 1 to 64.
 
         Raises:
             On invalid limits, decoder initialization failure or header errors.
@@ -97,6 +101,7 @@ struct BamReader[R: Reader = FileReader](Movable):
             max_capacity=max_capacity,
             max_header_bytes=max_header_bytes,
             backend=backend,
+            workers=workers,
         )
         self._path = path.copy()
 
@@ -162,6 +167,10 @@ struct BamReader[R: Reader = FileReader](Movable):
             False,
             2 if include_placed else 1,
         )
+
+    def workers(self) -> Int:
+        """Return the configured BGZF decoder task limit."""
+        return self._buffer.source.workers()
 
     def backend(self) -> BgzfBackend:
         """Report the resolved BGZF decoder.

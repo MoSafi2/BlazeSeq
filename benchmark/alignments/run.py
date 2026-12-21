@@ -28,14 +28,7 @@ FILES = {
 }
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("inputs", type=Path)
-    parser.add_argument("tools", type=Path)
-    parser.add_argument("--cpu", type=int, default=8)
-    parser.add_argument("--rounds", type=int, default=3)
-    args = parser.parse_args()
-    os.sched_setaffinity(0, {args.cpu})
+def verify(args):
     lib = Path(".pixi/envs/default/lib").absolute()
     env = dict(os.environ, LD_LIBRARY_PATH=str(lib))
     builds = {"libdeflate": "standard", "zlib": "matched"}
@@ -52,6 +45,18 @@ def main():
         with (args.inputs / name).open("rb") as f:
             if hashlib.file_digest(f, "sha256").hexdigest() != digest:
                 raise ValueError(f"Unexpected input: {name}")
+    return env, builds
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("inputs", type=Path)
+    parser.add_argument("tools", type=Path)
+    parser.add_argument("--cpu", type=int, default=8)
+    parser.add_argument("--rounds", type=int, default=3)
+    args = parser.parse_args()
+    os.sched_setaffinity(0, {args.cpu})
+    env, builds = verify(args)
 
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(

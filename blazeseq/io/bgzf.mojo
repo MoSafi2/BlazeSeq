@@ -1,5 +1,6 @@
 """Sequential BGZF decompression with independent, verified gzip members."""
 
+from max.algorithm import parallelize
 from blazeseq.io.buffered import BufferedReader
 from .bgzf_backend import BgzfBackend, _Decoder
 from blazeseq.io.readers import ByteSink, Reader
@@ -66,6 +67,30 @@ struct VirtualOffset(Equatable, ImplicitlyCopyable):
         return self.packed == other.packed
 
 
+struct _Slot(Movable):
+    # A worker has exclusive access to this member until parallelize returns.
+    var decoder: _Decoder
+    var data: List[Byte]
+    var output: List[Byte]
+    var size: Int
+    var error: String
+
+    def __init__(out self, backend: BgzfBackend) raises:
+        self.decoder = _Decoder(backend)
+        self.data = List[Byte](capacity=_LIMIT)
+        self.output = List[Byte](length=_LIMIT + 1, fill=0)
+        self.size = 0
+        self.error = String()
+
+    def inflate(mut self):
+        if self.error:
+            return
+        try:
+            self.decoder.decode(Span(self.data), Span(self.output), self.size)
+        except e:
+            self.error = String(e)
+
+
 struct BgzfReader[R: Reader](Reader):
     """Feed a byte reader containing BGZF members. A short read is not EOF.
 
@@ -78,6 +103,11 @@ struct BgzfReader[R: Reader](Reader):
     var _input: BufferedReader[Self.R]
     var _decoder: _Decoder
     var _out: List[Byte]
+    var _workers: Int
+    var _slots: List[_Slot]
+    var _cursor: Int
+    var _count: Int
+    var _next_block: Int
     var _block: Int
     var _pos: Int
     var _end: Int
@@ -86,19 +116,34 @@ struct BgzfReader[R: Reader](Reader):
     var _last_empty: Bool
 
     def __init__(
-        out self, var source: Self.R, *, backend: BgzfBackend = .auto
+        out self,
+        var source: Self.R,
+        *,
+        backend: BgzfBackend = .auto,
+        workers: Int = 1,
     ) raises:
         """Wrap a source of compressed BGZF members.
 
         Args:
             source: Byte reader containing complete BGZF members.
             backend: Decoder choice. Automatic selection prefers libdeflate.
+            workers: Maximum parallel decoder tasks, from 1 to 64.
 
         Raises:
             If the requested decoder cannot be initialized.
         """
+        if workers < 1 or workers > 64:
+            raise Error("Expected 1 to 64 BGZF workers")
+        self._workers = workers
+        self._cursor = 0
+        self._count = 0
+        self._next_block = 0
+        self._slots = List[_Slot]()
         self._input = BufferedReader(source^, _LIMIT * 2)
         self._decoder = _Decoder(backend)
+        if workers > 1:
+            for _ in range(workers * 4):
+                self._slots.append(_Slot(self._decoder.backend()))
         # One spare byte lets zlib finish the trailer even at maximum ISIZE.
         self._out = List[Byte](length=_LIMIT + 1, fill=0)
         self._block = 0
@@ -107,6 +152,10 @@ struct BgzfReader[R: Reader](Reader):
         self._finished = False
         self._failed = False
         self._last_empty = False
+
+    def workers(self) -> Int:
+        """Return the configured limit on simultaneous decoder tasks."""
+        return self._workers
 
     def backend(self) -> BgzfBackend:
         """Report the resolved BGZF decoder.
@@ -121,7 +170,7 @@ struct BgzfReader[R: Reader](Reader):
         # left by the last refill can only belong to this member.
         var pos = self._pos - unread
         if pos == self._end:
-            return VirtualOffset(UInt64(self._input.stream_position()) << 16)
+            return VirtualOffset(UInt64(self._next_block) << 16)
         return VirtualOffset((UInt64(self._block) << 16) | UInt64(pos))
 
     def tell(self) -> VirtualOffset:
@@ -134,6 +183,9 @@ struct BgzfReader[R: Reader](Reader):
         self._failed = True
         self._input.source._seek_absolute(addr)
         self._input._after_seek(addr)
+        self._next_block = addr
+        self._cursor = 0
+        self._count = 0
         self._finished = False
         self._last_empty = False
         self._pos = 0
@@ -159,8 +211,7 @@ struct BgzfReader[R: Reader](Reader):
         if len(self._input) < n:
             raise Error("Truncated BGZF member")
 
-    def _decode(mut self) raises:
-        self._block = self._input.stream_position()
+    def _frame(mut self) raises -> Tuple[Int, Int]:
         self._ensure(12)
         var prefix = self._input.peek(12)
         if (
@@ -176,14 +227,79 @@ struct BgzfReader[R: Reader](Reader):
         self._ensure(end)
         var size = _block_size(self._input.peek(end))
         self._ensure(size)
-        var block = self._input.take(size)
+        var block = self._input.peek(size)
         var n = _u16(block, size - 4) + (_u16(block, size - 2) << 16)
         if n > _LIMIT:
             raise Error("Oversized BGZF ISIZE")
-        self._decoder.decode(block, Span(self._out), n)
+        return size, n
+
+    def _decode(mut self) raises:
+        self._block = self._next_block
+        var (size, n) = self._frame()
+        self._decoder.decode(self._input.take(size), Span(self._out), n)
+        self._next_block += size
         self._pos = 0
         self._end = n
         self._last_empty = n == 0
+
+    def _batch(mut self) raises:
+        self._cursor = 0
+        self._count = 0
+        for i in range(len(self._slots)):
+            self._slots[i].error = String()
+            try:
+                if not len(self._input) and not self._input.is_eof():
+                    _ = self._input.compact_and_fill()
+                if not len(self._input):
+                    break
+                var (size, n) = self._frame()
+                self._slots[i].data.clear()
+                self._slots[i].data.extend(self._input.take(size))
+                self._slots[i].size = n
+            except e:
+                # A later framing error is observable only after prior members.
+                self._slots[i].error = String(e)
+                if not self._slots[i].error:
+                    self._slots[i].error = "BGZF input failure"
+                self._count += 1
+                break
+            self._count += 1
+
+        # No resizing, recycling or publishing until all tasks have joined.
+        # Each index refers to a distinct decoder and pair of buffers.
+        var ptr = self._slots.unsafe_ptr()
+
+        def inflate(i: Int) {imm}:
+            ptr.unsafe_offset(i)[].inflate()
+
+        if self._count > 1:
+            parallelize(inflate, self._count, self._workers)
+        elif self._count:
+            self._slots[0].inflate()
+
+    def _advance(mut self) raises -> Bool:
+        if self._workers == 1:
+            if not len(self._input) and not self._input.is_eof():
+                _ = self._input.compact_and_fill()
+            if not len(self._input):
+                return False
+            self._decode()
+            return True
+        if self._cursor == self._count:
+            self._batch()
+            if not self._count:
+                return False
+        ref slot = self._slots[self._cursor]
+        if slot.error:
+            raise Error(slot.error)
+        self._block = self._next_block
+        self._next_block += len(slot.data)
+        swap(self._out, slot.output)
+        self._pos = 0
+        self._end = slot.size
+        self._last_empty = self._end == 0
+        self._cursor += 1
+        return True
 
     def read_into(mut self, mut dst: Some[ByteSink]) raises:
         """Read from at most one nonempty, verified BGZF member."""
@@ -193,17 +309,14 @@ struct BgzfReader[R: Reader](Reader):
             return
         self._failed = True
         while self._pos == self._end:
-            var offset = self._input.stream_position()
+            var offset = self._next_block
             try:
-                if not len(self._input) and not self._input.is_eof():
-                    _ = self._input.compact_and_fill()
-                if not len(self._input):
+                if not self._advance():
                     if offset == 0:
                         raise Error("Empty BGZF input")
                     self._finished = True
                     self._failed = False
                     return
-                self._decode()
             except e:
                 raise Error("BGZF at compressed byte ", offset, ": ", e)
         var n = min(dst.remaining(), self._end - self._pos)

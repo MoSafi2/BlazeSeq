@@ -13,7 +13,8 @@ def main() raises:
         mode = BgzfBackend.libdeflate
     elif args[1] != "zlib":
         raise Error("Expected libdeflate or zlib")
-    var r = BgzfReader(FileReader(Path(args[2])), backend=mode)
+    var workers = Int(args[3]) if len(args) > 3 else 1
+    var r = BgzfReader(FileReader(Path(args[2])), backend=mode, workers=workers)
     var buf = List[Byte](length=65536, fill=0)
     with open("/dev/stdout", "w") as f:
         while True:
