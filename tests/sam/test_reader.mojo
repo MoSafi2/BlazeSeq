@@ -14,7 +14,7 @@ comptime MISSING = "*\t4\t*\t0\t255\t*\t*\t0\t0\t*\t*"
 
 def test_read() raises:
     var r = SamReader(MemoryReader(HEADER + ROW + "\n" + MISSING), capacity=3)
-    assert_equal(len(r.header().lines), 2)
+    assert_equal(r.header().line_count(), 2)
     assert_equal(r.header().reference_id("chr1").value(), 0)
     var row = r.next_view().value().copy()
     assert_equal(String(row.qname()), "read1")

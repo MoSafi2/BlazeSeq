@@ -101,7 +101,7 @@ def test_header_and_dictionary() raises:
     var empty = BamReader(
         MemoryReader(member(header())), capacity=1, max_header_bytes=12
     )
-    assert_equal(len(empty.header().names), 0)
+    assert_equal(empty.header().reference_count(), 0)
     assert_true(not empty.next_view())
     assert_true(not empty.next_record())
     var binary = BamReader(MemoryReader(member(header("", 1))), capacity=1)
@@ -112,10 +112,8 @@ def test_header_and_dictionary() raises:
     var r = BamReader(
         MemoryReader(member(data)), capacity=1, max_header_bytes=len(data)
     )
-    assert_equal(len(r.header().lines), 3)
-    assert_equal(
-        String(unsafe_from_utf8=Span(r.header().lines[0])), "@HD\tVN:1.6"
-    )
+    assert_equal(r.header().line_count(), 3)
+    assert_equal(String(unsafe_from_utf8=r.header().line(0)), "@HD\tVN:1.6")
     assert_true(not r.next_view())
     with assert_raises(contains="reference count"):
         _ = BamReader(

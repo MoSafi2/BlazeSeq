@@ -266,7 +266,7 @@ struct Index(Movable, Sized):
     def _check(self, header: AlignmentHeader) raises:
         if self._sam.or_else(header._sam) != header._sam:
             raise Error("Alignment index format mismatch")
-        if len(self) != len(header.names):
+        if len(self) != header.reference_count():
             raise Error("Alignment index reference count mismatch")
 
     def plan(
@@ -375,7 +375,7 @@ struct IndexBuilder(Movable):
                 depth += 1
         self._bins = _BinningIndexBuilder(14, depth, csi)
         self._sam = header._sam
-        self._count = len(header.names)
+        self._count = header.reference_count()
         self._next = None
         self._failed = False
 

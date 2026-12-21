@@ -24,7 +24,7 @@ specific cases. Full differential coverage is still open.
 | SAM record/data/field/value/base_modifications.rs | Alignment.base_modifications and BaseModificationGroup | bam/test_modifications covers ordered MM groups, strands, skipped-base status, multiple codes, ChEBI IDs, reverse reads, missing and malformed tags and invalid positions. |
 | SAM header.rs and header/record | AlignmentHeader metadata, ordered collections, field lookup and byte access | bam/test_header and sam/test_reader cover dictionaries, version-dependent repeated keys, duplicate IDs, missing fields, ordered comments and invalid UTF-8. |
 | SAM header/programs.rs | program_roots and program_leaves | bam/test_header covers forward links, branching, leaf order, missing links and cycles. program_leaf_stale checks the list of borrowed records. |
-| Both io/reader/builder.rs and io/reader.rs | Paths and injected sources, checked reads and convenience loops | bam/test_positioning covers decoded BAM injection, byte and virtual offsets, forward-only BGZF and seek constraints. Review raw header access and source recovery separately. |
+| Both io/reader/builder.rs and io/reader.rs | Paths and injected sources, checked reads and convenience loops | bam/test_positioning covers decoded BAM injection, byte and virtual offsets, forward-only BGZF and seek constraints. Source recovery remains deferred. |
 
 ## Index operations
 
@@ -63,6 +63,12 @@ specific cases. Full differential coverage is still open.
   checks and legacy mixed-case tags are outside this group parser.
 
 ## Header compatibility
+
+- BlazeSeq retains the entire SAM header or BAM text payload during eager
+  validation. Unlike the noodles streaming header reader, `raw_text()` is
+  available after construction and includes BAM padding. The binary dictionary
+  is separate from the returned bytes. `bam/test_header` covers mixed endings,
+  missing terminators, padding, binary-only references and borrowed lookups.
 
 - Like noodles, use the first VN to select the duplicate-key policy.
   Before 1.6 the last value wins. Raw iteration preserves every occurrence.

@@ -42,9 +42,13 @@ and document intentional differences.
 - [ ] **R4 — Per-position modification iterator.** Expose calls by stored
   sequence position. Define ordering for reverse reads, multiple codes and
   groups that report calls at the same position.
-- [ ] **R5 — Raw headers and reader recovery.** Review access to original
-  header bytes and recovery of the underlying input source. Account for
-  buffered read-ahead and compression when documenting the source position.
+- [x] **R5a — Contiguous header text (B).** Borrow exact SAM text or BAM
+  `l_text` bytes via `raw_text()`. Store record and reference offsets in the
+  header. Keep stock dictionaries and isolate borrowed string lookup in
+  `blazeseq/_dict.mojo`. Recheck the private Mojo method on compiler upgrades.
+- [ ] **R5b — Reader recovery (deferred).** Revisit recovery of the underlying
+  input source separately. Account for buffered read-ahead and compression
+  when documenting the source position.
 
 ## Index ownership
 

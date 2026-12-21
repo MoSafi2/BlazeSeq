@@ -145,9 +145,9 @@ def _check_tags(data: Span[Byte, _]) raises:
 def _resolve(
     header: AlignmentHeader, name: Span[Byte, _], required: Bool
 ) raises -> Int:
-    if not len(name) or (not required and not len(header.names)):
+    if not len(name) or (not required and not header.reference_count()):
         return -1
-    var key = String(unsafe_from_utf8=name)
+    var key = StringSpan(unsafe_from_utf8=name)
     if case .some(id) = header.reference_id(key):
         return id
     raise Error("Unknown SAM reference: ", key)
@@ -224,12 +224,14 @@ def scan(
     )
 
 
-def add_header_line(mut header: AlignmentHeader, line: Span[Byte, _]) raises:
+def add_header_line(
+    mut header: AlignmentHeader, line: Span[Byte, _], offset: Int
+) raises:
     """Validate and retain one SAM header line without its terminator."""
     if len(line) < 3 or line[0] != 64 or (len(line) > 3 and line[3] != 9):
         raise Error("Invalid SAM header line")
     if line[1] == 67 and line[2] == 79:  # @CO has free-form text
-        header.lines.append(List(line))
+        header._lines.append(_Slice(offset, offset + len(line)))
         return
     var hd = line[1] == 72 and line[2] == 68
     var sq = line[1] == 83 and line[2] == 81
@@ -237,9 +239,9 @@ def add_header_line(mut header: AlignmentHeader, line: Span[Byte, _]) raises:
     var pg = line[1] == 80 and line[2] == 71
     if not (hd or sq or rg or pg):
         raise Error("Unknown SAM header record")
-    if hd and len(header.lines):
+    if hd and header.line_count():
         raise Error("@HD must be first")
-    var name = String()
+    var name = _Slice(0, 0)
     var length = 0
     if line[len(line) - 1] == 9:
         raise Error("Empty SAM header field")
@@ -261,7 +263,7 @@ def add_header_line(mut header: AlignmentHeader, line: Span[Byte, _]) raises:
             for c in value:
                 if Int(c) < (33 if sq else 32) or c > 126:
                     raise Error("Invalid SAM header identifier")
-            name = String(unsafe_from_utf8=value)
+            name = _Slice(offset + start + 3, offset + i)
         elif sq and field[0] == 76 and field[1] == 78:
             length = _unsigned(value, 2147483647)
         elif hd and field[0] == 86 and field[1] == 78:
@@ -285,17 +287,16 @@ def add_header_line(mut header: AlignmentHeader, line: Span[Byte, _]) raises:
     if duplicate and not header._allow_duplicate_fields:
         raise Error("Duplicate SAM header field")
     if sq:
-        header._add_reference(name^, length)
-        header._sequences.append(len(header.lines))
+        header._add_reference(name, length)
+        header._sequences.append(header.line_count())
     elif rg or pg:
-        if not name.byte_length():
+        if name.start == name.end:
             raise Error("Missing SAM header ID")
+        var key = String(unsafe_from_utf8=name.get(Span(header._bytes)))
+        var index = header.line_count()
         if rg:
-            if name in header.read_groups:
+            if header.read_groups.insert(key^, index):
                 raise Error("Duplicate @RG ID")
-            header.read_groups[name^] = len(header.lines)
-        else:
-            if name in header.programs:
-                raise Error("Duplicate @PG ID")
-            header.programs[name^] = len(header.lines)
-    header.lines.append(List(line))
+        elif header.programs.insert(key^, index):
+            raise Error("Duplicate @PG ID")
+    header._lines.append(_Slice(offset, offset + len(line)))

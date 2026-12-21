@@ -20,9 +20,12 @@ def compare(
 ) raises -> Int:
     var bam = BamReader(bam_path, capacity=capacity, backend=backend)
     var sam = SamReader(sam_path, capacity=capacity)
-    assert_equal(len(bam.header().names), len(sam.header().names))
-    for i in range(len(bam.header().names)):
-        assert_equal(bam.header().names[i], sam.header().names[i])
+    assert_equal(bam.header().reference_count(), sam.header().reference_count())
+    for i in range(bam.header().reference_count()):
+        assert_equal(
+            bam.header().reference(i).value().name,
+            sam.header().reference(i).value().name,
+        )
         assert_equal(bam.header().lengths[i], sam.header().lengths[i])
     var count = 0
     while case .some(b) = bam.next_view():

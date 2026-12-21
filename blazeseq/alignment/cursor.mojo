@@ -61,7 +61,7 @@ trait _QuerySource(_IndexSource):
         """
         if plan._sam.or_else(self.header()._sam) != self.header()._sam:
             raise Error("Alignment plan format mismatch")
-        if plan._reference_count != len(self.header().names):
+        if plan._reference_count != self.header().reference_count():
             raise Error("Alignment plan reference count mismatch")
         return _Query(Pointer(to=self), plan._view(), 0, False)
 

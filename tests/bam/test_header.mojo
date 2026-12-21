@@ -17,6 +17,7 @@ comptime TEXT = (
 
 
 def check(ref h: AlignmentHeader) raises:
+    assert_equal(String(from_utf8=h.raw_text()), TEXT)
     var info = h.info().value()
     assert_equal(String(info.get("VN").value()), "1.6")
     assert_equal(String(info.get("SO").value()), "coordinate")
@@ -26,9 +27,9 @@ def check(ref h: AlignmentHeader) raises:
     assert_equal(String(group.kind()), "@RG")
     assert_equal(String(group.get("SM").value()), "sample one")
     assert_equal(String(group.get("LB").value()), "lib:1")
-    var last = h.program(String(group.get("PG").value())).value()
+    var last = h.program(group.get("PG").value()).value()
     assert_equal(String(last.get("CL").value()), "tool --arg a:b")
-    var first = h.program(String(last.get("PP").value())).value()
+    var first = h.program(last.get("PP").value()).value()
     assert_equal(String(first.get("PN").value()), "mapper")
     assert_true(not first.get("PP"))
     assert_true(not h.read_group("SHARED"))
@@ -76,9 +77,7 @@ def test_both_formats() raises:
     check(sam.header())
     var row = sam.next_view().value()
     var group = (
-        sam.header()
-        .read_group(String(row.tag("RG").value().as_string()))
-        .value()
+        sam.header().read_group(row.tag("RG").value().as_string()).value()
     )
     assert_equal(String(group.get("SM").value()), "sample one")
     assert_equal(
@@ -88,9 +87,55 @@ def test_both_formats() raises:
     check(bam.header())
 
 
+def test_raw_text() raises:
+    for ending in ["", "\n", "\r\n", "\r"]:
+        var text = String("@CO\tfirst\r\n@SQ\tLN:100\tSN:r\n@CO\tlast") + ending
+        var sam = SamReader(MemoryReader(text.copy()), capacity=1)
+        assert_equal(String(from_utf8=sam.header().raw_text()), text)
+        assert_equal(String(from_utf8=sam.header().line(2)), "@CO\tlast")
+        for i in [-1, 3]:
+            with assert_raises(contains="line index"):
+                _ = sam.header().line(i)
+        var padded = text + "\x00\x00"
+        var bam = BamReader(MemoryReader(member(header(padded, 1))), capacity=1)
+        assert_equal(String(from_utf8=bam.header().raw_text()), padded)
+        assert_equal(String(from_utf8=bam.header().line(2)), "@CO\tlast")
+        assert_equal(bam.header().line_count(), 3)
+        assert_equal(String(bam.header().reference(0).value().name), "r")
+    var bare = SamReader(MemoryReader("q\t4\t*\t0\t0\t*\t*\t0\t0\t*\t*"))
+    assert_equal(len(bare.header().raw_text()), 0)
+    assert_equal(String(bare.next_view().value().qname()), "q")
+
+
+def test_borrowed_lookup() raises:
+    var text = String()
+    var ids = Dict[String, Int]()
+    for i in range(1024):
+        var name = String("scaffold_with_a_long_shared_prefix_", i)
+        ids[name] = i
+        text.write("@SQ\tLN:100\tSN:", name, "\n")
+    var sam = SamReader(MemoryReader(text.copy()), capacity=3)
+    ref h = sam.header()
+    assert_equal(h.reference_count(), len(ids))
+    assert_equal(String(from_utf8=h.raw_text()), text)
+    for entry in h.references():
+        var name = entry.name
+        assert_equal(
+            h.reference_id(name).value(), ids.get(String(name)).value()
+        )
+        assert_equal(h.reference_id(name).value(), entry.id)
+        assert_true(not h.reference_id(String(name, "X")))
+        assert_true(not h.reference_id(name.upper()))
+        # The numeric dictionary borrows the SN field in the original line.
+        var sn = h.sequence(entry.id).value().get("SN").value()
+        assert_true(sn.unsafe_ptr() == name.unsafe_ptr())
+
+
 def test_binary_only_dictionary() raises:
     var bam = BamReader(MemoryReader(member(header("@CO\tno SQ\n", 1))))
     var only = BamReader(MemoryReader(member(header("", 1))))
+    assert_equal(len(only.header().raw_text()), 0)
+    assert_equal(String(from_utf8=bam.header().raw_text()), "@CO\tno SQ\n")
     assert_true(not only.header().is_empty())
     var it = only.header().references()
     assert_equal(String(it.__next__().name), "r")
@@ -99,7 +144,7 @@ def test_binary_only_dictionary() raises:
     assert_equal(bam.header().reference_id("r").value(), 0)
     assert_equal(String(bam.header().reference(0).value().name), "r")
     assert_equal(bam.header().reference(0).value().length, 100)
-    assert_equal(len(bam.header().lines), 1)
+    assert_equal(bam.header().line_count(), 1)
 
 
 def test_empty_header() raises:
@@ -125,6 +170,7 @@ def test_invalid_utf8_is_local() raises:
         if data[i] == 120:  # x
             data[i] = 255
     var bam = BamReader(MemoryReader(member(data)))
+    assert_equal(bam.header().raw_text()[14], UInt8(255))
     var group = bam.header().read_group("one").value()
     assert_equal(String(group.get("ID").value()), "one")
     with assert_raises():

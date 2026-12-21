@@ -456,18 +456,28 @@ struct LineIterator[R: Reader](Movable):
         return self.buffer.take(at + 1)[:end]
 
     def read_line(mut self) raises -> Optional[type_of(self.buffer.view())]:
+        return self._read_line[False]()
+
+    def _read_line[
+        keep_ending: Bool
+    ](mut self) raises -> Optional[type_of(self.buffer.view())]:
+        """Optionally retain the exact terminator, including a final bare CR."""
         self._file_position = Int64(self.buffer.stream_position())
         var scanned = 0
         while True:
             var view = self.buffer.view()
             var at = memchr(haystack=view[scanned:], chr=new_line)
             if at >= 0:
-                return self._take_buffered_line(at + scanned)
+                comptime if keep_ending:
+                    self._current_line_number += 1
+                    return self.buffer.take(at + scanned + 1)
+                else:
+                    return self._take_buffered_line(at + scanned)
             if self.buffer.is_eof():
                 if not len(view):
                     return None
                 var size = len(view)
-                var end = _trim_trailing_cr(view, size)
+                var end = size if keep_ending else _trim_trailing_cr(view, size)
                 self._current_line_number += 1
                 return self.buffer.take(size)[:end]
             scanned = len(view)

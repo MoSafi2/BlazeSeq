@@ -16,6 +16,7 @@ from blazeseq.alignment.reader import _AlignmentReader, _IndexSource
 from blazeseq.alignment.cursor import _QuerySource, _Query
 from blazeseq.alignment.query import _PlanStorage, AlignmentQueryPlan
 from blazeseq.alignment import AlignmentView, AlignmentRecord, AlignmentHeader
+from blazeseq.alignment.record import _Slice
 from blazeseq.alignment.fields import BAM, _le32
 from blazeseq.errors import ParseError, _report_diagnostic
 from blazeseq.bam.decode import decode
@@ -200,6 +201,8 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         var size = self._word()
         self._ensure(size, limit - 12)
         var text = self._buffer.take(size)
+        self._header._bytes.extend(text)
+        self._header._text_end = size
         var i = 0
         while i < len(text) and text[i]:
             var j = i
@@ -209,11 +212,11 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             if end > i and text[end - 1] == 13:
                 end -= 1
             if end > i:
-                add_header_line(self._header, text[i:end])
+                add_header_line(self._header, text[i:end], i)
             i = j + 1
         var count = self._word()
-        var has_sq = len(self._header.names) > 0
-        if (has_sq and count != len(self._header.names)) or count > (
+        var has_sq = self._header.reference_count() > 0
+        if (has_sq and count != self._header.reference_count()) or count > (
             limit - size - 12
         ) // 10:
             raise Error("Invalid BAM reference count")
@@ -231,16 +234,21 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             for c in data[: length - 1]:
                 if c < 33 or c > 126:
                     raise Error("Invalid BAM reference name")
-            var name = String(unsafe_from_utf8=data[: length - 1])
-            var bases = self._word()
+            var name = StringSpan(unsafe_from_utf8=data[: length - 1])
+            var start = len(self._header._bytes)
             if has_sq:
-                if (
-                    self._header.names[idx] != name
-                    or self._header.lengths[idx] != bases
-                ):
+                if self._header.reference(idx).value().name != name:
                     raise Error("Conflicting BAM reference dictionaries")
             else:
-                self._header._add_reference(name^, bases)
+                self._header._bytes.extend(name.as_bytes())
+            var bases = self._word()
+            if has_sq:
+                if self._header.lengths[idx] != bases:
+                    raise Error("Conflicting BAM reference dictionaries")
+            else:
+                self._header._add_reference(
+                    _Slice(start, start + length - 1), bases
+                )
 
     def next_view[
         o: MutOrigin

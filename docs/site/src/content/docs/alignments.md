@@ -296,7 +296,7 @@ def main() raises:
         if case .some(id) = row.reference_id():
             print(reader.header().reference(id).value().length)
         if case .some(rg) = row.tag("RG"):
-            var key = String(rg.as_string())
+            var key = rg.as_string()
             if case .some(group) = reader.header().read_group(key):
                 if case .some(sample) = group.get("SM"):
                     print(sample)
@@ -304,6 +304,10 @@ def main() raises:
 
 | Header call | Result when present |
 | --- | --- |
+| `raw_text()` | Borrowed bytes of the SAM header or the entire BAM `l_text` payload |
+| `line_count()` | Number of parsed header records, including comments |
+| `line(i)` | Bytes of the zero-based record without its terminator. An invalid index raises. |
+| `reference_count()` | Size of the reference dictionary |
 | `info()` | File metadata from `@HD`, including version (`VN`) and sort order (`SO`) |
 | `version()` | Numeric major and minor components of `VN`, or `None` if there is no `@HD` |
 | `is_empty()` | True only if both header text and reference dictionary are empty |
@@ -319,7 +323,7 @@ def main() raises:
 | `read_group(id)` | `@RG` record for a read group |
 | `program(id)` | `@PG` record for a program |
 
-Lookups return `None` for missing entries. For example, a BAM binary dictionary can supply a reference even when `sequence(id)` returns `None`. Read a program's `PP` field with `record.get("PP")` and pass its value as a `String` to `program()` to find the previous program.
+Lookups return `None` for missing entries. For example, a BAM binary dictionary can supply a reference even when `sequence(id)` returns `None`. Read a program's `PP` field with `record.get("PP")` and pass its borrowed value directly to `program()` to find the previous program.
 
 Program links can point forward or branch. `program_leaves()` raises for an
 unknown `PP` or a cycle. Other header operations remain available. Roots
@@ -331,7 +335,19 @@ to the last value. Iteration preserves all original fields. Without `@HD`
 or from 1.6 onward, duplicate keys raise. Duplicate sequence names,
 read group IDs and program IDs across records always raise.
 
-Field names are case-sensitive. `get()` returns borrowed text or `None` for a missing field. Invalid keys raise. A value containing colons or spaces stays intact. The reader checks UTF-8 when you request text. Use `field.value_bytes()`, `record.comment_bytes()` or `header.lines` for the original bytes.
+Field names are case-sensitive. `get()` returns borrowed text or `None` for a missing field. Invalid keys raise. A value containing colons or spaces stays intact. The reader checks UTF-8 when you request text. Use `field.value_bytes()`, `record.comment_bytes()` or `header.line(i)` for the original field or line bytes.
+
+`header.raw_text()` preserves mixed LF and CRLF endings, a missing final
+newline, non-UTF-8 bytes and BAM NUL padding. It excludes BAM framing and
+the binary dictionary. A BAM with only a binary dictionary has empty
+`raw_text()` and can still have references. Both readers validate headers
+during construction.
+
+Use `line_count()` and `line(i)` in place of the old `lines` list.
+Use `reference_count()` and `reference(i).value().name` in place of `names`.
+The header stores text in one buffer. Records and reference names borrow
+slices of it. The dictionaries own their keys and accept borrowed names
+through `reference_id()`, `read_group()` and `program()`.
 
 Header views borrow the reader. Finish using them before the next read, or copy text into a `String` to keep it.
 
@@ -341,7 +357,7 @@ With an `@SQ` dictionary, every named SAM reference and mate must match a declar
 
 Without a dictionary, SAM names are available but their IDs are absent. Pass `require_dictionary=True` to reject named references in that case. Unplaced reads with `*` names remain valid.
 
-Use `row.reference_id()` and `row.mate_reference_id()` for zero-based indices into `reader.header().names` and `lengths`. Owned records retain these indices and the resolved names. The header maps read group and program IDs to positions in `header.lines` through `read_groups` and `programs`.
+Use `row.reference_id()` and `row.mate_reference_id()` for zero-based IDs for `reader.header().reference(id)`. Owned records retain these indices and the resolved names. The header maps read group and program IDs to zero-based record positions through `read_groups` and `programs`.
 
 Checked alignment reads validate auxiliary field boundaries and reject duplicate tags. SAM checks integer and array ranges, decimal floats, character tags and hex bytes. BAM checks binary payload lengths, character tags and hex bytes. A matching BAM CIGAR placeholder with a valid `CG:B,I` array exposes the decoded operations through `cigar()`. The original bytes remain in `raw_tags()`.
 

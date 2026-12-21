@@ -69,10 +69,18 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
                 _ = self._lines.buffer.compact_and_fill()
             if not len(self._lines.buffer) or self._lines.buffer[0] != 64:
                 break
-            var line = self._lines.next_line()
+            var line = self._lines._read_line[True]().value()
             if self._lines.stream_position() > max_header_bytes:
                 raise Error("SAM header exceeds byte limit")
-            add_header_line(self._header, line)
+            var start = self._header._text_end
+            self._header._bytes.extend(line)
+            self._header._text_end += len(line)
+            var end = len(line)
+            if line[end - 1] == 10:
+                end -= 1
+            if end and line[end - 1] == 13:
+                end -= 1
+            add_header_line(self._header, line[:end], start)
         comptime if _positioned[Self.R]:
             self._first = self.tell()
 

@@ -44,6 +44,8 @@ EXPECTED = {
     "sam_cigar_replace": "use of invalidated interior reference",
     "bam_cigar_stale": "use of invalidated interior reference",
     "sam_header_stale": "use of invalidated interior reference",
+    "raw_header_stale": "use of invalidated interior reference",
+    "reference_iterator_stale": "use of invalidated interior reference",
     "bam_header_stale": "use of invalidated interior reference",
     "batch_clear": "use of invalidated interior reference",
     "record_replace": "use of invalidated interior reference",
