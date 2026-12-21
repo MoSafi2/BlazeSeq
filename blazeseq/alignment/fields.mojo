@@ -17,11 +17,10 @@ def _valid_tag_name(first: Byte, second: Byte) -> Bool:
 
 
 def _le32(data: Span[Byte, _], p: Int) -> Int:
-    return (
-        Int(data[p])
-        | (Int(data[p + 1]) << 8)
-        | (Int(data[p + 2]) << 16)
-        | (Int(data[p + 3]) << 24)
+    return Int(
+        UInt32.from_bytes[endian=.little](
+            [data[p], data[p + 1], data[p + 2], data[p + 3]]
+        )
     )
 
 

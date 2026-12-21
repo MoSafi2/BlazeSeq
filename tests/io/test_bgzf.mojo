@@ -303,8 +303,6 @@ def test_backend_resolution() raises:
         assert_equal(dst[2], Byte(99))
         with assert_raises(contains="libdeflate unavailable"):
             _ = _Decoder(.libdeflate, library)
-    with assert_raises(contains="Unknown BGZF backend"):
-        _ = _Decoder(BgzfBackend(42))
 
 
 def test_trailing_payload_and_isize() raises:

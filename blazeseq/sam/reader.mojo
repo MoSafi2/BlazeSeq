@@ -168,19 +168,19 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         mut self, mut record: DecodedAlignment
     ) raises ParseError -> Bool:
         """Replace the decoded owner on success. Preserve it on EOF or error."""
-        if case .some(row) = self.next_view():
-            record.replace(row)
-            return True
-        return False
+        guard case .some(row) = self.next_view() else:
+            return False
+        record.replace(row)
+        return True
 
     def read_into(
         mut self, mut record: AlignmentRecord
     ) raises ParseError -> Bool:
         """Preserve the previous record on EOF or error."""
-        if case .some(row) = self.next_view():
-            record.replace(row)
-            return True
-        return False
+        guard case .some(row) = self.next_view() else:
+            return False
+        record.replace(row)
+        return True
 
     def views(mut self) -> _Views[Self.R, origin_of(self)]:
         """Iterate borrowed alignments. Report a parse error and stop."""

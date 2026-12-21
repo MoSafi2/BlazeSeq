@@ -84,6 +84,12 @@ trait _PlanStorage(Deinitable, Movable):
         ...
 
 
+enum _QueryMode(Equatable, ImplicitlyCopyable):
+    case regions
+    case unplaced
+    case unmapped
+
+
 @fieldwise_init
 struct AlignmentQueryPlan(_PlanStorage):
     """Reusable selection for one indexed file. Owns no reader or index."""
@@ -91,11 +97,7 @@ struct AlignmentQueryPlan(_PlanStorage):
     var _windows: List[_Interval]
     var _chunks: List[_Chunk]
     var _reference_count: Int
-    var _mode: Int
-
-    comptime REGIONS = 0
-    comptime UNPLACED = 1
-    comptime UNMAPPED = 2
+    var _mode: _QueryMode
 
     def _view(
         self,
@@ -125,22 +127,25 @@ struct _PlanView[w: ImmOrigin, c: ImmOrigin](_PlanStorage):
     # Borrow the list elements so replacing an active plan invalidates the cursor.
     var _windows: Span[_Interval, Self.w]
     var _chunks: Span[_Chunk, Self.c]
-    var _mode: Int
+    var _mode: _QueryMode
 
     def _chunk(self, i: Int, first: UInt64) -> Optional[_Chunk]:
         if i >= len(self._chunks):
             return None
         var chunk = self._chunks[i]
-        if self._mode != AlignmentQueryPlan.REGIONS:
+        if self._mode != _QueryMode.regions:
             chunk.start = max(first, chunk.start)
         return chunk
 
     def _matches[A: Alignment](self, ref row: A) -> Bool:
         var id = row.reference_id().or_else(-1)
-        if self._mode == AlignmentQueryPlan.UNPLACED:
-            return id < 0
-        if self._mode == AlignmentQueryPlan.UNMAPPED:
-            return row.flags().is_unmapped()
+        match self._mode:
+            case .unplaced:
+                return id < 0
+            case .unmapped:
+                return row.flags().is_unmapped()
+            case .regions:
+                pass
         var pos = row.position().or_else(-1)
         for w in self._windows:
             if (

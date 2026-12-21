@@ -224,10 +224,11 @@ trait Alignment:
             Start plus reference span, including a possible zero span.
             Unmapped rows and rows missing POS or CIGAR return None.
         """
-        var start = self.position()
-        if not start or self.flags().is_unmapped() or not len(self.cigar()):
+        guard case .some(start) = self.position() else:
             return None
-        return start.value() + self.reference_span()
+        if self.flags().is_unmapped() or not len(self.cigar()):
+            return None
+        return start + self.reference_span()
 
     def overlap_end(self) -> Optional[Int]:
         """Return the exclusive end for overlap tests, using at least one base.
@@ -236,11 +237,10 @@ trait Alignment:
             None without a position. Placed unmapped rows and zero-span
             rows occupy one base. Other rows use the exact alignment end.
         """
-        var start = self.position()
-        if not start:
+        guard case .some(start) = self.position() else:
             return None
         var span = 0 if self.flags().is_unmapped() else self.reference_span()
-        return start.value() + max(1, span)
+        return start + max(1, span)
 
     def flags(self) -> AlignmentFlags:
         """Return the complete SAM flag mask."""

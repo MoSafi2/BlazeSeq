@@ -63,13 +63,11 @@ struct _OwnedRecords[R: _AlignmentReader, o: MutOrigin, decoded: Bool](
     def __next__(mut self) raises StopIteration -> Self.Element:
         try:
             comptime if Self.decoded:
-                var item = self.src[].next_decoded()
-                if item:
-                    return item.take()
+                if case .some(var record) = self.src[].next_decoded():
+                    return record^
             else:
-                var item = self.src[].next_record()
-                if item:
-                    return item.take()
+                if case .some(var record) = self.src[].next_record():
+                    return record^
         except err:
             _report_diagnostic(err)
         raise StopIteration()

@@ -15,6 +15,7 @@ from blazeseq.alignment.binning import (
 from blazeseq.alignment.query import (
     AlignmentQueryPlan,
     _Interval,
+    _QueryMode,
     _Chunk,
     _merge,
 )
@@ -249,9 +250,7 @@ struct BamIndex(Movable, Sized):
         for window in windows:
             self._select(window, chunks)
         _merge(chunks)
-        return AlignmentQueryPlan(
-            windows^, chunks^, len(self), AlignmentQueryPlan.REGIONS
-        )
+        return AlignmentQueryPlan(windows^, chunks^, len(self), .regions)
 
     def plan_unmapped(
         self, *, include_placed: Bool = False
@@ -261,9 +260,7 @@ struct BamIndex(Movable, Sized):
         chunks.append(
             _Chunk(UInt64(0) if include_placed else self._last, ~UInt64(0))
         )
-        var mode = (
-            AlignmentQueryPlan.UNMAPPED if include_placed else AlignmentQueryPlan.UNPLACED
-        )
+        var mode: _QueryMode = .unmapped if include_placed else .unplaced
         return AlignmentQueryPlan(List[_Interval](), chunks^, len(self), mode)
 
     def _select(self, region: _Interval, mut out_chunks: List[_Chunk]) raises:

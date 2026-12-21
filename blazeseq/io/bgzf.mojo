@@ -16,7 +16,7 @@ comptime _LIMIT = 65536
 
 
 def _u16(data: Span[Byte, _], i: Int) -> Int:
-    return Int(data[i]) | (Int(data[i + 1]) << 8)
+    return Int(UInt16.from_bytes[endian=.little]([data[i], data[i + 1]]))
 
 
 def _block_size(header: Span[Byte, _]) raises -> Int:

@@ -22,6 +22,7 @@ EXPECTED = {
     "bam_raw_query": "no matching method in call to 'query'",
     "sam_plain_seek": "invalid call to 'seek'",
     "bgzf_forward_seek": "invalid call to 'seek'",
+    "bgzf_invalid_backend": "no matching function in initialization",
     "bam_query_stale": "use of invalidated interior reference",
     "bam_plan_stale": "use of invalidated interior reference",
     "bam_query_iterator_stale": "use of invalidated interior reference",

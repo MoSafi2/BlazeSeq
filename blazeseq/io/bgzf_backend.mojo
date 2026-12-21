@@ -2,32 +2,18 @@
 
 from std.ffi import OwnedDLHandle
 from std.sys.info import CompilationTarget
-from std.utils import Variant
 from .inflate import Engine
 
 
-@fieldwise_init
-struct BgzfBackend(Equatable, TrivialRegisterPassable):
+enum BgzfBackend(Equatable, TrivialRegisterPassable):
     """Select the decoder once when opening a BGZF or BAM reader."""
 
-    var _code: Int
-    comptime auto = Self(0)
+    case auto
     """Prefer libdeflate and fall back to zlib if loading or symbol lookup fails."""
-    comptime libdeflate = Self(1)
+    case libdeflate
     """Require libdeflate with gzip member consumption reporting."""
-    comptime zlib = Self(2)
+    case zlib
     """Use zlib without probing libdeflate."""
-
-    def __eq__(self, other: Self) -> Bool:
-        """Compare backend selections.
-
-        Args:
-            other: Requested or resolved backend.
-
-        Returns:
-            True for the same selection.
-        """
-        return self._code == other._code
 
 
 comptime _LIB = "libdeflate.0.dylib" if CompilationTarget.is_macos() else "libdeflate.so.0"
@@ -91,28 +77,26 @@ struct _Libdeflate(Movable):
             raise Error("Invalid BGZF payload or member size")
 
 
-struct _Decoder(Movable):
-    comptime _Choice = Variant[_Libdeflate, Engine]
-    var _inner: Self._Choice
+union _Decoder(Movable):
+    case libdeflate(_Libdeflate)
+    case zlib(Engine)
 
     def __init__(out self, backend: BgzfBackend, library: String = _LIB) raises:
         if backend == BgzfBackend.zlib:
-            self._inner = Self._Choice(Engine())
+            self = .zlib(Engine())
             return
-        if backend != BgzfBackend.auto and backend != BgzfBackend.libdeflate:
-            raise Error("Unknown BGZF backend")
         var lib: OwnedDLHandle
         try:
             lib = _load(library)
         except e:
             if backend == BgzfBackend.libdeflate:
                 raise Error("libdeflate unavailable: ", e)
-            self._inner = Self._Choice(Engine())
+            self = .zlib(Engine())
             return
-        self._inner = Self._Choice(_Libdeflate(lib^))
+        self = .libdeflate(_Libdeflate(lib^))
 
     def backend(self) -> BgzfBackend:
-        if self._inner.isa[_Libdeflate]():
+        if case .libdeflate(_) = self:
             return .libdeflate
         return .zlib
 
@@ -121,12 +105,11 @@ struct _Decoder(Movable):
     ](mut self, block: Span[Byte, _], dst: Span[Byte, o], expected: Int) raises:
         # Both gzip wrappers verify CRC32 and ISIZE. Neither may silently
         # accept extra bytes between the gzip trailer and the next BGZF block.
-        if self._inner.isa[_Libdeflate]():
-            self._inner[_Libdeflate].decode(
-                block, dst[: len(dst) - 1], expected
-            )
-        else:
-            self._inner[Engine].reset()
-            var (used, made, done) = self._inner[Engine].step(block, dst)
-            if not done or used != len(block) or made != expected:
-                raise Error("BGZF payload does not match member size")
+        match self:
+            case .libdeflate(ref decoder):
+                decoder.decode(block, dst[: len(dst) - 1], expected)
+            case .zlib(ref engine):
+                engine.reset()
+                var (used, made, done) = engine.step(block, dst)
+                if not done or used != len(block) or made != expected:
+                    raise Error("BGZF payload does not match member size")

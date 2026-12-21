@@ -127,8 +127,8 @@ struct AlignmentHeaderRecord[o: ImmOrigin](ImplicitlyCopyable):
         for field in self:
             if field.name() == name:
                 found = field
-        if found:
-            return found.value().value()
+        if case .some(field) = found:
+            return field.value()
         return None
 
 
@@ -275,7 +275,9 @@ struct AlignmentHeader(Movable):
         ]()
         var ids = Dict[String, Int]()
         for row in self.program_records():
-            ids[String(row.get("ID").value())] = len(rows)
+            guard case .some(id) = row.get("ID") else:
+                raise Error("Missing program ID")
+            ids[String(id)] = len(rows)
             rows.append(row)
         var n = len(rows)
         var parents = List[Int](length=n, fill=-1)

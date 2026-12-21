@@ -77,20 +77,23 @@ def _array(data: Span[Byte, _]) raises:
     var kind = data[0]
     var low = 0
     var high = 0
-    if kind == 99:  # c
-        low, high = -128, 127
-    elif kind == 67:  # C
-        high = 255
-    elif kind == 115:  # s
-        low, high = -32768, 32767
-    elif kind == 83:  # S
-        high = 65535
-    elif kind == 105:  # i
-        low, high = -2147483648, 2147483647
-    elif kind == 73:  # I
-        high = 4294967295
-    elif kind != 102:
-        raise Error("Invalid SAM array subtype")
+    match kind:
+        case 99:  # c
+            low, high = Int(Int8.min), Int(Int8.max)
+        case 67:  # C
+            high = Int(UInt8.max)
+        case 115:  # s
+            low, high = Int(Int16.min), Int(Int16.max)
+        case 83:  # S
+            high = Int(UInt16.max)
+        case 105:  # i
+            low, high = Int(Int32.min), Int(Int32.max)
+        case 73:  # I
+            high = Int(UInt32.max)
+        case 102:  # f
+            pass
+        case _:
+            raise Error("Invalid SAM array subtype")
     var i = 1
     while i < len(data):
         if data[i] != 44:
@@ -118,19 +121,22 @@ def _check_tags(data: Span[Byte, _]) raises:
         while i < len(data) and data[i] != 9:
             i += 1
         var value = data[start:i]
-        if kind == 65:
-            if len(value) != 1 or not 33 <= value[0] <= 126:
-                raise Error("Invalid SAM character tag")
-        elif kind == 105:
-            _number(value, -2147483648, 4294967295)
-        elif kind == 102:
-            _float(value)
-        elif kind == 72:
-            _hex(value)
-        elif kind == 66:
-            _array(value)
-        elif kind != 90:
-            raise Error("Invalid SAM tag type")
+        match kind:
+            case 65:  # A
+                if len(value) != 1 or not 33 <= value[0] <= 126:
+                    raise Error("Invalid SAM character tag")
+            case 105:  # i
+                _number(value, Int(Int32.min), Int(UInt32.max))
+            case 102:  # f
+                _float(value)
+            case 72:  # H
+                _hex(value)
+            case 66:  # B
+                _array(value)
+            case 90:  # Z
+                pass
+            case _:
+                raise Error("Invalid SAM tag type")
         i += 1
         if i == len(data):
             raise Error("Empty SAM tag")
