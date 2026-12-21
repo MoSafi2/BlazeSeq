@@ -30,9 +30,9 @@ specific cases. Full differential coverage is still open.
 
 | noodles source and operation | BlazeSeq | Evidence or remaining acceptance test |
 |---|---|---|
-| BAM io/indexed_reader.rs | BamReader.load_index, query, query_unmapped, tell and seek | bam/test_index covers BAI, CSI, placed unmapped rows, unplaced tails, empty intervals, seeks and multi-region unions. Add comparisons for missing optional bins and long references. |
+| BAM io/indexed_reader.rs | BamIndex.discover, plan, BamReader.query, execute, query_unmapped, tell and seek | bam/test_index covers BAI, CSI, placed unmapped rows, unplaced tails, empty intervals, seeks and multi-region unions. Add comparisons for missing optional bins and long references. |
 | CSI binning_index/index/reference_sequence/metadata.rs | BamIndex.metadata and unplaced_count | bam/test_index checks both counts and seekable bounds, high unsigned counts, absent metadata, invalid IDs and malformed pseudo-bins. |
-| BAM fs/index.rs and index/indexer.rs | **Missing** index construction | Build in memory, check coordinate order and header, select CSI above the BAI reference limit, compare query results and metadata with noodles at the boundary. |
+| BAM fs/index.rs and index/indexer.rs | BamIndex.build and BamIndexBuilder | bam/test_build_index covers sort order, tied positions, empty references, unplaced tails, truncation, forward-only sources, virtual offset continuity, cross-member records and the BAI/CSI boundary. Construction is in memory only. |
 | SAM fs/index.rs and io/indexed_reader.rs | **Missing** BGZF SAM indexing and queries | Build CSI, compare mapped intervals and unplaced tail with noodles, handle cross-block lines and reject ordinary gzip for random access. |
 
 ## Comparison rules

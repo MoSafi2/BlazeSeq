@@ -5,6 +5,7 @@ from blazeseq import (
     AlignmentRecord,
     AlignmentView,
     BamReader,
+    BamIndex,
     SamReader,
     MemoryReader,
     DecodedAlignment,
@@ -201,19 +202,20 @@ def test_parse_error_preserves_owner() raises:
 
 def test_indexed() raises:
     var r = BamReader(ROOT + "indexed.bam")
-    var q = r.query("chr1", 0, 5)
+    var idx = BamIndex.discover(ROOT + "indexed.bam")
+    var q = r.query(idx, "chr1", 0, 5)
     var row = DecodedAlignment()
     assert_true(q.read_into(row))
     assert_equal(String(row.qname()), "one")
     var saved = q.next_decoded()
     assert_true(not q.read_into(row))
     assert_equal(String(row.qname()), "one")
-    var views = r.query("chr1", 0, 5)
+    var views = r.query(idx, "chr1", 0, 5)
     for hit in views.views():
         assert_equal(String(hit.qname()), "one")
         break
     assert_equal(String(views.next_view().value().qname()), "two")
-    var hits = r.query("chr1", 0, 5)
+    var hits = r.query(idx, "chr1", 0, 5)
     var encoded = AlignmentRecord()
     assert_true(hits.read_into(encoded))
     assert_equal(String(encoded.qname()), "one")
@@ -223,7 +225,7 @@ def test_indexed() raises:
     assert_equal(String(row.qname()), "two")
     assert_true(not hits.read_into(encoded))
     assert_equal(String(encoded.qname()), "one")
-    var tail = r.query_unmapped()
+    var tail = r.query_unmapped(idx)
     var n = 0
     for hit in tail.decoded_records():
         assert_equal(String(hit.qname()), "tail")

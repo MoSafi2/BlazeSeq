@@ -350,26 +350,90 @@ Set `capacity` for the initial buffer, `max_capacity` for the maximum SAM line o
 
 ## Indexed BAM
 
-For a coordinate-sorted BAM, the first query looks for `sample.bam.csi` and then `sample.bam.bai`. Use `reader.load_index(path)` to choose another file or when reading from a seekable injected source. The reader checks the reference count. Always pair the BAM with its own index, since unrelated indexes can have the same count.
+### Build or load an independent index
+
+`BamIndex.build(path)` opens its own reader and scans the BAM once. The result
+lives in memory. To use an existing index, call `BamIndex("sample.bam.bai")`
+or `BamIndex.discover("sample.bam")`, which checks for `.csi` then `.bai`.
+Pass the index to each query. This replaces attaching it with `reader.load_index()`.
 
 ```mojo
-from blazeseq import BamReader, BamRegion
+from blazeseq import BamIndex, BamReader, BamRegion
+
+def main() raises:
+    var index = BamIndex.build("sample.bam")
+    var reader = BamReader("sample.bam")
+    var hits = reader.query(index, BamRegion("chr1", 0, 5))
+    while case .some(row) = hits.next_view():
+        print(row.qname())
+```
+
+Construction requires `@HD SO:coordinate` and checks dictionary order and
+nondecreasing positions. Ties are allowed. A row with only one of reference
+ID and position raises an error. Unplaced unmapped reads must form a final
+tail. BAI covers reference lengths through 536,870,912 bases inclusive.
+A longer reference selects CSI for the whole file.
+
+Use `index.metadata(id)` for the first and exclusive last virtual offsets
+and mapped and unmapped counts. Placed unmapped records count toward their
+reference. An empty reference in a newly built index has no metadata.
+`index.unplaced_count()` counts the tail.
+
+### Build while reading
+
+Use `BamIndexBuilder` when processing the same records during construction.
+This also works on a forward-only BGZF source. Query execution requires seeking.
+
+```mojo
+from blazeseq import BamIndexBuilder, BamReader
 
 def main() raises:
     var reader = BamReader("sample.bam")
+    var builder = BamIndexBuilder(reader.header())
     var start = reader.tell()
-    for row in reader.query("chr1", 1000, 2000):
+    while case .some(row) = reader.next_view():
+        var end = reader.tell()
+        builder.add(row, start, end)
         print(row.qname())
+        start = end
+    var index = builder^.finish()
+    print(index.unplaced_count())
+```
 
+Start at the first alignment and add every row, including unmapped reads.
+Each virtual range must be nonempty and begin where the previous one ended.
+An error from `add()` invalidates the builder. Call `finish()` only after a
+checked read reaches clean EOF. The builder cannot detect a missing prefix
+or suffix or a read failure outside `add()`.
+
+### Reuse a query plan
+
+`reader.query(index, region)` and `reader.query_many(index, regions)` own their
+plans. The index borrow ends after planning. For repeated execution, build an
+`AlignmentQueryPlan` once. Each cursor borrows its plan and its own reader.
+
+```mojo
+from blazeseq import BamIndex, BamReader, BamRegion
+
+def main() raises:
+    var reader = BamReader("sample.bam")
+    var index = BamIndex.discover("sample.bam")
     var regions: List[BamRegion] = [
-        BamRegion("chr1", 1000, 2000),
-        BamRegion("chr1", 1500, 3000),
+        BamRegion("chr1", 0, 5),
+        BamRegion("chr1", 3, 10),
     ]
-    var hits = reader.query_many(regions)
+    var plan = index.plan(reader.header(), regions)
+    print(plan.interval_count(), plan.chunk_count())
+    var hits = reader.execute(plan)
     while case .some(hit) = hits.next_view():
         print(hit.qname())
-    reader.seek(start)
 ```
+
+Use each index and plan only with the exact BAM it describes. A reference
+count mismatch raises an error. Matching counts cannot verify file identity.
+The plan owns resolved intervals and candidate virtual ranges, so the header
+and index used to build it can be released. Execution filters candidate records
+for exact overlaps. Reusing the plan on a second reader repeats the full query.
 
 Intervals are zero-based and half-open. Empty intervals return no hits. Reversed intervals, negative starts and unknown references raise. Overlap includes deletions and reference skips. A placed unmapped alignment or zero-span alignment occupies one base. Multiple intervals return the union in file order, preserving distinct records with identical names.
 
@@ -378,6 +442,9 @@ reads and owner types as a sequential reader. Use `hits.views()` for borrowed
 rows, `hits.records()` for encoded owners or `hits.decoded_records()` for
 decoded owners. Use `hits.read_into(record)` to reuse either owner. A loop reports a diagnostic and stops on a read error. Save a `VirtualOffset` with `tell()` before querying to resume at the same record with `seek()`. After seeking, diagnostic record numbers and decoded byte counts restart at the new position.
 
-Use `reader.query_unmapped()` for the unplaced tail (samtools region `*`). To include placed reads with flag 0x4, use `reader.query_unmapped(include_placed=True)`, which scans the entire file.
+Use `reader.query_unmapped(index)` for the unplaced tail (samtools region `*`). To include placed reads with flag 0x4, use `reader.query_unmapped(index, include_placed=True)`, which scans the entire file.
 
-Alignment support is read-only in Mojo. Generate indexes externally, for example with `samtools index -c sample.bam`.
+For reusable unmapped queries, pass `index.plan_unmapped()` or
+`index.plan_unmapped(include_placed=True)` to `execute()` via a named plan.
+BlazeSeq builds indexes in memory. To write a sidecar, use an external tool
+such as `samtools index -c sample.bam`.

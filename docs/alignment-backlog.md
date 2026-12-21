@@ -45,3 +45,43 @@ and document intentional differences.
 - [ ] **R5 — Raw headers and reader recovery.** Review access to original
   header bytes and recovery of the underlying input source. Account for
   buffered read-ahead and compression when documenting the source position.
+
+## Index ownership
+
+- [x] **Phase 1A — Independent index (B).** Keep `BamIndex` independently
+  owned. Borrow it immutably during region selection. The resulting cursor
+  borrows its reader and can continue after the index borrow ends.
+- [ ] **Phase 3 — File-level resource (D).** Revisit `BamFile` for sharing
+  immutable headers and indexes across workers with independent file positions,
+  BGZF decoders and buffers.
+
+## Query planning and execution
+
+- [x] **Phase 1A — Reusable plans and convenience queries (C).** Share one
+  planner between direct queries and explicit plan execution. The direct
+  cursor owns its plan. Explicit execution borrows an immutable plan and
+  mutably borrows the reader. Store normalized reference intervals and
+  sorted, nonoverlapping virtual chunks independently of the reader and index.
+- [ ] **Phase 3 — Plan partitioning (D).** Divide execution among independent
+  readers. Ensure each matching record is emitted once, including records
+  spanning multiple regions or BGZF blocks. Preserve file order when required.
+
+- [ ] **High priority — Deferred research on multi-region query algorithms.**
+  Planning scans every populated bin on a reference for each requested interval.
+  Filtering can test every interval for each candidate record, making large panels costly.
+  Review newer indexing and interval intersection algorithms before choosing a design.
+  Benchmark sparse and dense queries for latency, memory use and parallel scalability.
+
+## Index construction lifecycle
+
+- [x] **Phase 1A — Dedicated and incremental construction (D).** Implement
+  `BamIndex.build(path)` using the same incremental `BamIndexBuilder` exposed
+  to callers. Initialize from the header, accept an alignment and explicit
+  start and end virtual offsets in `add()`, and consume the builder in
+  `finish()`. Validate coordinate order and offset continuity. Support a
+  forward-only source when it can report BGZF virtual offsets.
+- [x] **Phase 1A — Shared binning.** Separate private binning logic from
+  BAM record extraction for reuse with BGZF SAM. Keep the public builders
+  format-specific.
+
+The reader-integrated indexing adapter (point 3, option C) was rejected.

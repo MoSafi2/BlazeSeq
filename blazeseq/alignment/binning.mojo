@@ -1,0 +1,136 @@
+"""Internal BGZF binning independent of alignment record encoding."""
+
+from blazeseq.io import VirtualOffset
+from .query import _Chunk
+
+
+@fieldwise_init
+struct _Bin(ImplicitlyCopyable):
+    var number: Int
+    var first: Int
+    var limit: Int
+
+
+@fieldwise_init
+struct BamIndexMetadata(ImplicitlyCopyable):
+    """Optional per-reference statistics stored in a BAI or CSI pseudo-bin."""
+
+    var start: VirtualOffset
+    """First record on this reference."""
+    var end: VirtualOffset
+    """Exclusive end of the last record on this reference."""
+    var mapped: UInt64
+    """Mapped record count."""
+    var unmapped: UInt64
+    """Unmapped records assigned to this reference, excluding the unplaced tail."""
+
+
+@fieldwise_init
+struct _Reference(Movable):
+    var bins: List[_Bin]
+    var chunks: List[_Chunk]
+    var linear: List[UInt64]
+    var metadata: Optional[BamIndexMetadata]
+
+
+struct _BinningIndexBuilder(Movable):
+    """Accumulate one coordinate-sorted reference at a time."""
+
+    var refs: List[_Reference]
+    var depth: Int
+    var shift: Int
+    var csi: Bool
+    var last: UInt64
+    var pending: Dict[Int, List[_Chunk]]
+    var previous_id: Int
+    var previous_pos: Int
+    var unplaced: UInt64
+
+    def __init__(out self, shift: Int, depth: Int, csi: Bool):
+        self.refs = List[_Reference]()
+        self.depth = depth
+        self.shift = shift
+        self.csi = csi
+        self.last = 0
+        self.pending = Dict[Int, List[_Chunk]]()
+        self.previous_id = -1
+        self.previous_pos = -1
+        self.unplaced = 0
+
+    def _flush(mut self) raises:
+        if self.previous_id < 0:
+            return
+        ref entry = self.refs[self.previous_id]
+        for number in self.pending:
+            var first = len(entry.chunks)
+            entry.chunks.extend(Span(self.pending[number]))
+            entry.bins.append(_Bin(number, first, len(entry.chunks)))
+        self.pending.clear()
+
+    def _fill_through(mut self, id: Int):
+        while len(self.refs) <= id:
+            self.refs.append(
+                _Reference(List[_Bin](), List[_Chunk](), List[UInt64](), None)
+            )
+
+    def add(
+        mut self,
+        id: Int,
+        start: Int,
+        end: Int,
+        unmapped: Bool,
+        begin: VirtualOffset,
+        limit: VirtualOffset,
+    ) raises:
+        if id < 0 and start < 0 and unmapped:
+            self.unplaced += 1
+            return
+        if id < 0 or start < 0:
+            raise Error("Incomplete alignment coordinates")
+        if self.unplaced:
+            raise Error("Positioned row after unplaced tail")
+        if id < self.previous_id or (
+            id == self.previous_id and start < self.previous_pos
+        ):
+            raise Error("Alignment records out of coordinate order")
+        if end > 1 << (self.shift + 3 * self.depth):
+            raise Error("Alignment outside index coordinate range")
+        if id != self.previous_id:
+            self._flush()
+            self._fill_through(id)
+            self.previous_id = id
+        self.previous_pos = start
+        ref entry = self.refs[id]
+        var meta = entry.metadata.or_else(BamIndexMetadata(begin, limit, 0, 0))
+        meta.end = limit
+        if unmapped:
+            meta.unmapped += 1
+        else:
+            meta.mapped += 1
+        entry.metadata = meta
+        self.last = limit.packed
+
+        # Select the smallest bin containing [start, end).
+        var level = self.depth
+        var shift = self.shift
+        while level and start >> shift != (end - 1) >> shift:
+            level -= 1
+            shift += 3
+        var number = ((1 << (3 * level)) - 1) // 7 + (start >> shift)
+        ref runs = self.pending.setdefault(number, List[_Chunk]())
+        if len(runs) and runs[len(runs) - 1].end == begin.packed:
+            runs[len(runs) - 1].end = limit.packed
+        else:
+            runs.append(_Chunk(begin.packed, limit.packed))
+
+        # In sorted input the first row reaching a window supplies its
+        # lower bound. Gaps can safely point at the next positioned row.
+        if not self.csi:
+            var last = (end - 1) >> self.shift
+            while len(entry.linear) <= last:
+                entry.linear.append(begin.packed)
+
+    def finish(deinit self, count: Int) raises -> List[_Reference]:
+        self._flush()
+        self._fill_through(count - 1)
+        return self.refs^

@@ -1,5 +1,6 @@
 """Shared SAM and BAM records, flags and headers."""
 
+from .query import AlignmentQueryPlan
 from .modifications import BaseModificationGroup, ModificationStatus
 from .record import Alignment, AlignmentFlags, AlignmentView, AlignmentRecord
 from .header import (

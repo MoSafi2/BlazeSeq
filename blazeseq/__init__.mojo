@@ -94,6 +94,7 @@ from blazeseq.fastq.device_reader import DeviceBatches
 
 from blazeseq.alignment import (
     Alignment,
+    AlignmentQueryPlan,
     AlignmentHeader,
     AlignmentHeaderRecord,
     AlignmentHeaderField,
@@ -121,6 +122,7 @@ from blazeseq.bam import (
     BamReader,
     BamQuery,
     BamIndex,
+    BamIndexBuilder,
     BamIndexMetadata,
     BamRegion,
 )

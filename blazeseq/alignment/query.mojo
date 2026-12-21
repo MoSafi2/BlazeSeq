@@ -1,0 +1,153 @@
+"""Normalized genomic intervals and BGZF file ranges for indexed reads."""
+
+from .record import Alignment
+
+
+trait _Range(Deinitable, ImplicitlyCopyable):
+    def before(self, other: Self) -> Bool:
+        ...
+
+    def absorb(mut self, other: Self) -> Bool:
+        ...
+
+
+@fieldwise_init
+struct _Interval(_Range):
+    var id: Int
+    var start: Int
+    var end: Int
+
+    def before(self, other: Self) -> Bool:
+        return self.id < other.id or (
+            self.id == other.id and self.start <= other.start
+        )
+
+    def absorb(mut self, other: Self) -> Bool:
+        if self.id != other.id or other.start > self.end:
+            return False
+        self.end = max(self.end, other.end)
+        return True
+
+
+@fieldwise_init
+struct _Chunk(_Range):
+    var start: UInt64
+    var end: UInt64
+
+    def before(self, other: Self) -> Bool:
+        return self.start <= other.start
+
+    def absorb(mut self, other: Self) -> Bool:
+        if other.start > self.end:
+            return False
+        self.end = max(self.end, other.end)
+        return True
+
+
+def _merge[T: _Range](mut chunks: List[T]):
+    # Sort and union genomic intervals or virtual file ranges.
+    var n = len(chunks)
+    if n < 2:
+        return
+    var temp = List[T](length=n, fill=chunks[0])
+    var width = 1
+    while width < n:
+        for start in range(0, n, width * 2):
+            var mid = min(start + width, n)
+            var end = min(mid + width, n)
+            var a = start
+            var b = mid
+            for k in range(start, end):
+                if a < mid and (b == end or chunks[a].before(chunks[b])):
+                    temp[k] = chunks[a]
+                    a += 1
+                else:
+                    temp[k] = chunks[b]
+                    b += 1
+        chunks, temp = temp^, chunks^
+        width *= 2
+    var j = 0
+    for i in range(1, n):
+        var chunk = chunks[i]
+        if not chunks[j].absorb(chunk):
+            j += 1
+            chunks[j] = chunk
+    while len(chunks) > j + 1:
+        _ = chunks.pop()
+
+
+trait _PlanStorage(Deinitable, Movable):
+    def _chunk(self, i: Int, first: UInt64) -> Optional[_Chunk]:
+        ...
+
+    def _matches[A: Alignment](self, ref row: A) -> Bool:
+        ...
+
+
+@fieldwise_init
+struct AlignmentQueryPlan(_PlanStorage):
+    """Reusable selection for one indexed file. Owns no reader or index."""
+
+    var _windows: List[_Interval]
+    var _chunks: List[_Chunk]
+    var _reference_count: Int
+    var _mode: Int
+
+    comptime REGIONS = 0
+    comptime UNPLACED = 1
+    comptime UNMAPPED = 2
+
+    def _view(
+        self,
+    ) -> _PlanView[
+        type_of(Span(self._windows)).origin, type_of(Span(self._chunks)).origin
+    ]:
+        return _PlanView(Span(self._windows), Span(self._chunks), self._mode)
+
+    def _chunk(self, i: Int, first: UInt64) -> Optional[_Chunk]:
+        return self._view()._chunk(i, first)
+
+    def _matches[A: Alignment](self, ref row: A) -> Bool:
+        return self._view()._matches(row)
+
+    def interval_count(self) -> Int:
+        """Return the number of disjoint genomic intervals after normalization.
+        """
+        return len(self._windows)
+
+    def chunk_count(self) -> Int:
+        """Return the number of disjoint candidate file ranges."""
+        return len(self._chunks)
+
+
+@fieldwise_init
+struct _PlanView[w: ImmOrigin, c: ImmOrigin](_PlanStorage):
+    # Borrow the list elements so replacing an active plan invalidates the cursor.
+    var _windows: Span[_Interval, Self.w]
+    var _chunks: Span[_Chunk, Self.c]
+    var _mode: Int
+
+    def _chunk(self, i: Int, first: UInt64) -> Optional[_Chunk]:
+        if i >= len(self._chunks):
+            return None
+        var chunk = self._chunks[i]
+        if self._mode != AlignmentQueryPlan.REGIONS:
+            chunk.start = max(first, chunk.start)
+        return chunk
+
+    def _matches[A: Alignment](self, ref row: A) -> Bool:
+        var id = row.reference_id().or_else(-1)
+        if self._mode == AlignmentQueryPlan.UNPLACED:
+            return id < 0
+        if self._mode == AlignmentQueryPlan.UNMAPPED:
+            return row.flags().is_unmapped()
+        var pos = row.position().or_else(-1)
+        for w in self._windows:
+            if (
+                id == w.id
+                and pos >= 0
+                and pos < w.end
+                and row.overlap_end().or_else(-1) > w.start
+            ):
+                return True
+        return False

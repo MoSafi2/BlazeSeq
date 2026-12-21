@@ -15,7 +15,8 @@ from blazeseq.alignment.fields import BAM, _le32
 from blazeseq.errors import ParseError, _report_diagnostic
 from blazeseq.bam.decode import decode
 from blazeseq.sam.scan import add_header_line
-from .index import BamRegion, BamIndex, _Interval, _Chunk, _merge
+from .index import BamRegion, BamIndex
+from blazeseq.alignment.query import AlignmentQueryPlan, _PlanStorage
 from std.pathlib import Path
 
 
@@ -27,8 +28,6 @@ struct BamReader[R: Reader = FileReader](_AlignmentReader):
     var _maximum: Int
     var _number: Int
     var _failed: Bool
-    var _path: String
-    var _index: Optional[BamIndex]
     var _first: VirtualOffset
 
     def __init__(
@@ -68,8 +67,6 @@ struct BamReader[R: Reader = FileReader](_AlignmentReader):
         self._maximum = max_capacity
         self._number = 0
         self._failed = False
-        self._path = String()
-        self._index = None
         self._first = VirtualOffset(0)
         self._read_header(max_header_bytes)
         self._first = self.tell()
@@ -105,71 +102,44 @@ struct BamReader[R: Reader = FileReader](_AlignmentReader):
             backend=backend,
             workers=workers,
         )
-        self._path = path.copy()
-
-    def load_index(mut self, path: String) raises:
-        """Attach an explicit BAI or CSI file in header dictionary order."""
-        var idx = BamIndex(path)
-        if len(idx) != len(self._header.names):
-            raise Error("BAM index reference count mismatch")
-        self._index = idx^
-
-    def _ensure_index(mut self) raises:
-        if self._index:
-            return
-        if self._path:
-            for suffix in [".csi", ".bai"]:
-                var path = self._path + suffix
-                if Path(path).exists():
-                    self.load_index(path)
-                    return
-        raise Error("BAM index unavailable. Use load_index(path)")
 
     def query(
-        mut self, name: String, start: Int, end: Int
+        mut self, index: BamIndex, name: String, start: Int, end: Int
     ) raises -> BamQuery[Self.R, origin_of(self)]:
         """Select overlaps with one zero-based, half-open interval."""
-        var windows = List[BamRegion]()
-        windows.append(BamRegion(name.copy(), start, end))
-        return self.query_many(windows)
+        return self.query(index, BamRegion(name.copy(), start, end))
+
+    def query(
+        mut self, index: BamIndex, region: BamRegion
+    ) raises -> BamQuery[Self.R, origin_of(self)]:
+        """Build a private plan and traverse its matching records."""
+        var plan = index.plan(self._header, region)
+        return BamQuery(Pointer(to=self), plan^, 0, False)
 
     def query_many(
-        mut self, regions: List[BamRegion]
+        mut self, index: BamIndex, regions: List[BamRegion]
     ) raises -> BamQuery[Self.R, origin_of(self)]:
         """Visit the union of intervals in file order, once per record."""
-        self._ensure_index()
-        var windows = List[_Interval]()
-        var chunks = List[_Chunk]()
-        for r in regions:
-            var id = self._header.reference_id(r.name).or_else(-1)
-            if id < 0 or r.start < 0 or r.end < r.start:
-                raise Error("Unknown reference or invalid BAM interval")
-            if r.end > r.start:
-                var window = _Interval(id, r.start, r.end)
-                self._index.value()._select(window, chunks)
-                windows.append(window)
-        _merge(chunks)
-        return BamQuery(Pointer(to=self), chunks^, windows^, 0, False, 0)
+        var plan = index.plan(self._header, regions)
+        return BamQuery(Pointer(to=self), plan^, 0, False)
 
     def query_unmapped(
-        mut self, *, include_placed: Bool = False
+        mut self, index: BamIndex, *, include_placed: Bool = False
     ) raises -> BamQuery[Self.R, origin_of(self)]:
         """Read the unplaced tail or scan all flag-unmapped rows if requested.
         """
-        var start = self._first.packed
-        if not include_placed:
-            self._ensure_index()
-            start = max(start, self._index.value()._last)
-        var chunks = List[_Chunk]()
-        chunks.append(_Chunk(start, ~UInt64(0)))
-        return BamQuery(
-            Pointer(to=self),
-            chunks^,
-            List[_Interval](),
-            0,
-            False,
-            2 if include_placed else 1,
-        )
+        index._check(self._header)
+        var plan = index.plan_unmapped(include_placed=include_placed)
+        return BamQuery(Pointer(to=self), plan^, 0, False)
+
+    def execute(
+        mut self, plan: AlignmentQueryPlan
+    ) raises -> BamQuery[Self.R, origin_of(self), type_of(plan._view())]:
+        """Borrow a plan built for this exact BAM and reposition this reader on iteration.
+        """
+        if plan._reference_count != len(self._header.names):
+            raise Error("BAM plan reference count mismatch")
+        return BamQuery(Pointer(to=self), plan._view(), 0, False)
 
     def workers(self) -> Int:
         """Return the configured BGZF decoder task limit."""
@@ -379,15 +349,15 @@ struct _Enumerate[R: Reader, o: MutOrigin](Movable):
 
 
 @fieldwise_init
-struct BamQuery[R: Reader, o: MutOrigin](_AlignmentReader):
+struct BamQuery[R: Reader, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan](
+    _AlignmentReader
+):
     """Borrow a BAM reader while traversing indexed chunks in file order."""
 
     var _src: Pointer[BamReader[Self.R], Self.o]
-    var _chunks: List[_Chunk]
-    var _windows: List[_Interval]
+    var _plan: Self.P
     var _i: Int
     var _started: Bool
-    var _mode: Int
 
     def next_view(
         mut self,
@@ -399,8 +369,9 @@ struct BamQuery[R: Reader, o: MutOrigin](_AlignmentReader):
         ]
     ]:
         """Return the next matching borrowed alignment or propagate errors."""
-        while self._i < len(self._chunks):
-            var chunk = self._chunks[self._i]
+        while case .some(chunk) = self._plan._chunk(
+            self._i, self._src[]._first.packed
+        ):
             if not self._started:
                 try:
                     self._src[].seek(VirtualOffset(chunk.start))
@@ -412,23 +383,8 @@ struct BamQuery[R: Reader, o: MutOrigin](_AlignmentReader):
                 self._i += 1
                 continue
             if case .some(row) = self._src[].next_view():
-                var id = row.reference_id().or_else(-1)
-                if self._mode == 1:
-                    if id < 0:
-                        return row
-                elif self._mode == 2:
-                    if row.flags().is_unmapped():
-                        return row
-                else:
-                    var pos = row.position().or_else(-1)
-                    for w in self._windows:
-                        if (
-                            id == w.id
-                            and pos >= 0
-                            and pos < w.end
-                            and row.overlap_end().or_else(-1) > w.start
-                        ):
-                            return row
+                if self._plan._matches(row):
+                    return row
             elif chunk.end == ~UInt64(0):
                 self._i += 1
             else:
@@ -453,7 +409,7 @@ struct BamQuery[R: Reader, o: MutOrigin](_AlignmentReader):
             return True
         return False
 
-    def views(mut self) -> _QueryViews[Self.R, Self.o, origin_of(self)]:
+    def views(mut self) -> _QueryViews[Self.R, Self.o, origin_of(self), Self.P]:
         """Borrow this cursor to iterate matching alignments."""
         return _QueryViews(Pointer(to=self))
 
@@ -476,8 +432,10 @@ struct BamQuery[R: Reader, o: MutOrigin](_AlignmentReader):
 
 
 @fieldwise_init
-struct _QueryViews[R: Reader, reader: MutOrigin, cursor: MutOrigin](Movable):
-    var src: Pointer[BamQuery[Self.R, Self.reader], Self.cursor]
+struct _QueryViews[
+    R: Reader, reader: MutOrigin, cursor: MutOrigin, P: _PlanStorage
+](Movable):
+    var src: Pointer[BamQuery[Self.R, Self.reader, Self.P], Self.cursor]
 
     def __iter__(var self) -> Self:
         return self^

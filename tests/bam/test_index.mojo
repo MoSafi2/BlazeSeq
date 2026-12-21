@@ -1,6 +1,7 @@
 from blazeseq import (
     SamReader,
     BamReader,
+    AlignmentQueryPlan,
     BamRegion,
     BamIndex,
     VirtualOffset,
@@ -25,7 +26,6 @@ def _intervals(workers: Int) raises:
         assert_equal(idx.unplaced_count().value(), UInt64(1))
         var b = BamReader(BAM, capacity=1, workers=workers)
         assert_equal(b.workers(), workers)
-        b.load_index(BAM + suffix)
         for start, expected in [
             (0, "one"),
             (4, "onetwo"),
@@ -41,7 +41,7 @@ def _intervals(workers: Int) raises:
             (50000, ""),
         ]:
             var names = String()
-            for row in b.query("chr1", start, start + 1):
+            for row in b.query(idx, "chr1", start, start + 1):
                 names += String(row.qname())
             assert_equal(names, expected)
         var windows: List[BamRegion] = [
@@ -50,16 +50,16 @@ def _intervals(workers: Int) raises:
             BamRegion("chr1", 0, 5),
             BamRegion("chr1", 0, 5),
         ]
-        var q = b.query_many(windows)
+        var q = b.query_many(idx, windows)
         var saved = q.next_record()
         assert_equal(String(q.next_view().value().qname()), "two")
         assert_equal(String(q.next_view().value().qname()), "other")
         assert_true(not q.next_view())
         assert_equal(String(saved.value().view().qname()), "one")
-        var tail = b.query_unmapped()
+        var tail = b.query_unmapped(idx)
         assert_equal(String(tail.next_view().value().qname()), "tail")
         assert_true(not tail.next_view())
-        var all_unmapped = b.query_unmapped(include_placed=True)
+        var all_unmapped = b.query_unmapped(idx, include_placed=True)
         assert_equal(String(all_unmapped.next_view().value().qname()), "placed")
         assert_equal(String(all_unmapped.next_view().value().qname()), "tail")
         assert_true(not all_unmapped.next_view())
@@ -147,14 +147,16 @@ def test_optional_metadata() raises:
 
 def test_validation() raises:
     var b = BamReader(BAM)
-    var q = b.query("chr1", 0, 0)
+    var idx = BamIndex.discover(BAM)
+    assert_true(idx.is_csi())
+    var q = b.query(idx, "chr1", 0, 0)
     assert_true(not q.next_view())
     with assert_raises():
-        _ = b.query("chr1", -1, 1)
+        _ = b.query(idx, "chr1", -1, 1)
     with assert_raises():
-        _ = b.query("chr1", 2, 1)
+        _ = b.query(idx, "chr1", 2, 1)
     with assert_raises():
-        _ = b.query("unknown", 0, 1)
+        _ = b.query(idx, "unknown", 0, 1)
     with assert_raises():
         _ = BamIndex(BAM + ".bai", max_bytes=8)
     with assert_raises():
@@ -170,9 +172,8 @@ def test_validation() raises:
     var f = open(BAM, "r")
     var m = BamReader(MemoryReader(f.read_bytes()))
     with assert_raises():
-        _ = m.query("chr1", 0, 1)
-    m.load_index(BAM + ".bai")
-    var first = m.query("chr1", 0, 1)
+        _ = BamIndex.discover(ROOT + "unknown.bam")
+    var first = m.query(idx, "chr1", 0, 1)
     assert_equal(String(first.next_view().value().qname()), "one")
 
 
@@ -187,7 +188,7 @@ def _seek(workers: Int) raises:
             var b = BamReader(ROOT + file, capacity=size, workers=workers)
             if file != "reads.bam":
                 with assert_raises():
-                    b.load_index(BAM + ".bai")
+                    _ = b.query(BamIndex(BAM + ".bai"), "chr1", 0, 1)
             var offsets = List[VirtualOffset]()
             var names = List[String]()
             while True:
@@ -201,6 +202,72 @@ def _seek(workers: Int) raises:
                 assert_true(b.tell() == offsets[i])
                 assert_equal(String(b.next_view().value().qname()), names[i])
                 assert_true(b.tell() == offsets[i + 1])
+
+
+def _saved_plan() raises -> AlignmentQueryPlan:
+    var reader = BamReader(BAM)
+    var idx = BamIndex.discover(BAM)
+    var regions: List[BamRegion] = [
+        BamRegion("chr2", 99, 100),
+        BamRegion("chr1", 4, 5),
+        BamRegion("chr1", 0, 4),
+        BamRegion("chr1", 0, 3),
+        BamRegion("chr1", 0, 4),
+        BamRegion("chr1", 100, 100),
+        BamRegion("chr1", 49999, 50000),
+    ]
+    return idx.plan(reader.header(), regions)
+
+
+def test_reusable_plan() raises:
+    var plan = _saved_plan()
+    assert_equal(plan.interval_count(), 3)
+    assert_true(plan.chunk_count() > 0)
+    var a = BamReader(BAM, capacity=1)
+    var b = BamReader(BAM, workers=2)
+    var left = a.execute(plan)
+    var right = b.execute(plan)
+    for expected in ["one", "two", "placed", "other"]:
+        assert_equal(String(left.next_view().value().qname()), expected)
+        assert_equal(String(right.next_view().value().qname()), expected)
+    assert_true(not left.next_view())
+    assert_true(not right.next_view())
+    var again = a.execute(plan)
+    var names = String()
+    for hit in again.views():
+        names.write(hit.qname())
+    assert_equal(names, "onetwoplacedother")
+    var wrong = BamReader(ROOT + "edges.bam")
+    with assert_raises(contains="count"):
+        _ = wrong.execute(plan)
+
+
+def test_independent_index() raises:
+    var r = BamReader(BAM)
+    var region = BamRegion("chr1", 0, 5)
+    var q = r.query(BamIndex.build(BAM), region)
+    assert_equal(String(q.next_view().value().qname()), "one")
+    var index = BamIndex.discover(BAM)
+    var plan = index.plan(r.header(), region)
+    var other = BamReader(BAM)
+    var direct = r.query(index, region)
+    var explicit = other.execute(plan)
+    for name in ["one", "two"]:
+        assert_equal(String(direct.next_view().value().qname()), name)
+        assert_equal(String(explicit.next_view().value().qname()), name)
+    var empty = index.plan(r.header(), BamRegion("chr1", 5, 5))
+    assert_equal(empty.chunk_count(), 0)
+    var none = r.execute(empty)
+    assert_true(not none.next_view())
+    var tail = index.plan_unmapped()
+    var hits = r.execute(tail)
+    assert_equal(String(hits.next_view().value().qname()), "tail")
+    assert_true(not hits.next_view())
+    var all_unmapped = index.plan_unmapped(include_placed=True)
+    var both = r.execute(all_unmapped)
+    assert_equal(String(both.next_view().value().qname()), "placed")
+    assert_equal(String(both.next_view().value().qname()), "tail")
+    assert_true(not both.next_view())
 
 
 def main() raises:

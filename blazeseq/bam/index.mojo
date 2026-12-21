@@ -4,6 +4,20 @@ from std.collections import Set
 from std.pathlib import Path
 from blazeseq.io import BgzfReader, FileReader, VirtualOffset, read_into_span
 from blazeseq.alignment.fields import _le32
+from blazeseq.alignment.header import AlignmentHeader
+from blazeseq.alignment.record import Alignment
+from blazeseq.alignment.binning import (
+    _Bin,
+    _Reference,
+    _BinningIndexBuilder,
+    BamIndexMetadata,
+)
+from blazeseq.alignment.query import (
+    AlignmentQueryPlan,
+    _Interval,
+    _Chunk,
+    _merge,
+)
 
 
 @fieldwise_init
@@ -16,48 +30,6 @@ struct BamRegion(Copyable, Movable):
     """Inclusive start."""
     var end: Int
     """Exclusive end."""
-
-
-@fieldwise_init
-struct _Interval(ImplicitlyCopyable):
-    var id: Int
-    var start: Int
-    var end: Int
-
-
-@fieldwise_init
-struct _Chunk(ImplicitlyCopyable):
-    var start: UInt64
-    var end: UInt64
-
-
-@fieldwise_init
-struct _Bin(ImplicitlyCopyable):
-    var number: Int
-    var first: Int
-    var limit: Int
-
-
-@fieldwise_init
-struct BamIndexMetadata(ImplicitlyCopyable):
-    """Optional per-reference statistics stored in a BAI or CSI pseudo-bin."""
-
-    var start: VirtualOffset
-    """First record on this reference."""
-    var end: VirtualOffset
-    """Exclusive end of the last record on this reference."""
-    var mapped: UInt64
-    """Mapped record count."""
-    var unmapped: UInt64
-    """Unmapped records assigned to this reference, excluding the unplaced tail."""
-
-
-@fieldwise_init
-struct _Reference(Movable):
-    var bins: List[_Bin]
-    var chunks: List[_Chunk]
-    var linear: List[UInt64]
-    var metadata: Optional[BamIndexMetadata]
 
 
 @fieldwise_init
@@ -118,6 +90,39 @@ struct BamIndex(Movable, Sized):
     var _last: UInt64
     var _csi: Bool
     var _unplaced: Optional[UInt64]
+
+    def __init__(
+        out self, *, var _built: _BinningIndexBuilder, _count: Int
+    ) raises:
+        self._shift = _built.shift
+        self._depth = _built.depth
+        self._last = _built.last
+        self._csi = _built.csi
+        self._unplaced = _built.unplaced
+        self._refs = _built^.finish(_count)
+
+    @staticmethod
+    def discover(path: String) raises -> Self:
+        """Open the first available sidecar, preferring .csi over .bai."""
+        for suffix in [".csi", ".bai"]:
+            var candidate = path + suffix
+            if Path(candidate).exists():
+                return Self(candidate)
+        raise Error("BAM index unavailable")
+
+    @staticmethod
+    def build(path: String) raises -> Self:
+        """Build an independent in-memory index with a single forward scan."""
+        from .reader import BamReader
+
+        var reader = BamReader(path)
+        var builder = BamIndexBuilder(reader.header())
+        var start = reader.tell()
+        while case .some(row) = reader.next_view():
+            var end = reader.tell()
+            builder.add(row, start, end)
+            start = end
+        return builder^.finish()
 
     def __init__(
         out self, path: String, *, max_bytes: Int = 512 * 1024 * 1024
@@ -215,6 +220,52 @@ struct BamIndex(Movable, Sized):
         """Return the optional count of records without coordinates."""
         return self._unplaced
 
+    def _check(self, header: AlignmentHeader) raises:
+        if len(self) != len(header.names):
+            raise Error("BAM index reference count mismatch")
+
+    def plan(
+        self, header: AlignmentHeader, region: BamRegion
+    ) raises -> AlignmentQueryPlan:
+        """Resolve a single region without retaining the header or index."""
+        var regions = List[BamRegion]()
+        regions.append(region.copy())
+        return self.plan(header, regions)
+
+    def plan(
+        self, header: AlignmentHeader, regions: List[BamRegion]
+    ) raises -> AlignmentQueryPlan:
+        """Plan the union of half-open intervals in file order."""
+        self._check(header)
+        var windows = List[_Interval]()
+        for region in regions:
+            var id = header.reference_id(region.name).or_else(-1)
+            if id < 0 or region.start < 0 or region.end < region.start:
+                raise Error("Unknown reference or invalid BAM interval")
+            if region.end > region.start:
+                windows.append(_Interval(id, region.start, region.end))
+        _merge(windows)
+        var chunks = List[_Chunk]()
+        for window in windows:
+            self._select(window, chunks)
+        _merge(chunks)
+        return AlignmentQueryPlan(
+            windows^, chunks^, len(self), AlignmentQueryPlan.REGIONS
+        )
+
+    def plan_unmapped(
+        self, *, include_placed: Bool = False
+    ) -> AlignmentQueryPlan:
+        """Plan the unplaced tail or all flag-unmapped records."""
+        var chunks = List[_Chunk]()
+        chunks.append(
+            _Chunk(UInt64(0) if include_placed else self._last, ~UInt64(0))
+        )
+        var mode = (
+            AlignmentQueryPlan.UNMAPPED if include_placed else AlignmentQueryPlan.UNPLACED
+        )
+        return AlignmentQueryPlan(List[_Interval](), chunks^, len(self), mode)
+
     def _select(self, region: _Interval, mut out_chunks: List[_Chunk]) raises:
         if region.end > 1 << (self._shift + 3 * self._depth):
             raise Error("Interval outside BAM index coordinate range")
@@ -244,36 +295,63 @@ struct BamIndex(Movable, Sized):
                     )
 
 
-def _merge(mut chunks: List[_Chunk]):
-    # Bottom-up merge sort by file offset, then union overlapping ranges.
-    # Bins can arrive in arbitrary order, including across references.
-    var n = len(chunks)
-    if n < 2:
-        return
-    var temp = List[_Chunk](length=n, fill=_Chunk(0, 0))
-    var width = 1
-    while width < n:
-        for start in range(0, n, width * 2):
-            var mid = min(start + width, n)
-            var end = min(mid + width, n)
-            var a = start
-            var b = mid
-            for k in range(start, end):
-                if a < mid and (b == end or chunks[a].start <= chunks[b].start):
-                    temp[k] = chunks[a]
-                    a += 1
-                else:
-                    temp[k] = chunks[b]
-                    b += 1
-        chunks, temp = temp^, chunks^
-        width *= 2
-    var j = 0
-    for i in range(1, n):
-        var chunk = chunks[i]
-        if chunk.start <= chunks[j].end:
-            chunks[j].end = max(chunks[j].end, chunk.end)
-        else:
-            j += 1
-            chunks[j] = chunk
-    while len(chunks) > j + 1:
-        _ = chunks.pop()
+struct BamIndexBuilder(Movable):
+    """Incrementally index a complete, coordinate-sorted BAM stream."""
+
+    var _bins: _BinningIndexBuilder
+    var _count: Int
+    var _next: Optional[UInt64]
+    var _failed: Bool
+
+    def __init__(out self, header: AlignmentHeader) raises:
+        """Require SO:coordinate. Select CSI above the BAI limit of 2^29 bases.
+        """
+        var sorted = False
+        for line in header.records():
+            if line.kind() == "@HD":
+                if case .some(order) = line.get("SO"):
+                    sorted = order == "coordinate"
+            break
+        if not sorted:
+            raise Error("BAM indexing requires @HD SO:coordinate")
+        var csi = False
+        for n in header.lengths:
+            if n > 1 << 29:
+                csi = True
+                break
+        self._bins = _BinningIndexBuilder(14, 6 if csi else 5, csi)
+        self._count = len(header.names)
+        self._next = None
+        self._failed = False
+
+    def add[
+        A: Alignment
+    ](mut self, ref row: A, start: VirtualOffset, end: VirtualOffset) raises:
+        """Add one record and its contiguous half-open virtual offset range."""
+        if self._failed:
+            raise Error("BAM index builder failed")
+        self._failed = True
+        if (
+            start.packed >= end.packed
+            or self._next.or_else(start.packed) != start.packed
+        ):
+            raise Error("Invalid or discontinuous BAM virtual offsets")
+        var id = row.reference_id().or_else(-1)
+        if id >= self._count:
+            raise Error("Invalid BAM index reference ID")
+        self._bins.add(
+            id,
+            row.position().or_else(-1),
+            row.overlap_end().or_else(-1),
+            row.flags().is_unmapped(),
+            start,
+            end,
+        )
+        self._next = end.packed
+        self._failed = False
+
+    def finish(deinit self) raises -> BamIndex:
+        """Consume the builder after the caller has reached clean EOF."""
+        if self._failed:
+            raise Error("BAM index builder failed")
+        return BamIndex(_built=self._bins^, _count=self._count)

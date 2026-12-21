@@ -20,6 +20,7 @@ EXPECTED = {
     "unscoped_writer": "has no attribute 'write'",
     "bam_stale": "use of invalidated interior reference",
     "bam_query_stale": "use of invalidated interior reference",
+    "bam_plan_stale": "use of invalidated interior reference",
     "bam_query_iterator_stale": "use of invalidated interior reference",
     "alignment_self_replace": "aliasing values passed mutably",
     "sam_stale": "use of invalidated interior reference",
