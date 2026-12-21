@@ -64,6 +64,7 @@ from blazeseq.gff import (
 
 from blazeseq.io import (
     BgzfReader,
+    BgzfBackend,
     FileReader,
     MemoryReader,
     GZFile,

@@ -1,4 +1,6 @@
-from blazeseq.io import BgzfReader, MemoryReader, read_into_span
+from blazeseq.io import BgzfBackend, BgzfReader, MemoryReader, read_into_span
+from blazeseq.io.bgzf_backend import _Decoder
+from std.sys.info import CompilationTarget
 from std.testing import TestSuite, assert_equal, assert_true, assert_raises
 
 
@@ -225,52 +227,105 @@ def full() -> List[Byte]:
 
 
 def test_empty_members_and_small_reads() raises:
-    var data = abc()
-    data.extend(empty())
-    data.extend(extra())
-    data.extend(empty())
-    var r = BgzfReader(MemoryReader(data^))
-    var buf = List[Byte](length=1, fill=0)
-    for i in range(6):
-        assert_equal(read_into_span(r, Span(buf), 1), UInt64(1))
-        assert_equal(buf[0], Byte(97 + i % 3))
-    assert_equal(read_into_span(r, Span(buf), 1), UInt64(0))
-    assert_true(r.exhausted())
-    assert_true(not r.missing_eof_marker())
+    for mode in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
+        var data = abc()
+        data.extend(empty())
+        data.extend(extra())
+        data.extend(empty())
+        var r = BgzfReader(MemoryReader(data^), backend=mode)
+        var buf = List[Byte](length=1, fill=0)
+        for i in range(6):
+            assert_equal(read_into_span(r, Span(buf), 1), UInt64(1))
+            assert_equal(buf[0], Byte(97 + i % 3))
+        assert_equal(read_into_span(r, Span(buf), 1), UInt64(0))
+        assert_true(r.exhausted())
+        assert_true(not r.missing_eof_marker())
 
 
 def test_full() raises:
-    var r = BgzfReader(MemoryReader(full()))
-    var buf = List[Byte](length=65536, fill=0)
-    assert_equal(read_into_span(r, Span(buf), 65536), UInt64(65536))
-    for b in buf:
-        assert_equal(b, Byte(84))
-    assert_equal(read_into_span(r, Span(buf), 65536), UInt64(0))
-    assert_true(r.missing_eof_marker())
+    for mode in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
+        var r = BgzfReader(MemoryReader(full()), backend=mode)
+        var buf = List[Byte](length=65536, fill=0)
+        assert_equal(read_into_span(r, Span(buf), 65536), UInt64(65536))
+        for b in buf:
+            assert_equal(b, Byte(84))
+        assert_equal(read_into_span(r, Span(buf), 65536), UInt64(0))
+        assert_true(r.missing_eof_marker())
 
 
 def test_bad_member_after_valid() raises:
-    for i in [0, 12, 14, 16, 23, 27]:
-        var data = abc()
-        var bad = abc()
-        bad[i] ^= 1
-        data.extend(bad^)
-        var r = BgzfReader(MemoryReader(data^))
-        var buf = List[Byte](length=64, fill=0)
-        assert_equal(read_into_span(r, Span(buf), 64), UInt64(3))
-        with assert_raises(contains="compressed byte 31"):
-            _ = read_into_span(r, Span(buf), 64)
-        with assert_raises(contains="earlier failure"):
-            _ = read_into_span(r, Span(buf), 64)
+    for mode in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
+        for i in [0, 12, 14, 16, 23, 27]:
+            var data = abc()
+            var bad = abc()
+            bad[i] ^= 1
+            data.extend(bad^)
+            var r = BgzfReader(MemoryReader(data^), backend=mode)
+            var buf = List[Byte](length=64, fill=0)
+            assert_equal(read_into_span(r, Span(buf), 64), UInt64(3))
+            with assert_raises(contains="compressed byte 31"):
+                _ = read_into_span(r, Span(buf), 64)
+            with assert_raises(contains="earlier failure"):
+                _ = read_into_span(r, Span(buf), 64)
 
 
 def test_truncated() raises:
-    var data = abc()
-    for i in range(len(data)):
-        var r = BgzfReader(MemoryReader(data[:i]))
-        var buf = List[Byte](length=4, fill=0)
-        with assert_raises(contains="BGZF"):
-            _ = read_into_span(r, Span(buf), 4)
+    for mode in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
+        var data = abc()
+        for i in range(len(data)):
+            var r = BgzfReader(MemoryReader(data[:i]), backend=mode)
+            var buf = List[Byte](length=4, fill=0)
+            with assert_raises(contains="BGZF"):
+                _ = read_into_span(r, Span(buf), 4)
+
+
+def test_backend_resolution() raises:
+    var default_reader = BgzfReader(MemoryReader(abc()))
+    assert_true(default_reader.backend() == BgzfBackend.libdeflate)
+    var r = BgzfReader(MemoryReader(abc()), backend=.auto)
+    assert_true(r.backend() == BgzfBackend.libdeflate)
+    var z = "libz.dylib" if CompilationTarget.is_macos() else "libz.so.1"
+    for library in [String("blazeseq-no-such-decoder.so"), String(z)]:
+        var fallback = _Decoder(.auto, library)
+        assert_true(fallback.backend() == BgzfBackend.zlib)
+        var dst = List[Byte](length=65537, fill=0)
+        var data = abc()
+        fallback.decode(Span(data), Span(dst), 3)
+        assert_equal(dst[2], Byte(99))
+        with assert_raises(contains="libdeflate unavailable"):
+            _ = _Decoder(.libdeflate, library)
+    with assert_raises(contains="Unknown BGZF backend"):
+        _ = _Decoder(BgzfBackend(42))
+
+
+def test_trailing_payload_and_isize() raises:
+    for mode in [BgzfBackend.libdeflate, BgzfBackend.zlib, BgzfBackend.auto]:
+        # Keep a matching ISIZE after the real trailer. Checking only output
+        # size would accept this member and silently swallow the extra bytes.
+        var padded = abc()
+        padded.extend([3, 0, 0, 0])
+        padded[16] = 34
+        var too_large = abc()
+        too_large[29] = 1
+        for data in [padded^, too_large^]:
+            var r = BgzfReader(MemoryReader(data.copy()), backend=mode)
+            var buf = List[Byte](length=64, fill=0)
+            with assert_raises(contains="compressed byte 0"):
+                _ = read_into_span(r, Span(buf), 64)
+            assert_equal(buf[0], Byte(0))
+
+
+def test_move_after_decode() raises:
+    for mode in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
+        var data = abc()
+        data.extend(abc())
+        var r = BgzfReader(MemoryReader(data^), backend=mode)
+        var buf = List[Byte](length=3, fill=0)
+        assert_equal(read_into_span(r, Span(buf), 3), UInt64(3))
+        var moved = r^
+        assert_true(moved.backend() == mode)
+        assert_equal(read_into_span(moved, Span(buf), 3), UInt64(3))
+        assert_equal(buf[0], Byte(97))
 
 
 def main() raises:

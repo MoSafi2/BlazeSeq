@@ -1,7 +1,7 @@
-"""Sequential BGZF decompression with independent, verified zlib members."""
+"""Sequential BGZF decompression with independent, verified gzip members."""
 
 from blazeseq.io.buffered import BufferedReader
-from blazeseq.io.inflate import Engine
+from .bgzf_backend import BgzfBackend, _Decoder
 from blazeseq.io.readers import ByteSink, Reader
 
 comptime _LIMIT = 65536
@@ -42,7 +42,7 @@ struct BgzfReader[R: Reader](Reader):
     comptime requires_init = False
     """BGZF fills uninitialized destinations."""
     var _input: BufferedReader[Self.R]
-    var _engine: Engine
+    var _decoder: _Decoder
     var _out: List[Byte]
     var _pos: Int
     var _end: Int
@@ -50,10 +50,20 @@ struct BgzfReader[R: Reader](Reader):
     var _failed: Bool
     var _last_empty: Bool
 
-    def __init__(out self, var source: Self.R) raises:
-        """Wrap a source of compressed BGZF members."""
+    def __init__(
+        out self, var source: Self.R, *, backend: BgzfBackend = .auto
+    ) raises:
+        """Wrap a source of compressed BGZF members.
+
+        Args:
+            source: Byte reader containing complete BGZF members.
+            backend: Decoder choice. Automatic selection prefers libdeflate.
+
+        Raises:
+            If the requested decoder cannot be initialized.
+        """
         self._input = BufferedReader(source^, _LIMIT * 2)
-        self._engine = Engine()
+        self._decoder = _Decoder(backend)
         # One spare byte lets zlib finish the trailer even at maximum ISIZE.
         self._out = List[Byte](length=_LIMIT + 1, fill=0)
         self._pos = 0
@@ -61,6 +71,14 @@ struct BgzfReader[R: Reader](Reader):
         self._finished = False
         self._failed = False
         self._last_empty = False
+
+    def backend(self) -> BgzfBackend:
+        """Report the resolved BGZF decoder.
+
+        Returns:
+            The active libdeflate or zlib backend.
+        """
+        return self._decoder.backend()
 
     def exhausted(self) -> Bool:
         """Return whether the source has reached clean EOF."""
@@ -96,14 +114,10 @@ struct BgzfReader[R: Reader](Reader):
         var n = _u16(block, size - 4) + (_u16(block, size - 2) << 16)
         if n > _LIMIT:
             raise Error("Oversized BGZF ISIZE")
-        self._engine.reset()
-        # The gzip wrapper verifies CRC32 and ISIZE before stream end.
-        var (used, made, done) = self._engine.step(block, Span(self._out))
-        if not done or used != size or made != n:
-            raise Error("BGZF payload does not match member size")
+        self._decoder.decode(block, Span(self._out), n)
         self._pos = 0
-        self._end = made
-        self._last_empty = made == 0
+        self._end = n
+        self._last_empty = n == 0
 
     def read_into(mut self, mut dst: Some[ByteSink]) raises:
         """Read from at most one nonempty, verified BGZF member."""

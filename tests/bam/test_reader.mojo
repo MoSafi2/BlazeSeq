@@ -1,15 +1,47 @@
 from compare import compare
-from blazeseq import SamReader, BamReader, AlignmentRecord, MemoryReader
+from blazeseq import (
+    SamReader,
+    BamReader,
+    BgzfBackend,
+    AlignmentRecord,
+    MemoryReader,
+)
 from std.testing import TestSuite, assert_equal, assert_true, assert_raises
 
 comptime ROOT = "tests/test_data/alignment/"
 
 
 def test_parity() raises:
-    for size in [1, 3, 4, 11, 23, 32, 100, 4096]:
-        assert_equal(
-            compare(ROOT + "reads.bam", ROOT + "reads.sam.gz", size), 3
-        )
+    for mode in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
+        for size in [1, 3, 4, 11, 23, 32, 100, 4096]:
+            assert_equal(
+                compare(ROOT + "reads.bam", ROOT + "reads.sam.gz", size, mode),
+                3,
+            )
+
+
+def test_backend_selection() raises:
+    var default_reader = BamReader(ROOT + "reads.bam")
+    assert_true(default_reader.backend() == BgzfBackend.libdeflate)
+    for mode in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
+        var r = BamReader(ROOT + "long.bam", backend=mode, capacity=1)
+        assert_true(r.backend() == mode)
+        assert_equal(len(r.next_view().value().cigar()), 65536)
+        assert_true(not r.next_view())
+        assert_true(not r.missing_eof_marker())
+        var f = open(ROOT + "truncated.bam", "r")
+        var source = BamReader(MemoryReader(f.read_bytes()), backend=mode)
+        assert_true(source.backend() == mode)
+        var record = AlignmentRecord()
+        assert_true(source.read_into(record))
+        assert_true(source.read_into(record))
+        with assert_raises():
+            _ = source.read_into(record)
+        assert_equal(String(record.view().qname()), "missing")
+        with assert_raises():
+            _ = source.next_view()
+        with assert_raises(contains="Conflicting"):
+            _ = BamReader(ROOT + "conflict.bam", backend=mode)
 
 
 def retained() raises -> AlignmentRecord:

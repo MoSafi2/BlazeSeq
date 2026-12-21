@@ -3,7 +3,7 @@ title: Read SAM and BAM
 description: Stream alignments with checked reads and choose how long to keep a record.
 ---
 
-Use `SamReader` for text or gzip-compressed SAM and `BamReader` for BGZF-compressed BAM. Both expose the header before the first alignment. BAM decompression uses zlib one block at a time.
+Use `SamReader` for text or gzip-compressed SAM and `BamReader` for BGZF-compressed BAM. Both expose the header before the first alignment. BAM decompression processes one verified BGZF member at a time.
 
 ```mojo
 from blazeseq import BamReader
@@ -19,6 +19,25 @@ def main() raises:
 Positions are zero-based. Unavailable positions and MAPQ return `None`. Sequence indexing returns ASCII bytes and quality indexing returns numeric Phred scores. Missing sequence and quality fields have length zero. `raw_tags()` exposes the original SAM or BAM auxiliary bytes.
 
 Use the checked loop above to propagate parse failures. The convenience `views()` and `records()` loops report errors and stop. Borrowed rows and their fields expire on advancement. Keep a row with `row.to_record()` or `reader.next_record()`, and call `record.view()` to access its fields. For repeated reads into the same allocation, pass an `AlignmentRecord` to `reader.read_into(record)`.
+
+## Choose a BAM decoder
+
+By default, `BamReader` and `BgzfReader` use `backend=.auto`. They prefer libdeflate and select zlib if the library or a required symbol is unavailable. Use `backend=.libdeflate` to require libdeflate or `backend=.zlib` to skip probing. Both path and byte-source BAM constructors accept this option.
+
+```mojo
+from blazeseq import BamReader, BgzfBackend
+
+def main() raises:
+    var reader = BamReader("reads.bam", backend=.auto)
+    if reader.backend() == BgzfBackend.libdeflate:
+        print("Using libdeflate")
+    while case .some(row) = reader.next_view():
+        print(row.qname())
+```
+
+The selection lasts for the reader's lifetime. Allocation errors fail construction. Both decoders check the gzip checksum, compressed member boundary and decoded size. A corrupt block stops the reader at the failing compressed offset. The reader never retries damaged input with another codec.
+
+This option is single-threaded. Ordinary gzip-compressed SAM still uses the streaming gzip reader.
 
 ## Work with CIGARs and coordinates
 

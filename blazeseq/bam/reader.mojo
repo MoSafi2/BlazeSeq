@@ -1,5 +1,11 @@
-"""Sequential BAM decoding over zlib-backed BGZF input."""
-from blazeseq.io import BgzfReader, BufferedReader, Reader, FileReader
+"""Sequential BAM decoding over BGZF input."""
+from blazeseq.io import (
+    BgzfBackend,
+    BgzfReader,
+    BufferedReader,
+    Reader,
+    FileReader,
+)
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
 from blazeseq.alignment import AlignmentView, AlignmentRecord, AlignmentHeader
 from blazeseq.alignment.fields import BAM, _le32
@@ -25,8 +31,20 @@ struct BamReader[R: Reader = FileReader](Movable):
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
         max_header_bytes: Int = MAX_CAPACITY,
+        backend: BgzfBackend = .auto,
     ) raises:
-        """Read BGZF-compressed BAM from a byte source."""
+        """Read BGZF-compressed BAM from a byte source.
+
+        Args:
+            source: Reader supplying compressed BAM data.
+            capacity: Initial decoded buffer size in bytes.
+            max_capacity: Maximum BAM record body size in bytes.
+            max_header_bytes: Header limit including the reference dictionary.
+            backend: BGZF decoder choice. Automatic selection prefers libdeflate.
+
+        Raises:
+            On invalid limits, decoder initialization failure or header errors.
+        """
         if (
             capacity <= 0
             or max_capacity < capacity
@@ -34,7 +52,9 @@ struct BamReader[R: Reader = FileReader](Movable):
             or max_header_bytes < 12
         ):
             raise Error("Invalid BAM capacity")
-        self._buffer = BufferedReader(BgzfReader(source^), capacity)
+        self._buffer = BufferedReader(
+            BgzfReader(source^, backend=backend), capacity
+        )
         self._header = AlignmentHeader()
         self._maximum = max_capacity
         self._number = 0
@@ -48,14 +68,35 @@ struct BamReader[R: Reader = FileReader](Movable):
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
         max_header_bytes: Int = MAX_CAPACITY,
+        backend: BgzfBackend = .auto,
     ) raises:
-        """Open a BAM path and validate its header before reading records."""
+        """Open a BAM path and validate its header before reading records.
+
+        Args:
+            path: Path to the BAM input.
+            capacity: Initial decoded buffer size in bytes.
+            max_capacity: Maximum BAM record body size in bytes.
+            max_header_bytes: Header limit including the reference dictionary.
+            backend: BGZF decoder choice. Automatic selection prefers libdeflate.
+
+        Raises:
+            On invalid limits, decoder initialization failure or header errors.
+        """
         self = type_of(self)(
             FileReader(Path(path)),
             capacity=capacity,
             max_capacity=max_capacity,
             max_header_bytes=max_header_bytes,
+            backend=backend,
         )
+
+    def backend(self) -> BgzfBackend:
+        """Report the resolved BGZF decoder.
+
+        Returns:
+            The active libdeflate or zlib backend.
+        """
+        return self._buffer.source.backend()
 
     def has_more(self) -> Bool:
         """Check for possible input. Use next_view() to confirm clean EOF."""

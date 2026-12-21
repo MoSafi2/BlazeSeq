@@ -6,16 +6,19 @@
 Optional tags have different binary and text encodings and are tested separately.
 """
 
-from blazeseq import BamReader, SamReader
+from blazeseq import BamReader, SamReader, BgzfBackend
 from blazeseq.CONSTS import DEFAULT_CAPACITY
 from std.sys import argv
 from std.testing import assert_equal, assert_true
 
 
 def compare(
-    bam_path: String, sam_path: String, capacity: Int = DEFAULT_CAPACITY
+    bam_path: String,
+    sam_path: String,
+    capacity: Int = DEFAULT_CAPACITY,
+    backend: BgzfBackend = .auto,
 ) raises -> Int:
-    var bam = BamReader(bam_path, capacity=capacity)
+    var bam = BamReader(bam_path, capacity=capacity, backend=backend)
     var sam = SamReader(sam_path, capacity=capacity)
     assert_equal(len(bam.header().names), len(sam.header().names))
     for i in range(len(bam.header().names)):
