@@ -1,5 +1,7 @@
 # Single-core BGZF and BAM benchmarks
 
+See [raw, checked and fully decoded BAM scans](readers/README.md) for BlazeSeq, HTSlib, noodles, Sambamba/BioD and pbsamoa.
+
 See [parallel decoding](parallel.md) for one, two and four workers on both codecs.
 
 See the [subsequent BAM validation profile](validation.md) for updated filtering times. The codec comparison below used the phase 5 decoder at `6720e543`.
