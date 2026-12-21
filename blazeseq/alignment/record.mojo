@@ -1,5 +1,7 @@
 """Shared alignment operations and storage. Positions are zero based."""
 
+from .reader import _QueryRow
+from .decoded import DecodedAlignment
 from .modifications import BaseModificationGroup, _parse_modifications
 from .tags import AlignmentTags, AlignmentTag, TagCollection
 from .fields import (
@@ -401,7 +403,7 @@ trait _EncodedAlignment(Alignment):
 
 @fieldwise_init
 struct AlignmentView[o: ImmOrigin, h: ImmOrigin = o, encoding: Int = SAM](
-    ImplicitlyCopyable, _EncodedAlignment
+    ImplicitlyCopyable, _EncodedAlignment, _QueryRow
 ):
     """Immutable borrowed alignment. Retain it with to_record() before advancing.
 
@@ -485,6 +487,12 @@ struct AlignmentView[o: ImmOrigin, h: ImmOrigin = o, encoding: Int = SAM](
     def raw_tags(self) -> Span[Byte, Self.o]:
         """Native BAM auxiliary bytes or tab-delimited SAM tags."""
         return self._layout.tags.get(self._data)
+
+    def _store(self, mut record: AlignmentRecord):
+        record.replace(self)
+
+    def _store(self, mut record: DecodedAlignment):
+        record.replace(self)
 
     def to_record(self) -> AlignmentRecord:
         """Copy this row and referenced names into an independent owner."""

@@ -54,3 +54,11 @@ indexed = root / "indexed.bam"
 subprocess.run(["samtools", "view", "--no-PG", "-bo", indexed, root / "indexed.sam"], check=True)
 for fmt in ("-b", "-c"):
     subprocess.run(["samtools", "index", fmt, indexed], check=True)
+
+# Split SAM headers and records across BGZF members and index independently.
+sam_bgzf = root / "indexed.sam.bgz"
+write(sam_bgzf.name, (root / "indexed.sam").read_bytes())
+subprocess.run(["samtools", "index", "-c", sam_bgzf], check=True)
+
+# Optional cross-check fixture: run the noodles-sam 0.96.0 sam_index example
+# on indexed.sam.bgz and redirect stdout to indexed.noodles.csi.

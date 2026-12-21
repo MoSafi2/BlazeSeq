@@ -1,4 +1,4 @@
-"""Sequential BAM decoding over BGZF input."""
+"""Sequential and indexed BAM input."""
 from blazeseq.io import (
     BgzfBackend,
     BgzfReader,
@@ -12,14 +12,14 @@ from blazeseq.io import (
 from blazeseq.io.bgzf import _positioned, _indexed, _BgzfSource
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
 from blazeseq.alignment.decoded import DecodedAlignment
-from blazeseq.alignment.reader import _AlignmentReader
+from blazeseq.alignment.reader import _AlignmentReader, _IndexSource
+from blazeseq.alignment.cursor import _QuerySource, _Query
+from blazeseq.alignment.query import _PlanStorage, AlignmentQueryPlan
 from blazeseq.alignment import AlignmentView, AlignmentRecord, AlignmentHeader
 from blazeseq.alignment.fields import BAM, _le32
 from blazeseq.errors import ParseError, _report_diagnostic
 from blazeseq.bam.decode import decode
 from blazeseq.sam.scan import add_header_line
-from .index import BamRegion, BamIndex
-from blazeseq.alignment.query import AlignmentQueryPlan, _PlanStorage
 from std.pathlib import Path
 
 
@@ -27,10 +27,19 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
     Seekable where _indexed[R],
     Tellable where _positioned[R],
     _AlignmentReader,
+    _IndexSource where _positioned[R],
+    _QuerySource where _indexed[R],
 ):
     """Read BGZF-compressed BAM from a path or an injected compressed source."""
 
     comptime Position = VirtualOffset
+    comptime _sam = False
+    comptime _Row[o: MutOrigin] = AlignmentView[
+        type_of(Span[Self, o]()[0]._buffer.view()).origin,
+        type_of(Span(Span[Self, o]()[0]._header._bytes)).origin,
+        BAM,
+    ]
+
     var _buffer: BufferedReader[Self.R]
     var _header: AlignmentHeader
     var _maximum: Int
@@ -128,54 +137,6 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             workers=workers,
         )
 
-    def query(
-        mut self, index: BamIndex, name: String, start: Int, end: Int
-    ) raises -> BamQuery[Self.R, origin_of(self)] where (
-        _indexed[Self.R]
-    ) else "BAM queries require seekable BGZF input":
-        """Select overlaps with one zero-based, half-open interval."""
-        return self.query(index, BamRegion(name.copy(), start, end))
-
-    def query(
-        mut self, index: BamIndex, region: BamRegion
-    ) raises -> BamQuery[Self.R, origin_of(self)] where (
-        _indexed[Self.R]
-    ) else "BAM queries require seekable BGZF input":
-        """Build a private plan and traverse its matching records."""
-        var plan = index.plan(self._header, region)
-        return BamQuery(Pointer(to=self), plan^, 0, False)
-
-    def query_many(
-        mut self, index: BamIndex, regions: List[BamRegion]
-    ) raises -> BamQuery[Self.R, origin_of(self)] where (
-        _indexed[Self.R]
-    ) else "BAM queries require seekable BGZF input":
-        """Visit the union of intervals in file order, once per record."""
-        var plan = index.plan(self._header, regions)
-        return BamQuery(Pointer(to=self), plan^, 0, False)
-
-    def query_unmapped(
-        mut self, index: BamIndex, *, include_placed: Bool = False
-    ) raises -> BamQuery[Self.R, origin_of(self)] where (
-        _indexed[Self.R]
-    ) else "BAM queries require seekable BGZF input":
-        """Read the unplaced tail or scan all flag-unmapped rows if requested.
-        """
-        index._check(self._header)
-        var plan = index.plan_unmapped(include_placed=include_placed)
-        return BamQuery(Pointer(to=self), plan^, 0, False)
-
-    def execute(
-        mut self, plan: AlignmentQueryPlan
-    ) raises -> BamQuery[Self.R, origin_of(self), type_of(plan._view())] where (
-        _indexed[Self.R]
-    ) else "BAM queries require seekable BGZF input":
-        """Borrow a plan built for this exact BAM and reposition this reader on iteration.
-        """
-        if plan._reference_count != len(self._header.names):
-            raise Error("BAM plan reference count mismatch")
-        return BamQuery(Pointer(to=self), plan._view(), 0, False)
-
     def workers(self) -> Int where conforms_to(Self.R, _BgzfSource):
         """Return the configured BGZF decoder task limit."""
         return self._buffer.source.workers()
@@ -187,6 +148,9 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             The active libdeflate or zlib backend.
         """
         return self._buffer.source.backend()
+
+    def _first_offset(self) -> VirtualOffset:
+        return self._first
 
     def tell(self) -> VirtualOffset where _positioned[Self.R]:
         """Return the next BAM record position, accounting for unread bytes."""
@@ -212,7 +176,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         """Report clean exhaustion without a terminal empty BGZF member."""
         return not self._failed and self._buffer.source.missing_eof_marker()
 
-    def header(self) -> ref[self] AlignmentHeader:
+    def header(ref[_] self) -> ref[self] AlignmentHeader:
         """Borrow the header and ordered reference dictionary."""
         return self._header
 
@@ -278,15 +242,9 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             else:
                 self._header._add_reference(name^, bases)
 
-    def next_view(
-        mut self,
-    ) raises ParseError -> Optional[
-        AlignmentView[
-            type_of(self._buffer.view()).origin,
-            type_of(Span(self._header._bytes)).origin,
-            BAM,
-        ]
-    ]:
+    def next_view[
+        o: MutOrigin
+    ](ref[o] self,) raises ParseError -> Optional[Self._Row[o]]:
         """Borrow one row or return None at clean EOF."""
         var pos = Int64(self._buffer.stream_position())
         if self._failed:
@@ -383,99 +341,6 @@ struct _Enumerate[R: Reader, o: MutOrigin](Movable):
         return i, self.cursor.__next__()
 
 
-@fieldwise_init
-struct BamQuery[R: Reader, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan](
-    _AlignmentReader
-) where _indexed[R]:
-    """Borrow a BAM reader while traversing indexed chunks in file order."""
-
-    var _src: Pointer[BamReader[Self.R], Self.o]
-    var _plan: Self.P
-    var _i: Int
-    var _started: Bool
-
-    def next_view(
-        mut self,
-    ) raises ParseError -> Optional[
-        AlignmentView[
-            type_of(self._src[]._buffer.view()).origin,
-            type_of(Span(self._src[]._header._bytes)).origin,
-            BAM,
-        ]
-    ]:
-        """Return the next matching borrowed alignment or propagate errors."""
-        while case .some(chunk) = self._plan._chunk(
-            self._i, self._src[]._first.packed
-        ):
-            if not self._started:
-                try:
-                    self._src[].seek(VirtualOffset(chunk.start))
-                except e:
-                    raise ParseError(String(e), 1, 0, 0)
-                self._started = True
-            if self._src[].tell().packed >= chunk.end:
-                self._started = False
-                self._i += 1
-                continue
-            if case .some(row) = self._src[].next_view():
-                if self._plan._matches(row):
-                    return row
-            elif chunk.end == ~UInt64(0):
-                self._i += 1
-            else:
-                raise ParseError("Unexpected EOF within indexed chunk", 1, 0, 0)
-        return None
-
-    def read_into(
-        mut self, mut record: DecodedAlignment
-    ) raises ParseError -> Bool:
-        """Replace the decoded owner on success. Preserve it on EOF or error."""
-        guard case .some(row) = self.next_view() else:
-            return False
-        record.replace(row)
-        return True
-
-    def read_into(
-        mut self, mut record: AlignmentRecord
-    ) raises ParseError -> Bool:
-        """Preserve the previous record on EOF or error."""
-        guard case .some(row) = self.next_view() else:
-            return False
-        record.replace(row)
-        return True
-
-    def views(mut self) -> _QueryViews[Self.R, Self.o, origin_of(self), Self.P]:
-        """Borrow this cursor to iterate matching alignments."""
-        return _QueryViews(Pointer(to=self))
-
-    def __iter__(var self) -> Self:
-        return self^
-
-    def __next__(
-        mut self,
-    ) raises StopIteration -> AlignmentView[
-        type_of(self._src[]._buffer.view()).origin,
-        type_of(Span(self._src[]._header._bytes)).origin,
-        BAM,
-    ]:
-        try:
-            if case .some(row) = self.next_view():
-                return row
-        except err:
-            _report_diagnostic(err)
-        raise StopIteration()
-
-
-@fieldwise_init
-struct _QueryViews[
-    R: Reader, reader: MutOrigin, cursor: MutOrigin, P: _PlanStorage
-](Movable) where _indexed[R]:
-    var src: Pointer[BamQuery[Self.R, Self.reader, Self.P], Self.cursor]
-
-    def __iter__(var self) -> Self:
-        return self^
-
-    def __next__(
-        mut self,
-    ) raises StopIteration -> type_of(self.src[].__next__()):
-        return self.src[].__next__()
+comptime BamQuery[
+    R: Reader, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan
+] where _indexed[R] = _Query[BamReader[R], o, P]

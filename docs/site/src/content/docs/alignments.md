@@ -143,7 +143,7 @@ Save a position before reading a record and reuse it only on the same input.
 Seeking invalidates borrowed rows and restarts diagnostic counts. A BGZF reader
 can report a `VirtualOffset` even on a forward-only stream. Seeking and BAM
 queries require a seekable byte source. A file descriptor backed by a pipe can
-still fail at runtime. SAM region queries are pending.
+still fail at runtime.
 
 `Tellable` defines `Position` and `tell()`. `Seekable` adds `seek(position)`.
 `MemoryReader` and `FileReader` use `Int` byte offsets. The alignment readers
@@ -385,9 +385,35 @@ A successful read replaces the previous alignment. At clean EOF, `read_into` ret
 
 Set `capacity` for the initial buffer, `max_capacity` for the maximum SAM line or BAM record body, and `max_header_bytes` for the header. BAM includes the binary reference dictionary in the header limit. A record can span several BGZF blocks.
 
-## Indexed BAM
+## Indexed BGZF SAM and BAM
 
-### Build or load an independent index
+### Query BGZF SAM with CSI
+
+`SamIndex.build(path)` scans a coordinate-sorted BGZF SAM file once and builds
+a CSI index in memory. To load an existing index, use
+`SamIndex.discover(path)` for the adjacent `.csi` file or
+`SamIndex("sample.sam.bgz.csi")` for an explicit path. Both raw and BGZF-wrapped
+CSI files are supported. Plain SAM and ordinary gzip streams support sequential
+reading only.
+
+```mojo
+from blazeseq import SamIndex, SamReader, SamRegion
+
+def main() raises:
+    var path = String("sample.sam.bgz")
+    var index = SamIndex.build(path)
+    var reader = SamReader.open_bgzf(path)
+    var hits = reader.query(index, SamRegion("chr1", 0, 5))
+    while case .some(row) = hits.next_view():
+        print(row.qname())
+```
+
+SAM and BAM use the same zero-based, half-open intervals and query operations.
+The examples below also work with `SamIndexBuilder`, `SamRegion`, and
+`SamReader.open_bgzf(path)`. SAM construction requires a dictionary entry
+for each named reference. A SAM index always uses CSI.
+
+### Build or load a BAM index
 
 `BamIndex.build(path)` opens its own reader and scans the BAM once. The result
 lives in memory. To use an existing index, call `BamIndex("sample.bam.bai")`
@@ -408,7 +434,7 @@ def main() raises:
 Construction requires `@HD SO:coordinate` and checks dictionary order and
 nondecreasing positions. Ties are allowed. A row with only one of reference
 ID and position raises an error. Unplaced unmapped reads must form a final
-tail. BAI covers reference lengths through 536,870,912 bases inclusive.
+tail. For BAM, BAI covers reference lengths through 536,870,912 bases inclusive.
 A longer reference selects CSI for the whole file.
 
 Use `index.metadata(id)` for the first and exclusive last virtual offsets
@@ -466,8 +492,10 @@ def main() raises:
         print(hit.qname())
 ```
 
-Use each index and plan only with the exact BAM it describes. A reference
-count mismatch raises an error. Matching counts cannot verify file identity.
+Use each index and plan only with the exact input it describes. The compiler
+rejects a `BamIndex` passed to a SAM reader and vice versa. Executing a plan
+checks the format and reference count. These checks cannot identify a file or
+detect a CSI sidecar that belongs to a different file.
 The plan owns resolved intervals and candidate virtual ranges, so the header
 and index used to build it can be released. Execution filters candidate records
 for exact overlaps. Reusing the plan on a second reader repeats the full query.

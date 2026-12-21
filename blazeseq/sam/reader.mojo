@@ -1,8 +1,10 @@
-"""Sequential SAM input over files, gzip paths and injected byte readers."""
+"""Sequential SAM input and indexed reads over BGZF."""
 
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
 from blazeseq.alignment.decoded import DecodedAlignment
-from blazeseq.alignment.reader import _AlignmentReader
+from blazeseq.alignment.reader import _AlignmentReader, _IndexSource
+from blazeseq.alignment.cursor import _QuerySource, _Query
+from blazeseq.alignment.query import _PlanStorage, AlignmentQueryPlan
 from blazeseq.alignment import AlignmentHeader, AlignmentRecord, AlignmentView
 from blazeseq.errors import ParseError, _report_diagnostic
 from std.pathlib import Path
@@ -25,10 +27,17 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
     Seekable where _indexed[R],
     Tellable where _positioned[R],
     _AlignmentReader,
+    _IndexSource where _positioned[R],
+    _QuerySource where _indexed[R],
 ):
     """Use checked next_view() or next_record() for error-sensitive reads."""
 
     comptime Position = VirtualOffset
+    comptime _sam = True
+    comptime _Row[o: MutOrigin] = AlignmentView[
+        type_of(Span[Self, o]()[0]._lines.buffer.view()).origin
+    ]
+
     var _first: VirtualOffset
     var _lines: LineIterator[Self.R]
     var _header: AlignmentHeader
@@ -110,6 +119,9 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
             require_dictionary=require_dictionary,
         )
 
+    def _first_offset(self) -> VirtualOffset:
+        return self._first
+
     def tell(self) -> VirtualOffset where _positioned[Self.R]:
         """Return the next SAM record boundary, including buffered lookahead."""
         ref buffer = self._lines.buffer
@@ -133,15 +145,13 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         """Check for possible input. Use next_view() to confirm clean EOF."""
         return not self._failed and self._lines.has_more()
 
-    def header(self) -> ref[self] AlignmentHeader:
+    def header(ref[_] self) -> ref[self] AlignmentHeader:
         """Borrow the header and ordered reference dictionary."""
         return self._header
 
-    def next_view(
-        mut self,
-    ) raises ParseError -> Optional[
-        AlignmentView[type_of(self._lines.buffer.view()).origin]
-    ]:
+    def next_view[
+        o: MutOrigin
+    ](ref[o] self,) raises ParseError -> Optional[Self._Row[o]]:
         """Borrow one row or return None at clean EOF."""
         var pos = Int64(self._lines.stream_position())
         var number = self._lines.get_line_number() + 1
@@ -224,3 +234,8 @@ struct _Enumerate[R: Reader, o: MutOrigin](Movable):
         var i = self.index
         self.index += 1
         return i, self.cursor.__next__()
+
+
+comptime SamQuery[
+    R: Reader, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan
+] where _indexed[R] = _Query[SamReader[R], o, P]

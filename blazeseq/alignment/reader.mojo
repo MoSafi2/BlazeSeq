@@ -1,7 +1,9 @@
 """Owned alignment reads shared by SAM, BAM and indexed queries."""
 
 from blazeseq.errors import ParseError, _report_diagnostic
-from .record import AlignmentRecord
+from .record import AlignmentRecord, Alignment
+from .header import AlignmentHeader
+from blazeseq.io import VirtualOffset
 from .decoded import DecodedAlignment
 
 
@@ -71,3 +73,29 @@ struct _OwnedRecords[R: _AlignmentReader, o: MutOrigin, decoded: Bool](
         except err:
             _report_diagnostic(err)
         raise StopIteration()
+
+
+trait _QueryRow(Alignment, Deinitable, ImplicitlyCopyable):
+    def _store(self, mut record: AlignmentRecord):
+        ...
+
+    def _store(self, mut record: DecodedAlignment):
+        ...
+
+
+trait _IndexSource(Movable):
+    """Project the same interior origins as each concrete next_view()."""
+
+    comptime _sam: Bool
+    comptime _Row[o: MutOrigin]: _QueryRow
+
+    def header(ref[_] self) -> ref[self] AlignmentHeader:
+        ...
+
+    def tell(self) -> VirtualOffset:
+        ...
+
+    def next_view[
+        o: MutOrigin
+    ](ref[o] self) raises ParseError -> Optional[Self._Row[o]]:
+        ...

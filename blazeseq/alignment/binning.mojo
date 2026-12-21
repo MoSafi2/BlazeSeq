@@ -12,7 +12,7 @@ struct _Bin(ImplicitlyCopyable):
 
 
 @fieldwise_init
-struct BamIndexMetadata(ImplicitlyCopyable):
+struct AlignmentIndexMetadata(ImplicitlyCopyable):
     """Optional per-reference statistics stored in a BAI or CSI pseudo-bin."""
 
     var start: VirtualOffset
@@ -30,7 +30,7 @@ struct _Reference(Movable):
     var bins: List[_Bin]
     var chunks: List[_Chunk]
     var linear: List[UInt64]
-    var metadata: Optional[BamIndexMetadata]
+    var metadata: Optional[AlignmentIndexMetadata]
 
 
 struct _BinningIndexBuilder(Movable):
@@ -101,7 +101,9 @@ struct _BinningIndexBuilder(Movable):
             self.previous_id = id
         self.previous_pos = start
         ref entry = self.refs[id]
-        var meta = entry.metadata.or_else(BamIndexMetadata(begin, limit, 0, 0))
+        var meta = entry.metadata.or_else(
+            AlignmentIndexMetadata(begin, limit, 0, 0)
+        )
         meta.end = limit
         if unmapped:
             meta.unmapped += 1

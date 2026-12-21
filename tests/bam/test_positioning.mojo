@@ -3,6 +3,7 @@
 from blazeseq import (
     BamReader,
     SamReader,
+    SamIndexBuilder,
     BgzfReader,
     FileReader,
     MemoryReader,
@@ -113,6 +114,38 @@ def test_sam_lookahead() raises:
     assert_true(stream.tell() == first)
     _ = stream.next_view()
     assert_true(stream.tell() == second)
+
+
+def test_sam_index_boundaries() raises:
+    var hd = String("@HD\tVN:1.6\tSO:coordinate\r\n")
+    var sq = String("@SQ\tSN:long\tLN:700000000\r\n")
+    var mapped = String("far\t0\tlong\t600000001\t60\t1M\t*\t0\t0\tA\t*\r")
+    var tail = String("last\t4\t*\t0\t0\t*\t*\t0\t0\t*\t*")
+    for mode in range(3):
+        var data = member(List(hd.as_bytes()))
+        if mode == 2:
+            data.extend(member(List((sq + mapped).as_bytes())))
+            data.extend(member(List(String("\n").as_bytes())))
+        if mode:
+            data.extend(member(List(tail.as_bytes())))
+        data.extend(member(List[Byte]()))
+        var r = SamReader(BgzfReader(MemoryReader(data^)), capacity=2)
+        var builder = SamIndexBuilder(r.header())
+        var start = r.tell()
+        while case .some(row) = r.next_view():
+            var end = r.tell()
+            builder.add(row, start, end)
+            start = end
+        var index = builder^.finish()
+        assert_true(index.is_csi())
+        var hits = r.query_unmapped(index)
+        if mode:
+            assert_equal(String(hits.next_view().value().qname()), "last")
+        assert_true(not hits.next_view())
+        if mode == 2:
+            var region = r.query(index, "long", 600000000, 600000001)
+            assert_equal(String(region.next_view().value().qname()), "far")
+            assert_true(not region.next_view())
 
 
 def main() raises:

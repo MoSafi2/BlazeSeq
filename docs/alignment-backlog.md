@@ -81,7 +81,7 @@ and document intentional differences.
   `finish()`. Validate coordinate order and offset continuity. Support a
   forward-only source when it can report BGZF virtual offsets.
 - [x] **Phase 1A — Shared binning.** Separate private binning logic from
-  BAM record extraction for reuse with BGZF SAM. Keep the public builders
-  format-specific.
+  record extraction. BAM and BGZF SAM now share the index parser, builder,
+  query planner and cursor with format-specific public builders.
 
 The reader-integrated indexing adapter (point 3, option C) was rejected.

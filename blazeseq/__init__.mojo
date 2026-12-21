@@ -119,7 +119,14 @@ from blazeseq.alignment import (
     DecodedTag,
     DecodedTags,
 )
-from blazeseq.sam import SamReader
+from blazeseq.sam import (
+    SamReader,
+    SamQuery,
+    SamRegion,
+    SamIndex,
+    SamIndexBuilder,
+    SamIndexMetadata,
+)
 from blazeseq.bam import (
     BamReader,
     BamQuery,
