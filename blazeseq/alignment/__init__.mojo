@@ -32,3 +32,5 @@ from .fields import (
 )
 from .decoded import DecodedAlignment, DecodedCigar
 from .decoded_tags import DecodedTag, DecodedTags
+from .projection import AlignedBlock, AlignedPair
+from .pileup import Pileup, PileupColumn, PileupEntry

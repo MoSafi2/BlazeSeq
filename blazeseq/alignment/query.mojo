@@ -77,6 +77,9 @@ def _merge[T: _Range](mut chunks: List[T]):
 
 
 trait _PlanStorage(Deinitable, Movable):
+    def _pileup_target(self, tid: Int, pos: Int, mut window: Int) -> Int:
+        ...
+
     def _chunk(self, i: Int, first: UInt64) -> Optional[_Chunk]:
         ...
 
@@ -107,6 +110,9 @@ struct AlignmentQueryPlan(_PlanStorage):
     ]:
         return _PlanView(Span(self._windows), Span(self._chunks), self._mode)
 
+    def _pileup_target(self, tid: Int, pos: Int, mut window: Int) -> Int:
+        return self._view()._pileup_target(tid, pos, window)
+
     def _chunk(self, i: Int, first: UInt64) -> Optional[_Chunk]:
         return self._view()._chunk(i, first)
 
@@ -129,6 +135,16 @@ struct _PlanView[w: ImmOrigin, c: ImmOrigin](_PlanStorage):
     var _windows: Span[_Interval, Self.w]
     var _chunks: Span[_Chunk, Self.c]
     var _mode: _QueryMode
+
+    def _pileup_target(self, tid: Int, pos: Int, mut window: Int) -> Int:
+        while window < len(self._windows):
+            var w = self._windows[window]
+            if w.id > tid:
+                break
+            if w.id == tid and pos < w.end:
+                return max(pos, w.start)
+            window += 1
+        return Int.max
 
     def _chunk(self, i: Int, first: UInt64) -> Optional[_Chunk]:
         if i >= len(self._chunks):

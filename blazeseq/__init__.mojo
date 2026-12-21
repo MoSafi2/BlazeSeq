@@ -96,6 +96,11 @@ from blazeseq.fastq.device_reader import DeviceBatches
 
 from blazeseq.alignment import (
     Alignment,
+    Pileup,
+    PileupColumn,
+    PileupEntry,
+    AlignedBlock,
+    AlignedPair,
     AlignmentQueryPlan,
     Index,
     IndexFormat,

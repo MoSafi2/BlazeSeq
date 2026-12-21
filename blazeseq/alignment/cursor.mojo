@@ -78,6 +78,9 @@ struct _Query[
     var _i: Int
     var _started: Bool
 
+    def _pileup_target(self, tid: Int, pos: Int, mut window: Int) -> Int:
+        return self._plan._pileup_target(tid, pos, window)
+
     def next_view(
         mut self,
     ) raises ParseError -> Optional[Self.S._Row[Self.o]]:

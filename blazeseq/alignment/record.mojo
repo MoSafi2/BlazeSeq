@@ -1,5 +1,6 @@
 """Shared alignment operations and storage. Positions are zero based."""
 
+from .projection import AlignedPair, _Blocks, _Coordinates, _Pairs, _Run, _Runs
 from .reader import _QueryRow
 from .decoded import DecodedAlignment
 from .modifications import (
@@ -14,6 +15,8 @@ from .fields import (
     AlignmentSequence,
     AlignmentCigar,
     CigarOperations,
+    CigarOp,
+    CigarKind,
     _CigarStats,
     AlignmentQuality,
     SAM,
@@ -271,6 +274,56 @@ trait Alignment:
             Reference span including deletions and skips.
         """
         return self.cigar().reference_span()
+
+    def _runs[
+        borrow: ImmOrigin
+    ](ref[borrow] self) -> _Runs[Self.Cigar[borrow].Iter]:
+        var start = (
+            -1 if self.flags().is_unmapped() else self.position().or_else(-1)
+        )
+        return _Runs(self.cigar().__iter__(), _Coordinates(0, start))
+
+    def project_reference(self, position: Int) -> Optional[AlignedPair]:
+        """Resolve a reference base, preserving deletions and reference skips.
+        """
+        return self._runs().project(position, from_query=False)
+
+    def project_query(self, position: Int) -> Optional[AlignedPair]:
+        """Resolve a stored query offset, preserving insertions and soft clips.
+        """
+        return self._runs().project(position, from_query=True)
+
+    def query_position(self, reference: Int) -> Optional[Int]:
+        """Return the paired query offset or None outside aligned bases."""
+        if case .some(pair) = self.project_reference(reference):
+            return pair.query
+        return None
+
+    def reference_position(self, query: Int) -> Optional[Int]:
+        """Return the paired reference position or None outside aligned bases.
+        """
+        if case .some(pair) = self.project_query(query):
+            return pair.reference
+        return None
+
+    def aligned_blocks[
+        borrow: ImmOrigin
+    ](ref[borrow] self) -> _Blocks[Self.Cigar[borrow].Iter]:
+        """Visit each M, = or X run in stored order, preserving boundaries."""
+        return _Blocks(self._runs())
+
+    def aligned_pairs[
+        borrow: ImmOrigin
+    ](ref[borrow] self, *, include_gaps: Bool = False) -> _Pairs[
+        Self.Cigar[borrow].Iter
+    ]:
+        """Visit paired bases lazily. Include I, S, D and N when requested."""
+        return _Pairs(
+            self._runs(),
+            include_gaps,
+            _Run(0, 0, CigarOp(0, CigarKind.MATCH)),
+            0,
+        )
 
     def alignment_end(self) -> Optional[Int]:
         """Return the zero-based exclusive end for a mapped, positioned CIGAR.

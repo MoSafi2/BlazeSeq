@@ -211,6 +211,105 @@ Both end coordinates are zero-based and exclusive. For example, SAM POS 11 with 
 
 Use `overlap_end()` for the one-base minimum interval used in overlap tests. Check `row.flags().is_unmapped()` separately when filtering for mapped reads.
 
+### Project between query and reference
+
+Query offsets index the stored SEQ, including soft clips. Reverse reads use
+the same increasing offsets. Projection follows the logical CIGAR even when
+SEQ is missing. Unmapped records and records without POS or CIGAR produce
+no pairs or blocks. Coordinates outside the corresponding span return `None`.
+
+```mojo
+from blazeseq import MemoryReader, SamReader
+
+
+def main() raises:
+    var reader = SamReader(
+        MemoryReader("q\t16\tr\t11\t60\t2S3M4N2M\t*\t0\t0\tACGTTAA\t*")
+    )
+    var row = reader.next_view().value()
+    print(row.query_position(10).value())      # 2
+    print(row.reference_position(5).value())   # 17
+    print(row.project_reference(13).value().kind)  # N
+    for block in row.aligned_blocks():
+        print(block.query_start, block.reference_start, block.length)
+```
+
+| Operation | Query offset | Reference position |
+| --- | --- | --- |
+| `M`, `=`, `X` | Present | Present |
+| `I`, `S` | Present | Absent |
+| `D`, `N` | Absent | Present |
+| `H`, `P` | No pair | No pair |
+
+`query_position(reference)` and `reference_position(query)` return the
+corresponding coordinate only for paired bases. Use `project_reference()`
+or `project_query()` to distinguish a gap from an out-of-range lookup.
+Each returns an optional `AlignedPair` with `query`, `reference` and `kind`.
+
+Point lookups start at the first operation. For a full traversal use
+`aligned_pairs()` for aligned bases or `aligned_pairs(include_gaps=True)`
+to include one-sided steps. `aligned_blocks()` returns one `AlignedBlock`
+per nonempty `M`, `=` or `X` run, preserving operation boundaries. Both
+iterators borrow the CIGAR and yield independent values. The default pair
+iterator skips an entire intron in one step.
+
+## Stream pileup columns
+
+Use a coordinate-sorted input with a reference dictionary. Move the reader
+into the pileup with `reader^.pileup()`. The pileup reads ahead by one
+mapped record with a positive reference span. Each active alignment retains
+its encoded record and logical CIGAR. Storage is reused as records expire.
+
+```mojo
+from blazeseq import MemoryReader, SamReader
+
+
+def main() raises:
+    var reader = SamReader(
+        MemoryReader(
+            "@SQ\tSN:r\tLN:100\n"
+            "a\t0\tr\t1\t60\t1M1D1M\t*\t0\t0\tAG\tII\n"
+            "b\t0\tr\t2\t60\t2M\t*\t0\t0\tCT\tII\n"
+        )
+    )
+    var pileup = reader^.pileup()
+    while case .some(column) = pileup.next_column():
+        var bases = 0
+        for entry in column:
+            if entry.base():
+                bases += 1
+        print(column.reference_id, column.position, len(column), bases)
+```
+
+Columns use zero-based reference positions. `len(column)` includes deletions
+and skips. The example prints two entries and one available base at position 1.
+Entries with the same position retain file order. Finish using a column,
+its entries and borrowed records before calling `next_column()` again.
+Clean EOF returns `None`. Read errors, missing mapped coordinates and sort
+violations raise and terminate the stream.
+
+| Entry operation | Result |
+| --- | --- |
+| `record()` | Borrowed `AlignmentRecord` including flags and tags |
+| `kind()`, `is_deletion()`, `is_refskip()` | Distinct `D` and `N` operations |
+| `query_position()` | Stored offset, absent for `D` and `N` |
+| `base()`, `quality()` | Optional ASCII byte and numeric Phred score |
+| `is_head()`, `is_tail()` | First and last reference positions of the original alignment |
+| `indel()` | Following insertion length, negative deletion length, or zero |
+| `insertion_start()` | First stored offset of the following insertion, if present |
+
+Only covered positions are emitted. Insertions have no column of their own.
+A leading insertion has no preceding anchor and is available through
+`aligned_pairs(include_gaps=True)`. Unmapped and zero-reference-span reads
+contribute no columns. The stream applies no depth cap, duplicate removal,
+mate overlap correction, quality threshold or BAQ adjustment.
+
+For indexed input, call `var hits = reader.query(index, region)` followed by
+`var pileup = hits^.pileup()`. This consumes the query cursor. Output is
+clipped to the requested half-open interval. `query_many()` and `execute()`
+use the normalized interval union, avoiding duplicate columns or traversal
+of gaps between windows.
+
 ## Read auxiliary tags
 
 Use `row.tag("NM")` for a single lookup. Names are case-sensitive. A missing tag returns `None`. Invalid names and mismatched accessors raise errors. The same calls work on a BAM row and on an `AlignmentRecord`.

@@ -4,11 +4,20 @@ from blazeseq.errors import ParseError, _report_diagnostic
 from .record import AlignmentRecord, Alignment
 from .header import AlignmentHeader
 from blazeseq.io import VirtualOffset
+from .pileup import Pileup
 from .decoded import DecodedAlignment
 
 
-trait _AlignmentReader(Movable):
+trait _AlignmentReader(Deinitable, Movable):
     """Common checked and convenience APIs for readers and indexed queries."""
+
+    def _pileup_target(self, tid: Int, pos: Int, mut window: Int) -> Int:
+        return pos
+
+    def pileup(var self) -> Pileup[Self]:
+        """Consume a sorted source. Indexed queries limit columns to their intervals.
+        """
+        return Pileup[Self](self^)
 
     def read_into(
         mut self, mut record: DecodedAlignment

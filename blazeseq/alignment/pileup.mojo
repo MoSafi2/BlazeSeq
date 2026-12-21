@@ -1,0 +1,294 @@
+"""Single-source coordinate-sorted pileup with borrowed columns."""
+
+from .fields import CigarKind, CigarOp
+from .projection import _Coordinates, _Run
+from .record import AlignmentRecord
+from .reader import _AlignmentReader
+
+
+struct _Active(Movable):
+    # No self-references. Reuse both encoded storage and the logical CIGAR
+    # when this slot becomes free, without unpacking bases or tags.
+    var row: AlignmentRecord
+    var ops: List[CigarOp]
+    var cursor: _Coordinates
+    var run: _Run
+    var index: Int
+    var end: Int
+
+    def __init__(out self):
+        self.row = AlignmentRecord()
+        self.ops = List[CigarOp]()
+        self.cursor = _Coordinates(0, 0)
+        self.run = _Run(0, 0, CigarOp(0, CigarKind.MATCH))
+        self.index = 0
+        self.end = 0
+
+    def reset(mut self, mut incoming: AlignmentRecord, start: Int, end: Int):
+        swap(self.row, incoming)
+        self.row.cigar().decode_into(self.ops)
+        self.cursor = _Coordinates(0, start)
+        self.index = 0
+        self.end = end
+
+    def seek(mut self, position: Int):
+        # Only called inside [start, end). Jump over whole operations when
+        # crossing clipped intervals, including large N runs.
+        while self.cursor.reference <= position:
+            self.run = self.cursor.advance(self.ops[self.index])
+            self.index += 1
+
+    def indel(self, position: Int) -> Int:
+        if position + 1 != self.cursor.reference or self.index == len(self.ops):
+            return 0
+        var n = 0
+        if self.ops[self.index].kind == CigarKind.DELETION:
+            if self.run.op.kind != CigarKind.DELETION:
+                for i in range(self.index, len(self.ops)):
+                    if self.ops[i].kind != CigarKind.DELETION:
+                        break
+                    n -= self.ops[i].length
+        else:
+            for i in range(self.index, len(self.ops)):
+                var op = self.ops[i]
+                if op.kind == CigarKind.INSERTION:
+                    n += op.length
+                elif op.kind != CigarKind.PAD:
+                    break
+        return n
+
+
+@fieldwise_init
+struct PileupEntry[o: ImmOrigin](ImplicitlyCopyable):
+    """One alignment covering a column. Borrowed until the next advance."""
+
+    var _slot: Pointer[_Active, Self.o]
+    var _position: Int
+
+    def record(self) -> ref[Self.o] AlignmentRecord:
+        """Borrow the entire encoded alignment."""
+        return self._slot[].row
+
+    def kind(self) -> CigarKind:
+        """Return the operation covering the current reference base."""
+        return self._slot[].run.op.kind
+
+    def query_position(self) -> Optional[Int]:
+        """Stored sequence offset, absent for D and N even if SEQ exists."""
+        var run = self._slot[].run
+        return run.pair(self._position - run.reference).query
+
+    def base(self) -> Optional[Byte]:
+        """Return the ASCII base if aligned and available."""
+        if case .some(q) = self.query_position():
+            var bases = self.record().sequence()
+            if q < len(bases):
+                return bases._byte_at(q)
+        return None
+
+    def quality(self) -> Optional[Byte]:
+        """Return the numeric Phred score if aligned and available."""
+        if case .some(q) = self.query_position():
+            var scores = self.record().quality()
+            if q < len(scores):
+                return scores._byte_at(q)
+        return None
+
+    def is_deletion(self) -> Bool:
+        """True only for D."""
+        return self.kind() == CigarKind.DELETION
+
+    def is_refskip(self) -> Bool:
+        """True only for N."""
+        return self.kind() == CigarKind.SKIP
+
+    def is_head(self) -> Bool:
+        """Whether this is the alignment's first reference position."""
+        return self._position == self.record().position().or_else(-1)
+
+    def is_tail(self) -> Bool:
+        """Whether this is the alignment's final reference position."""
+        return self._position + 1 == self._slot[].end
+
+    def indel(self) -> Int:
+        """Length immediately after this base, positive for I, negative for D.
+        """
+        return self._slot[].indel(self._position)
+
+    def insertion_start(self) -> Optional[Int]:
+        """Query offset of the following insertion, including after D or N."""
+        if self.indel() > 0:
+            return self._slot[].cursor.query
+        return None
+
+
+@fieldwise_init
+struct PileupColumn[o: ImmOrigin, a: ImmOrigin](ImplicitlyCopyable, Sized):
+    """Entries in file order at one zero-based reference coordinate."""
+
+    var reference_id: Int
+    var position: Int
+    var _slots: Span[_Active, Self.o]
+    var _active: Span[Int, Self.a]
+
+    def __len__(self) -> Int:
+        """Count all covering alignments, including D and N."""
+        return len(self._active)
+
+    def __iter__(self) -> _Entries[Self.o, Self.a]:
+        """Visit the entries while the column is valid."""
+        return _Entries(self, 0)
+
+
+@fieldwise_init
+struct _Entries[o: ImmOrigin, a: ImmOrigin](Iterator):
+    comptime Element = PileupEntry[Self.o]
+    var column: PileupColumn[Self.o, Self.a]
+    var index: Int
+
+    def __next__(mut self) raises StopIteration -> Self.Element:
+        if self.index == len(self.column):
+            raise StopIteration()
+        var i = self.column._active[self.index]
+        self.index += 1
+        return PileupEntry(
+            Pointer(to=self.column._slots[i]), self.column.position
+        )
+
+
+struct _Sweep(Movable):
+    # The active index vector preserves input order across slot reuse.
+    var slots: List[_Active]
+    var active: List[Int]
+    var free: List[Int]
+
+    def __init__(out self):
+        self.slots = List[_Active]()
+        self.active = List[Int]()
+        self.free = List[Int]()
+
+    def add(mut self, mut row: AlignmentRecord, start: Int, end: Int):
+        if not len(self.free):
+            self.free.append(len(self.slots))
+            self.slots.append(_Active())
+        var i = self.free.pop()
+        self.slots[i].reset(row, start, end)
+        self.active.append(i)
+
+    def advance(mut self, position: Int):
+        var count = 0
+        for j in range(len(self.active)):
+            var i = self.active[j]
+            if self.slots[i].end <= position:
+                self.free.append(i)
+            else:
+                self.slots[i].seek(position)
+                self.active[count] = i
+                count += 1
+        while len(self.active) > count:
+            _ = self.active.pop()
+
+
+struct Pileup[R: _AlignmentReader](Movable):
+    """Stream covered reference columns with one lookahead and reusable slots.
+    """
+
+    var _src: Self.R
+    var _sweep: _Sweep
+    var _pending: AlignmentRecord
+    var _pending_id: Int
+    var _pending_start: Int
+    var _pending_end: Int
+    var _reference_id: Int
+    var _next_position: Int
+    var _window: Int
+    var _failed: Bool
+
+    def __init__(out self, var src: Self.R):
+        self._src = src^
+        self._sweep = _Sweep()
+        self._pending = AlignmentRecord()
+        self._pending_id = -1
+        self._pending_start = -1
+        self._pending_end = 0  # No lookahead yet. EOF is -1.
+        self._reference_id = -1
+        self._next_position = 0
+        self._window = 0
+        self._failed = False
+
+    def _read_ahead(mut self) raises:
+        while self._src.read_into(self._pending):
+            if self._pending.flags().is_unmapped():
+                continue
+            var tid = self._pending.reference_id().or_else(-1)
+            var pos = self._pending.position().or_else(-1)
+            if tid < 0 or pos < 0:
+                raise Error(
+                    "Pileup requires a reference dictionary and positioned"
+                    " mapped records"
+                )
+            if tid < self._pending_id or (
+                tid == self._pending_id and pos < self._pending_start
+            ):
+                raise Error("Pileup input is not coordinate sorted")
+            self._pending_id = tid
+            self._pending_start = pos
+            self._pending_end = pos + self._pending.reference_span()
+            if self._pending_end > pos:
+                return
+        self._pending_end = -1
+
+    def _advance(mut self) raises -> Bool:
+        if self._pending_end == 0:
+            self._read_ahead()
+        while True:
+            # Empty coverage jumps directly to the next start. A query may
+            # then advance farther, to the next normalized output window.
+            if not len(self._sweep.active):
+                if self._pending_end < 0:
+                    return False
+                self._reference_id = self._pending_id
+                self._next_position = self._pending_start
+            self._next_position = self._src._pileup_target(
+                self._reference_id, self._next_position, self._window
+            )
+            # Load every tie before exposing a column. Records skipped
+            # entirely by a window jump never need an active slot.
+            while (
+                self._pending_end >= 0
+                and self._pending_id == self._reference_id
+                and self._pending_start <= self._next_position
+            ):
+                if self._pending_end > self._next_position:
+                    self._sweep.add(
+                        self._pending, self._pending_start, self._pending_end
+                    )
+                self._read_ahead()
+            self._sweep.advance(self._next_position)
+            if len(self._sweep.active):
+                self._next_position += 1
+                return True
+
+    def next_column(
+        mut self,
+    ) raises -> Optional[
+        PileupColumn[
+            type_of(Span(self._sweep.slots)).origin,
+            type_of(Span(self._sweep.active)).origin,
+        ]
+    ]:
+        """Borrow a column. EOF returns None. Read and sorting errors propagate.
+        """
+        if self._failed:
+            raise Error("Cannot resume pileup after an input error")
+        self._failed = True
+        var available = self._advance()
+        self._failed = False
+        if not available:
+            return None
+        return PileupColumn(
+            self._reference_id,
+            self._next_position - 1,
+            Span(self._sweep.slots),
+            Span(self._sweep.active),
+        )
