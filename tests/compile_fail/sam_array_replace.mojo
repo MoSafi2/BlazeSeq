@@ -7,6 +7,6 @@ def main() raises:
     )
     var record = AlignmentRecord()
     _ = r.read_into(record)
-    var values = record.view().tag("XY").value().as_array[DType.int16]()
+    var values = record.tag("XY").value().as_array[DType.int16]()
     _ = r.read_into(record)
     print(values[0])

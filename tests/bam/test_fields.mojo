@@ -3,6 +3,7 @@
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 from blazeseq import (
     Alignment,
+    AlignmentRecord,
     DecodedAlignment,
     AlignmentFlags,
     BamReader,
@@ -93,6 +94,29 @@ def check_names[A: Alignment](ref row: A) raises:
     assert_equal(names, "NMZZXY")
 
 
+def test_default_record() raises:
+    var record = AlignmentRecord()
+    assert_true(record.flags() == AlignmentFlags.UNMAPPED)
+    assert_equal(String(record.qname()), "")
+    assert_equal(String(record.reference_name()), "")
+    assert_equal(String(record.mate_reference_name()), "")
+    assert_true(not record.position() and not record.mate_position())
+    assert_true(not record.reference_id() and not record.mate_reference_id())
+    assert_true(not record.mapping_quality())
+    assert_true(not record.alignment_end() and not record.overlap_end())
+    assert_equal(record.template_length(), 0)
+    assert_equal(record.sequence_length(), 0)
+    assert_equal(len(record.cigar()), 0)
+    assert_equal(len(record.raw_tags()), 0)
+    assert_true(not record.tag("NM"))
+    var dst = List[Byte]()
+    check(record, "", [], dst)
+    var decoded = DecodedAlignment()
+    decoded.replace(record)
+    assert_true(decoded.flags().is_unmapped())
+    check(decoded, "", [], dst)
+
+
 def test_iteration() raises:
     var sam = SamReader(ROOT + "reads.sam", capacity=1)
     var bam = BamReader(ROOT + "reads.bam", capacity=1)
@@ -115,10 +139,17 @@ def test_iteration() raises:
     check(bam.next_view().value(), "", [], dst)
     check(sam.next_view().value(), "ACMGRSVTWYHKDBN", [], dst)
     check(bam.next_view().value(), "ACMGRSVTWYHKDBN", [], dst)
-    check_names(saved_text.view())
-    check_names(saved_packed.view())
-    check(saved_text.view(), "ACGTN", [0, 10, 20, 30, 40], dst)
-    check(saved_packed.view(), "ACGTN", [0, 10, 20, 30, 40], dst)
+    var borrowed: type_of(saved_packed.view()) = saved_packed
+    assert_true(
+        borrowed.raw_tags().unsafe_ptr() == saved_packed.raw_tags().unsafe_ptr()
+    )
+    check_names(borrowed)
+    owner.replace(saved_text)
+    check_names(owner)
+    check_names(saved_text)
+    check_names(saved_packed)
+    check(saved_text, "ACGTN", [0, 10, 20, 30, 40], dst)
+    check(saved_packed, "ACGTN", [0, 10, 20, 30, 40], dst)
 
 
 def test_stored_orientation() raises:

@@ -18,7 +18,7 @@ def main() raises:
 
 Positions are zero-based. Unavailable positions and MAPQ return `None`. Sequence indexing returns ASCII bytes and quality indexing returns numeric Phred scores. Missing sequence and quality fields have length zero. `raw_tags()` exposes the original SAM or BAM auxiliary bytes.
 
-Use the checked loop above to propagate parse failures. The convenience `views()` and `records()` loops report errors and stop. Borrowed rows and their fields expire on advancement. Keep a row with `row.to_record()` or `reader.next_record()`, and call `record.view()` to access its fields. For repeated reads into the same allocation, pass an `AlignmentRecord` to `reader.read_into(record)`.
+Use the checked loop above to propagate parse failures. The convenience `views()` and `records()` loops report errors and stop. Borrowed rows and their fields expire on advancement. Keep a row with `row.to_record()` or `reader.next_record()`. Access retained fields directly with `record.qname()`, `record.sequence()` and `record.tags()`. For repeated reads into the same allocation, pass an `AlignmentRecord` to `reader.read_into(record)`.
 
 ## Reuse a decoded alignment
 
@@ -46,7 +46,7 @@ def main() raises:
 The owner stores the query and resolved reference names, ASCII bases in
 stored orientation, numeric Phred scores, CIGAR operations and typed tags.
 It remains valid after the reader advances or closes. Call `row.replace(view)`
-to decode a borrowed row or `row.replace(record.view())` to decode a retained
+to decode a borrowed row or `row.replace(record)` to decode a retained
 `AlignmentRecord`. A new owner starts unmapped with missing fields.
 
 Borrowed fields expire when the owner is replaced. `row.cigar()[i]` returns
@@ -61,7 +61,7 @@ need physical tags or the original bytes.
 
 ## Write a generic alignment consumer
 
-Pass an `AlignmentView`, an `AlignmentRecord.view()` or a `DecodedAlignment`
+Pass an `AlignmentView`, an `AlignmentRecord` or a `DecodedAlignment`
 directly to a function constrained by `Alignment`. Use `ref` to borrow
 the argument. The same calls expose names, coordinates, flags, bases,
 scores, CIGARs and ordered auxiliary fields.
@@ -163,7 +163,7 @@ Use `overlap_end()` for the one-base minimum interval used in overlap tests. Che
 
 ## Read auxiliary tags
 
-Use `row.tag("NM")` for a single lookup. Names are case-sensitive. A missing tag returns `None`. Invalid names and mismatched accessors raise errors. The same calls work on a BAM row and on `record.view()`.
+Use `row.tag("NM")` for a single lookup. Names are case-sensitive. A missing tag returns `None`. Invalid names and mismatched accessors raise errors. The same calls work on a BAM row and on an `AlignmentRecord`.
 
 ```mojo
 from blazeseq import SamReader
@@ -289,11 +289,15 @@ def main() raises:
     var reader = SamReader("reads.sam.gz")
     var record = AlignmentRecord()
     while reader.read_into(record):
-        var row = record.view()
-        print(row.qname(), row.sequence_length())
+        print(record.qname(), record.sequence_length())
 ```
 
-A successful read replaces the previous alignment. At clean EOF, `read_into` returns false. A malformed record raises `ParseError` and stops the reader. Both outcomes preserve the last successful record. Finish using any view of that record before replacing it.
+A new `AlignmentRecord()` represents an unmapped read with missing fields.
+It retains encoded bytes and decodes fields on demand. A function accepting
+`row: AlignmentView[o, h, e]` can borrow the record implicitly without copying
+its bytes. For a `ref` view parameter, bind `var row = record.view()` first.
+
+A successful read replaces the previous alignment. At clean EOF, `read_into` returns false. A malformed record raises `ParseError` and stops the reader. Both outcomes preserve the last successful record. Finish using borrowed fields and views before replacing the record.
 
 ## Input limits
 

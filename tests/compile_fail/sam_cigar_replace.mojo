@@ -7,6 +7,6 @@ def main() raises:
     )
     var record = AlignmentRecord()
     _ = r.read_into(record)
-    var values = record.view().cigar()
+    var values = record.cigar()
     _ = r.read_into(record)
     print(values)

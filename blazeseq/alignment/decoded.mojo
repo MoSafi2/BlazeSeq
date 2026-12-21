@@ -135,8 +135,8 @@ struct DecodedAlignment(Alignment, Movable):
 
     def replace[
         o: ImmOrigin, h: ImmOrigin, e: Int
-    ](mut self, ref row: AlignmentView[o, h, e]):
-        """Materialize a validated borrowed row or an AlignmentRecord view."""
+    ](mut self, row: AlignmentView[o, h, e]):
+        """Materialize a borrowed row or retained AlignmentRecord."""
         self._names.clear()
         self._name = self._save(row.qname())
         self._reference = self._save(row.reference_name())

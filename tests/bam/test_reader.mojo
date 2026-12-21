@@ -37,7 +37,7 @@ def test_backend_selection() raises:
         assert_true(source.read_into(record))
         with assert_raises():
             _ = source.read_into(record)
-        assert_equal(String(record.view().qname()), "missing")
+        assert_equal(String(record.qname()), "missing")
         with assert_raises():
             _ = source.next_view()
         with assert_raises(contains="Conflicting"):
@@ -64,8 +64,8 @@ def test_owner() raises:
     assert_true(len(row.raw_tags()) > 0)
     var r = SamReader(ROOT + "reads.sam")
     assert_true(r.read_into(record))
-    assert_true(not record.view().is_bam())
-    assert_equal(String(record.view().sequence()), "ACGTN")
+    assert_true(not record.is_bam())
+    assert_equal(String(record.sequence()), "ACGTN")
 
 
 def test_iteration() raises:
@@ -77,7 +77,7 @@ def test_iteration() raises:
         break
     for rec in r.records():
         count += 1
-        assert_true(rec.view().flags().is_unmapped())
+        assert_true(rec.flags().is_unmapped())
     assert_equal(count, 2)
 
 
@@ -92,7 +92,7 @@ def test_errors() raises:
         _ = r.read_into(record)
     except err:
         assert_equal(err.record_number, 3)
-        assert_equal(String(record.view().qname()), "missing")
+        assert_equal(String(record.qname()), "missing")
         return
     raise Error("Missing truncation error")
 
@@ -184,9 +184,7 @@ def test_alignment_iterators() raises:
         saved.append(rec^)
     count = 0
     for i, rec in enumerate(b.records()):
-        assert_equal(
-            String(rec.view().qname()), String(saved[i].view().qname())
-        )
+        assert_equal(String(rec.qname()), String(saved[i].qname()))
         count += 1
     assert_equal(count, 3)
 

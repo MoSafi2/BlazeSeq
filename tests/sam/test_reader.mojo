@@ -20,7 +20,7 @@ def test_read() raises:
     assert_equal(String(row.qname()), "read1")
     var saved = row.to_record()
     assert_true(r.next_view().value().flags().is_unmapped())
-    assert_equal(String(saved.view().sequence()), "ACGT")
+    assert_equal(String(saved.sequence()), "ACGT")
 
 
 def main() raises:
@@ -77,17 +77,17 @@ def _retained() raises -> AlignmentRecord:
 
 def test_ownership() raises:
     var saved = _retained()
-    assert_equal(String(saved.view().mate_reference_name()), "chr1")
+    assert_equal(String(saved.mate_reference_name()), "chr1")
     var r = SamReader(MemoryReader(MISSING + "\n" + ROW))
     assert_true(r.read_into(saved))
-    assert_true(saved.view().flags().is_unmapped())
+    assert_true(saved.flags().is_unmapped())
     assert_true(r.read_into(saved))
     assert_true(not r.read_into(saved))
-    assert_equal(String(saved.view().sequence()), "ACGT")
+    assert_equal(String(saved.sequence()), "ACGT")
     var rows = SamReader(MemoryReader(ROW + "\n" + ROW))
     var count = 0
     for rec in rows.records():
-        assert_true(_primary(rec.view()))
+        assert_true(_primary(rec))
         count += 1
     assert_equal(count, 2)
 
@@ -102,7 +102,7 @@ def test_late_error() raises:
             _ = r.read_into(saved)
         except e:
             assert_equal(e.record_number, 2)
-            assert_equal(String(saved.view().qname()), "read1")
+            assert_equal(String(saved.qname()), "read1")
             continue
         raise Error("Expected terminal failure")
     var reader = SamReader(MemoryReader(input + "bad"), capacity=3)
@@ -170,9 +170,9 @@ def test_dictionary_policy() raises:
         with assert_raises(contains="Unknown SAM reference"):
             _ = r.read_into(saved)
         assert_true(not r.has_more())
-        assert_equal(saved.view().reference_id().value(), 0)
-        assert_equal(saved.view().mate_reference_id().value(), 0)
-        assert_equal(String(saved.view().qname()), "read1")
+        assert_equal(saved.reference_id().value(), 0)
+        assert_equal(saved.mate_reference_id().value(), 0)
+        assert_equal(String(saved.qname()), "read1")
     var permissive = SamReader(MemoryReader(ROW))
     var named = permissive.next_view().value()
     assert_true(not named.reference_id())

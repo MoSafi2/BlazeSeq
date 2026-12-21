@@ -136,7 +136,7 @@ def test_independent_owners() raises:
     check_missing(owners[1])
     var bam = BamReader(ROOT + "reads.bam")
     var encoded = bam.next_record()
-    saved.replace(encoded.value().view())
+    saved.replace(encoded.value())
     check_pair(saved)
 
 

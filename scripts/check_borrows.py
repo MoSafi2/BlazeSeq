@@ -21,6 +21,7 @@ EXPECTED = {
     "bam_stale": "use of invalidated interior reference",
     "bam_query_stale": "use of invalidated interior reference",
     "sam_stale": "use of invalidated interior reference",
+    "sam_implicit_replace": "use of invalidated interior reference",
     "sam_replace": "use of invalidated interior reference",
     "sam_array_replace": "use of invalidated interior reference",
     "bam_array_stale": "use of invalidated interior reference",
