@@ -80,6 +80,7 @@ struct FastaRecord(
 
     @inline(.always)
     def definition(self) -> Definition:
+        """Separate the identifier from the description at whitespace."""
         return _definition(self._id.as_span())
 
     def __init__(out self):
@@ -157,15 +158,19 @@ struct FastaView[O: ImmOrigin](Copyable, Movable, Sized):
     var bases: StringSpan[origin=Self.O]
 
     def id(self) -> StringSpan[origin=Self.O]:
+        """Borrow the header text without its leading format marker."""
         return self.header
 
     def definition(self) -> Definition:
+        """Separate the identifier from the description at whitespace."""
         return _definition(self.header.as_bytes())
 
     def sequence(self) -> StringSpan[origin=Self.O]:
+        """Borrow sequence data without line endings."""
         return self.bases
 
     def __len__(self) -> Int:
+        """Count sequence symbols without line endings."""
         return self.bases.byte_length()
 
     def validate(self):
@@ -173,9 +178,11 @@ struct FastaView[O: ImmOrigin](Copyable, Movable, Sized):
         pass
 
     def to_record(self) -> FastaRecord:
+        """Materialize an independent record before advancing the reader."""
         return FastaRecord(BString(self.header), BString(self.bases))
 
     def replace(self, mut record: FastaRecord):
+        """Update existing record storage from this row. Finish using old borrows first."""
         record._id.clear()
         record._sequence.clear()
         record._id.extend(self.header.as_bytes())

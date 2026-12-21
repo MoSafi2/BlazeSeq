@@ -1,16 +1,42 @@
 # BlazeSeq for Python
 
-Install a matching platform wheel with Python 3.10–3.14. The reader probes the file contents for gzip and accepts ordinary paths and pathlib paths.
+Read FASTQ records and batches from plain or gzip paths. The bindings accept strings and pathlib paths.
 
+```bash
+python -m pip install --only-binary=:all: blazeseq
+```
+
+Save as `read_fastq.py` and run `python read_fastq.py reads.fastq.gz`.
+
+<!-- example: read_fastq.py -->
 ```python
+"""Print read identifiers and lengths from a plain or gzip FASTQ file."""
+
+import sys
+
 import blazeseq
 
-for row in blazeseq.reader("reads.fastq.gz", threads=2):
-    print(row.id, row.sequence, row.quality, row.phred_scores)
-
-for batch in blazeseq.FastqReader("reads.fastq").batches_with_size(4096):
-    print(batch.num_records(), batch.get_record(0).id)
+for record in blazeseq.reader(sys.argv[1]):
+    print(record.id, len(record))
 ```
+
+## Count with bounded batches
+
+Save as `batches.py` and pass the same input. A second pass requires a fresh reader.
+
+<!-- example: batches.py -->
+```python
+"""Count reads in batches of at most 4096 records."""
+
+import sys
+
+import blazeseq
+
+reader = blazeseq.FastqReader(sys.argv[1])
+print(sum(batch.num_records() for batch in reader.batches_with_size(4096)))
+```
+
+## Behavior
 
 Use `reader(path, quality_schema="generic", threads=1)` for the default buffer limits. The old `parser` and `create_parser` names are removed. A reader advances one stream. Use `.records`, `.batches` (100 records by default), or call `next_record()` and `next_batch(size)` directly. Only clean EOF raises `StopIteration`. Malformed input propagates an exception.
 

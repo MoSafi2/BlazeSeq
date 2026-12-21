@@ -213,16 +213,20 @@ struct Gff3AttributeView[O: ImmOrigin](Copyable, Movable):
     var ctx: ParseContext
 
     def items(self) -> AttributeItems[Self.O, False]:
+        """Traverse the attribute pairs. Use next_item() for checked iteration."""
         return {self.raw, self.ctx, 0}
 
     def get_all(self, var key: String) -> AttributeValues[Self.O, False]:
+        """Visit matching attribute values in order. Use next_value() to propagate errors."""
         return {self.items(), key^, self.raw[:0], 1}
 
     def get(self, var key: String) raises ParseError -> Optional[BString]:
+        """Return the first matching value or None. Later attributes may remain unchecked."""
         var values = self.get_all(key^)
         return values.next_value()
 
     def to_owned(self) raises ParseError -> AttributeIndex:
+        """Check the complete attribute column and build an independent index for repeated lookups."""
         return AttributeIndex(self.items())
 
     def _materialize(self) raises ParseError -> Gff3Attributes:

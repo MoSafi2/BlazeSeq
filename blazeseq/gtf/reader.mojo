@@ -33,6 +33,7 @@ struct GtfReader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         max_capacity: Int = MAX_CAPACITY,
         strict_mandatory_attrs: Bool = False,
     ) raises:
+        """Consume the supplied byte source. Supply decompressed bytes for an injected reader."""
         self._rows = type_of(self._rows)(
             reader^, capacity=capacity, max_capacity=max_capacity
         )
@@ -47,6 +48,7 @@ struct GtfReader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         max_capacity: Int = MAX_CAPACITY,
         strict_mandatory_attrs: Bool = False,
     ) raises:
+        """Open a file and detect gzip from its contents. Opening can fail before the first read."""
         self = type_of(self)(
             GzipReader[FileReader](path, threads=threads),
             capacity=capacity,
@@ -55,6 +57,7 @@ struct GtfReader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         )
 
     def has_more(self) -> Bool:
+        """Check for remaining input. Use a checked read to distinguish clean EOF from failure."""
         return self._rows.has_more()
 
     def next_view(
@@ -62,6 +65,11 @@ struct GtfReader[R: Reader = GzipReader[FileReader], strict: Bool = False](
     ) raises ParseError -> Optional[
         GtfView[type_of(self._rows.lines.buffer.view()).origin]
     ]:
+        """Borrow the next row until the reader advances. Return None at clean EOF.
+
+        Raises:
+            ParseError: The input cannot be read or parsed.
+        """
         if case .some(row) = self._rows.next_view():
             if len(row) != 9:
                 self._rows.failed = True
@@ -72,6 +80,11 @@ struct GtfReader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         return None
 
     def next_record(mut self) raises ParseError -> Optional[GtfRecord]:
+        """Return an independent record or None at clean EOF.
+
+        Raises:
+            ParseError: The input cannot be read or parsed.
+        """
         if case .some(row) = self.next_view():
             try:
                 return row.to_record()
@@ -81,6 +94,11 @@ struct GtfReader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         return None
 
     def read_into(mut self, mut record: GtfRecord) raises ParseError -> Bool:
+        """Replace the destination on success. Return False at clean EOF.
+
+        Raises:
+            ParseError: The input cannot be read or parsed.
+        """
         if case .some(row) = self.next_view():
             try:
                 row.replace(record)
@@ -91,9 +109,13 @@ struct GtfReader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         return False
 
     def views(mut self) -> _GtfViews[Self.R, Self.strict, origin_of(self)]:
+        """Iterate borrowed rows. A fetch error prints a diagnostic and stops iteration.
+        """
         return _GtfViews(Pointer(to=self))
 
     def records(mut self) -> _GtfRecords[Self.R, Self.strict, origin_of(self)]:
+        """Iterate owned records. Use next_record() to propagate errors.
+        """
         return _GtfRecords(Pointer(to=self))
 
 

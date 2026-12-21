@@ -48,6 +48,8 @@ Check the exit status before using the output.
 
 ## GPU transfer
 
+Compute [per-read GC content](gc_content.mojo) from raw sequences on a GPU. Run `python3 docs/check_examples.py --gpu` to check the results on two small inputs.
+
 Upload packed sequences and logical endpoints using the [device batch example](device_batches.mojo). The example requires a compatible GPU and uppercase ACGTN input.
 
 ```bash
@@ -62,3 +64,18 @@ pixi run mojo run -I . examples/nw_gpu/main.mojo tests/test_data/fastq_parser/ex
 ```
 
 Use `pixi run check-gpu` to cross-compile both examples without a GPU.
+
+## Other formats and workflows
+
+Run [checked_readers.mojo](checked_readers.mojo) without arguments for FASTQ, BED, FAI, GFF3, GTF and FASTA examples using in-memory inputs.
+
+```bash
+pixi run mojo run -I . examples/checked_readers.mojo
+pixi run mojo run -I . examples/batches.mojo "$sample"
+pixi run mojo run -I . examples/paired.mojo "$sample" "$sample"
+pixi run mojo run -I . examples/filter_fastq.mojo "$sample" kept.fastq.gz
+```
+
+The pair example uses the same fixture twice to demonstrate matching counts. Use separate mate paths for real data. The filter keeps reads of at least 20 bases and requires a new output path.
+
+With a matching [Python wheel](../python/README.md), pass a FASTQ path to [read_fastq.py](read_fastq.py) or [batches.py](batches.py).

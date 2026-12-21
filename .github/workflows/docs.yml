@@ -2,50 +2,115 @@ name: Build and deploy docs
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
+  release:
+    types: [published]
   workflow_dispatch:
+    inputs:
+      restore_run:
+        description: Optional successful docs workflow run ID to restore
+        required: false
+        type: string
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
+  actions: read
 
 concurrency:
-  group: "pages"
+  group: pages
   cancel-in-progress: false
 
 jobs:
   build:
+    if: github.event_name == 'release' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Setup Pages
-        id: pages
-        uses: actions/configure-pages@v5
+      - name: Resolve release and main commits
+        if: "!inputs.restore_run"
+        id: versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" |
+            python3 docs/versions.py resolve >> "$GITHUB_OUTPUT"
 
-      - name: Install pixi
-        uses: prefix-dev/setup-pixi@v0.9.4
+      - uses: prefix-dev/setup-pixi@v0.9.4
+        if: "!inputs.restore_run"
         with:
           cache: true
 
-      - name: Build docs
-        run: pixi run -e docs docs
+      - name: Build Stable and Development independently
+        if: "!inputs.restore_run"
+        env:
+          STABLE: ${{ steps.versions.outputs.stable }}
+          RELEASE: ${{ steps.versions.outputs.release }}
+          DEVELOPMENT: ${{ steps.versions.outputs.development }}
+        run: |
+          set -euo pipefail
+          options=()
+          if [[ "$STABLE" == "$DEVELOPMENT" ]]; then
+            stable_dir="$PWD"
+          else
+            stable_dir="$RUNNER_TEMP/stable"
+            git worktree add --detach "$stable_dir" "$STABLE"
+            if [[ ! -f "$stable_dir/docs/build.py" ]]; then
+              # Support a release cut just before this handbook landed.
+              options+=(--baseline)
+              git archive HEAD docs modo.yaml examples assets README.md CONTRIBUTING.md python/README.md |
+                tar -x -C "$stable_dir"
+            fi
+          fi
+          (cd "$stable_dir" && DOCS_REV="$STABLE" DOCS_RELEASE="$RELEASE" DOCS_BASE=/BlazeSeq pixi run -e docs python docs/build.py "${options[@]}")
+          mv "$stable_dir/docs/site/dist" bundle
+          DOCS_REV="$DEVELOPMENT" DOCS_BASE=/BlazeSeq/dev pixi run -e docs docs
+          mv docs/site/dist bundle/dev
+          cp versions.json bundle/
 
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v4
+      - name: Validate restore source
+        if: inputs.restore_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.restore_run }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" |
+            jq -e '.path == ".github/workflows/docs.yml" and .conclusion == "success" and (.event == "release" or .head_branch == "main")'
+
+      - uses: actions/download-artifact@v4
+        if: inputs.restore_run
         with:
-          path: docs/site/dist
+          name: handbook
+          path: bundle
+          run-id: ${{ inputs.restore_run }}
+          github-token: ${{ github.token }}
+
+      - run: python3 docs/versions.py bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: handbook
+          path: bundle
+          retention-days: 30
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: bundle
 
   deploy:
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
-    needs: build
     steps:
-      - name: Deploy to GitHub Pages
+      - name: Deploy both versions
         id: deployment
         uses: actions/deploy-pages@v4

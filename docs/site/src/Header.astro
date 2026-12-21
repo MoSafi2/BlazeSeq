@@ -1,0 +1,55 @@
+---
+import Search from 'virtual:starlight/components/Search';
+import SocialIcons from 'virtual:starlight/components/SocialIcons';
+import ThemeSelect from 'virtual:starlight/components/ThemeSelect';
+import flame from '../../../assets/blazeseq.svg';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '') + '/';
+const dev = base.endsWith('/dev/');
+const other = dev ? base.slice(0, -4) : base + 'dev/';
+const revision = process.env.DOCS_REV || 'local';
+const release = process.env.DOCS_RELEASE;
+---
+<div class="bookbar">
+  <a class="brand" href={base}><img src={flame.src} width="29" height="36" alt="" />BlazeSeq</a>
+  <nav aria-label="Handbook">
+    <a href={base+'overview/'}>Getting started</a>
+    <a href={base+'api/'}>API reference</a>
+  </nav>
+  <Search />
+  <details class="versions">
+    <summary>{dev ? 'Development' : 'Stable'}{!release && !dev && <small> · Preview</small>}</summary>
+    <div>
+      <strong>{release || (dev ? 'Development' : 'Upcoming release preview')}</strong>
+      <code>{revision.slice(0, 10)}</code>
+      {!release && <p>Installed releases may have different APIs.</p>}
+      <a data-switch href={other} data-path={Astro.url.pathname.slice(base.length)}>
+        {dev ? 'Stable' : 'Development'} →
+      </a>
+    </div>
+  </details>
+  <span class="tools"><SocialIcons /><ThemeSelect /></span>
+</div>
+<script>
+  const link = document.querySelector<HTMLAnchorElement>('[data-switch]');
+  if (link) {
+    const target = new URL(link.dataset.path || '', link.href);
+    const menu = link.closest('details')!;
+    menu.addEventListener('toggle', async () => {
+      if (!menu.open) return;
+      try {
+        const response = await fetch(target, {method: 'HEAD'});
+        if (response.ok) {
+          link.href = target.href;
+          return;
+        }
+      } catch {}
+      link.textContent = 'Page unavailable · Open other version home';
+    });
+    document.addEventListener('click', e => {
+      if (!menu.contains(e.target as Node)) menu.open = false;
+    });
+    menu.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { menu.open = false; menu.querySelector('summary')?.focus(); }
+    });
+  }
+</script>

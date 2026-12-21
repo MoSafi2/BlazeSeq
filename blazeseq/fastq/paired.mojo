@@ -10,6 +10,8 @@ from blazeseq.io import Reader, FileReader, GzipReader
 
 @fieldwise_init
 struct PairError(Copyable, Writable):
+    """Identify an input failure, unequal mate counts or an incomplete traversal by pair number."""
+
     comptime MISMATCH = 1
     comptime INCOMPLETE = 2
     comptime READ = 3
@@ -27,6 +29,8 @@ struct PairError(Copyable, Writable):
 struct PairedFastqReader[
     L: Reader = GzipReader[FileReader], R: Reader = GzipReader[FileReader]
 ](Movable):
+    """Read mates in lockstep. Exhaust the scope to check counts. Names are not compared."""
+
     var _left: FastqReader[Self.L]
     var _right: FastqReader[Self.R]
     var _count: Int
@@ -42,6 +46,7 @@ struct PairedFastqReader[
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = FASTQ_MAX_CAPACITY,
     ) raises:
+        """Consume two byte sources in lockstep. Supply decompressed reads."""
         self._left = FastqReader[Self.L](
             left^, schema, capacity=capacity, max_capacity=max_capacity
         )
@@ -64,6 +69,7 @@ struct PairedFastqReader[
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = FASTQ_MAX_CAPACITY,
     ) raises:
+        """Open two mate streams. The thread budget is shared between the two inputs."""
         _validate_limits(capacity, max_capacity)
         if threads < 0 or threads > 4294967295:
             raise Error("Invalid thread count")
@@ -90,6 +96,7 @@ struct PairedFastqReader[
         )
 
     def check(self) raises PairError:
+        """Rethrow any recorded pair failure without consuming another pair."""
         if self._failure:
             raise self._failure.value().copy()
 
@@ -101,6 +108,7 @@ struct PairedFastqReader[
             FastqView[origin=type_of(self._right.src.reader.view()).origin],
         ]
     ]:
+        """Borrow the next pair. Raise PairError on mismatched counts or an input error."""
         self.check()
         if self._finished:
             return None

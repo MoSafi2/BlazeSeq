@@ -127,9 +127,11 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
     var strict: Bool
 
     def num_fields(self) -> Int:
+        """Count fields, including extra columns."""
         return len(self.row)
 
     def chrom(self) raises ParseError -> StringSpan[origin=Self.O]:
+        """Read the reference name without interpreting coordinate columns."""
         var raw = self.row.get_span(0)
         if not len(raw):
             raise field_error(self.row.ctx, "Missing BED chromosome")
@@ -140,14 +142,17 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
         return StringSpan[origin=Self.O](unsafe_from_utf8=raw)
 
     def chrom_start(self) raises ParseError -> UInt64:
+        """Parse the zero-based inclusive start coordinate."""
         return unsigned[18446744073709551614](
             self.row.get_span(1), self.row.ctx
         )
 
     def chrom_end(self) raises ParseError -> UInt64:
+        """Parse the exclusive end coordinate."""
         return unsigned(self.row.get_span(2), self.row.ctx)
 
     def name(self) -> Optional[StringSpan[origin=Self.O]]:
+        """Access the optional feature name in BED column four."""
         comptime if Self.N >= 4:
             return StringSpan[origin=Self.O](
                 unsafe_from_utf8=self.row.get_span(3)
@@ -156,6 +161,7 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
             return None
 
     def score(self) raises ParseError -> Optional[UInt16]:
+        """Parse the optional score. An invalid number raises a parse error."""
         comptime if Self.N >= 5:
             var value = unsigned(self.row.get_span(4), self.row.ctx)
             if value > 1000:
@@ -165,6 +171,7 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
             return None
 
     def strand(self) raises ParseError -> Optional[Strand]:
+        """Read the optional strand, checking its format-specific symbols."""
         comptime if Self.N >= 6:
             var data = self.row.get_span(5)
             if len(data) == 1:
@@ -179,18 +186,21 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
             return None
 
     def thick_start(self) raises ParseError -> Optional[UInt64]:
+        """Read the optional start of the thick region."""
         comptime if Self.N >= 7:
             return unsigned(self.row.get_span(6), self.row.ctx)
         else:
             return None
 
     def thick_end(self) raises ParseError -> Optional[UInt64]:
+        """Read the optional exclusive end of the thick region."""
         comptime if Self.N >= 8:
             return unsigned(self.row.get_span(7), self.row.ctx)
         else:
             return None
 
     def item_rgb(self) raises ParseError -> Optional[ItemRgb]:
+        """Read the optional display color in BED column nine."""
         comptime if Self.N >= 9:
             var rgb = self.row.get_span(8)
             if len(rgb) == 1 and rgb[0] == 48:
@@ -209,6 +219,7 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
             return None
 
     def block_count(self) raises ParseError -> Optional[Int]:
+        """Read the block count for BED12. Narrower standard widths have no blocks."""
         comptime if Self.N == 12:
             var count = Int(
                 unsigned[9223372036854775807](
@@ -224,6 +235,7 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
     def blocks(
         self,
     ) raises ParseError -> Tuple[List[UInt64], List[UInt64]] where Self.N == 12:
+        """Parse BED12 sizes and relative starts, checking their count, order and bounds."""
         var n = self.block_count().value()
         var sizes = _list(self.row.get_span(10), self.row.ctx)
         var starts = _list(self.row.get_span(11), self.row.ctx)
@@ -252,6 +264,7 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
         return (sizes^, starts^)
 
     def extra(self, i: Int) -> Optional[Span[Byte, Self.O]]:
+        """Borrow a field by zero-based index after the selected standard columns, or return None."""
         if i < 0 or i >= len(self.row) - Self.N:
             return None
         return self.row.get(Self.N + i)
@@ -264,16 +277,20 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
         return lo, hi
 
     def start_position(self) raises ParseError -> Position:
+        """Convert the start to a one-based position."""
         return Position(self.chrom_start() + 1, True)
 
     def end_position(self) raises ParseError -> Optional[Position]:
+        """Convert the endpoint to a one-based position."""
         return position_try_from(self.chrom_end())
 
     def interval(self) raises ParseError -> Optional[Interval]:
+        """Build a closed interval from the endpoints. BED empty spans have no closed extent."""
         var (lo, hi) = self._bounds()
         return interval_try_from_start_end(lo + 1, hi)
 
     def thick_interval(self) raises ParseError -> Optional[Interval]:
+        """Return the closed extent of the thick region when present and nonempty."""
         var start = self.thick_start()
         var end = self.thick_end()
         if not start or not end or start.value() >= end.value():
@@ -281,6 +298,7 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
         return interval_try_from_start_end(start.value() + 1, end.value())
 
     def validate(self) raises ParseError:
+        """Check all standard fields and their relationships without retaining an owned record."""
         _ = self.chrom()
         var (lo, hi) = self._bounds()
         _ = self.score()
@@ -297,6 +315,7 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
                 raise field_error(self.row.ctx, "Invalid BED thick interval")
 
     def replace(self, mut record: BedRecord) raises ParseError:
+        """Update existing record storage from this row. Finish using old borrows first."""
         _ = self.chrom()
         var (lo, hi) = self._bounds()
         var score = self.score()
@@ -335,6 +354,7 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
             record.OtherFields = None
 
     def to_record(self) raises ParseError -> BedRecord:
+        """Materialize an independent record before advancing the reader."""
         comptime if Self.N == 3:
             if len(self.row) == 3:
                 _ = self.chrom()
@@ -414,12 +434,14 @@ struct BedRecord(Copyable, Movable, Writable):
         )
 
     def standard_fields(self) -> Int:
+        """Return the number of columns interpreted as standard BED fields."""
         if self.OtherFields:
             return self.NumFields - len(self.OtherFields.value())
         return self.NumFields
 
     @inline(.always)
     def chrom(ref[_] self) -> String:
+        """Read the reference name without interpreting coordinate columns."""
         return self.Chrom.to_string()
 
     def start_position(self) -> Position:
@@ -467,22 +489,26 @@ struct BedRecord(Copyable, Movable, Writable):
 
     @inline(.always)
     def name(ref[_] self) -> Optional[String]:
+        """Access the optional feature name in BED column four."""
         if not self.Name:
             return None
         return self.Name.value().to_string()
 
     @inline(.always)
     def item_rgb(ref self) -> Optional[ItemRgb]:
+        """Read the optional display color in BED column nine."""
         if not self.ItemRgb:
             return None
         return Optional(self.ItemRgb.value().copy())
 
     def block_sizes(ref self) -> Optional[List[UInt64]]:
+        """Access BED12 block lengths in bases."""
         if self.BlockSizes:
             return Optional(self.BlockSizes.value().copy())
         return None
 
     def block_starts(ref self) -> Optional[List[UInt64]]:
+        """Access BED12 block starts relative to the feature start."""
         if self.BlockStarts:
             return Optional(self.BlockStarts.value().copy())
         return None

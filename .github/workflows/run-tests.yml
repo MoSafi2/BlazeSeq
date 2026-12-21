@@ -22,8 +22,11 @@ jobs:
       with:
         cache: true
 
-    - name: Build docs
-      run: pixi run -e docs docs
+    - name: Check documentation and runnable examples
+      run: pixi run -e docs docs-check
+
+    - name: Test documentation checks and version selection
+      run: python3 docs/test_handbook.py
 
     - name: Precompile core (CPU runner)
       run: pixi run build

@@ -50,6 +50,7 @@ struct FastqReader[
         max_capacity: Int = FASTQ_MAX_CAPACITY,
         batch_size: Int = DEFAULT_BATCH_SIZE,
     ) raises:
+        """Consume the supplied byte source. Supply decompressed bytes for an injected reader."""
         _validate_limits(capacity, max_capacity, batch_size)
         self.src = BufferedSource[Self.R](reader^, capacity, max_capacity)
         self.quality_schema = _parse_schema(schema)
@@ -69,6 +70,7 @@ struct FastqReader[
         max_capacity: Int = FASTQ_MAX_CAPACITY,
         batch_size: Int = DEFAULT_BATCH_SIZE,
     ) raises:
+        """Open a file and detect gzip from its contents. Opening can fail before the first read."""
         _validate_limits(capacity, max_capacity, batch_size)
         self = type_of(self)(
             GzipReader[FileReader](path, threads=threads),
@@ -116,6 +118,11 @@ struct FastqReader[
     ) raises ParseError -> Optional[
         FastqView[origin=type_of(self.src.reader.view()).origin]
     ]:
+        """Borrow the next row until the reader advances. Return None at clean EOF.
+
+        Raises:
+            ParseError: The input cannot be read or parsed.
+        """
         if case .some(offsets) = self.src.scan():
             var pos = self.src.reader.stream_position()
             var data = self.src.reader.take(offsets.record_end + 1)
@@ -145,11 +152,21 @@ struct FastqReader[
         return None
 
     def next_record(mut self) raises ParseError -> Optional[FastqRecord]:
+        """Return an independent record or None at clean EOF.
+
+        Raises:
+            ParseError: The input cannot be read or parsed.
+        """
         if case .some(row) = self.next_view():
             return FastqRecord(row)
         return None
 
     def read_into(mut self, mut record: FastqRecord) raises ParseError -> Bool:
+        """Replace the destination on success. Return False at clean EOF.
+
+        Raises:
+            ParseError: The input cannot be read or parsed.
+        """
         if case .some(row) = self.next_view():
             record.replace(row)
             return True
@@ -181,6 +198,11 @@ struct FastqReader[
     def next_batch(
         mut self, max_records: Optional[Int] = None
     ) raises ParseError -> Optional[FastqBatch]:
+        """Read up to a positive record limit. Return a short final batch or None at EOF.
+
+        Raises:
+            ParseError: The input cannot be read or parsed.
+        """
         var batch: FastqBatch
         try:
             # Keep large requests geometric and avoid reserving 4096 rows for tiny batches.
@@ -197,6 +219,8 @@ struct FastqReader[
     ) -> _Batches[
         Self.R, Self.check_ascii, Self.check_quality, origin_of(self)
     ]:
+        """Iterate owned batches. Use next_batch() to propagate errors.
+        """
         return _Batches(self.views(), max_records)
 
     def records(
@@ -204,11 +228,15 @@ struct FastqReader[
     ) -> _Records[
         Self.R, Self.check_ascii, Self.check_quality, origin_of(self)
     ]:
+        """Iterate owned records. Use next_record() to propagate errors.
+        """
         return _Records(self.views())
 
     def views(
         mut self,
     ) -> _Views[Self.R, Self.check_ascii, Self.check_quality, origin_of(self)]:
+        """Iterate borrowed rows. A fetch error prints a diagnostic and stops iteration.
+        """
         return _Views(Pointer(to=self))
 
 

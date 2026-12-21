@@ -1,0 +1,55 @@
+/* Shared handbook palette and typography. */
+:root {
+  --sl-color-accent-low: #123d40;
+  --sl-color-accent: #45bdb6;
+  --sl-color-accent-high: #89e0d5;
+  --sl-color-bg: #101927;
+  --sl-color-bg-nav: var(--sl-color-bg);
+  --sl-color-bg-sidebar: var(--sl-color-bg);
+  --sl-sidebar-width: 17rem;
+  --sl-content-width: 50rem;
+  --sl-font: system-ui, sans-serif;
+  --book-serif: Georgia, 'Times New Roman', serif;
+  --book-line: #354456;
+  --book-wash: #192638;
+}
+:root[data-theme='light'] {
+  --sl-color-white: #101933;
+  --sl-color-text: #283447;
+  --sl-color-accent-low: #d7f0ee;
+  --sl-color-accent: #066e70;
+  --sl-color-accent-high: #005e61;
+  --sl-color-bg: white;
+  --sl-color-bg-nav: white;
+  --sl-color-bg-sidebar: white;
+  --book-line: #ccd6df;
+  --book-wash: #edf4f8;
+}
+body { line-height: 1.65; }
+header.header, .sidebar-pane, .content-panel { border-color: var(--book-line); }
+.bookbar, .bookbar nav, .brand, .tools {display:flex; align-items:center; gap:1.35rem}
+.bookbar {height:100%; color:var(--sl-color-white); justify-content:space-between}
+.bookbar a {color:inherit; text-decoration:none;}
+.bookbar a:hover {color:var(--sl-color-text-accent); text-decoration:underline}
+.brand {font:700 2rem var(--book-serif); letter-spacing:-.04em; gap:.45rem}
+.bookbar nav {font-weight:550; white-space:nowrap; margin-right:auto}
+.versions {position:relative; font-size:.92rem}
+.versions summary {cursor:pointer; white-space:nowrap; font-weight:600}
+.versions div {position:absolute; right:0; top:2rem; background:var(--sl-color-bg);
+  border:1px solid var(--book-line); padding:1rem; width:15rem; display:grid; gap:.5rem}
+.versions a {color:var(--sl-color-text-accent)}
+.sidebar-content a[aria-current=page] {background:var(--sl-color-accent-low); color:var(--sl-color-accent-high); border-radius:0}
+.sidebar-content a {padding-block:.32rem}
+h1, .sl-markdown-content :is(h2,h3) {font-family:var(--book-serif);letter-spacing:-.025em;line-height:1.15}
+h1 {font-size:clamp(2rem,3.3vw,3rem); overflow-wrap:anywhere}
+.sl-markdown-content .level-h2 {border-top:1px solid var(--book-line);padding-top:1rem}
+.sl-markdown-content a {text-underline-offset:.18em}
+.sl-markdown-content table {font-size:.94rem}
+.sl-markdown-content th {background:var(--book-wash)}
+.sl-markdown-content :is(th,td) {padding:.6rem}
+.expressive-code {--ec-brdRad:4px;--ec-brdCol:var(--book-line);--ec-frm-edActTabIndTopCol:var(--sl-color-accent)}
+@media(max-width:72rem){.bookbar nav {display:none}}
+@media(max-width:50rem){.bookbar {gap:.6rem;padding-right:2.6rem}.tools{display:none}.brand{font-size:1.45rem}.brand img{width:20px}.versions{font-size:.82rem}.versions small{display:none}}
+@media(max-width:25rem){.brand img{display:none}.brand{font-size:1.18rem}.versions div{right:-2rem}}
+.sl-markdown-content .level-h2 h2 {font-size:clamp(1.45rem,2.2vw,1.9rem)}
+.sl-markdown-content :not(pre) > code {overflow-wrap:anywhere}

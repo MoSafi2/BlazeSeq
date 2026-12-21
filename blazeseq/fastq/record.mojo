@@ -300,6 +300,7 @@ struct FastqRecord(
         self._is_solexa = row._is_solexa
 
     def replace(mut self, row: FastqView):
+        """Copy a borrowed row into this record, reusing available storage."""
         var id = row._id_bytes()
         var sequence = row._sequence_bytes()
         var quality = row._quality_bytes()
@@ -314,6 +315,7 @@ struct FastqRecord(
         self._is_solexa = row._is_solexa
 
     def view(self) -> FastqView[origin=type_of(self._data.span()).origin]:
+        """Borrow fields from the record until it is changed or dropped."""
         var data = self._data.span()
         var row = FastqView(
             data[: self._id_end],
@@ -325,18 +327,23 @@ struct FastqRecord(
         return row
 
     def sequence(self) -> type_of(self.view().sequence()):
+        """Borrow sequence data without line endings."""
         return self.view().sequence()
 
     def quality(self) -> type_of(self.view().quality()):
+        """Borrow the original encoded quality characters."""
         return self.view().quality()
 
     def id(self) -> type_of(self.view().id()):
+        """Borrow the header text without its leading format marker."""
         return self.view().id()
 
     def phred_scores(self) raises -> List[Byte]:
+        """Decode quality scores using the stored schema or the supplied Phred offset."""
         return self.view().phred_scores()
 
     def phred_scores(self, offset: UInt8) raises -> List[Byte]:
+        """Decode quality scores using the stored schema or the supplied Phred offset."""
         return self.view().phred_scores(offset)
 
     def definition(ref self) -> Definition:
@@ -356,6 +363,7 @@ struct FastqRecord(
 
     @inline(.always)
     def byte_len(self) -> Int:
+        """Return the byte count for four-line FASTQ output."""
         return self._data.used + 6
 
     def write[w: Writer](self, mut writer: w):
@@ -365,6 +373,7 @@ struct FastqRecord(
         self.write(writer)
 
     def __len__(self) -> Int:
+        """Count sequence symbols without line endings."""
         return self._seq_end - self._id_end
 
     def __hash__[H: Hasher](self, mut hasher: H):

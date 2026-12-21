@@ -46,6 +46,7 @@ struct PackedDnaView[e: Int, o: ImmOrigin](Sized, TrivialRegisterPassable):
         return self._length
 
     def is_unknown(self, i: Int) -> Bool:
+        """Check whether the packed base at this index represents N."""
         assert i >= 0 and i < self._length
         comptime if Self.e == Encoding.dna2n:
             var pos = self._start + i

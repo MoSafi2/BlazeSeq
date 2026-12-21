@@ -16,6 +16,7 @@ struct FaiView[O: ImmOrigin](Copyable, Movable):
     var strict: Bool
 
     def name(self) raises ParseError -> StringSpan[origin=Self.O]:
+        """Read the indexed sequence name."""
         var raw = self.row.get_span(0)
         if not len(raw):
             raise field_error(self.row.ctx, "Missing FAI name")
@@ -32,18 +33,23 @@ struct FaiView[O: ImmOrigin](Copyable, Movable):
         )
 
     def length(self) raises ParseError -> Int64:
+        """Return the indexed sequence length in bases."""
         return self._number(1)
 
     def offset(self) raises ParseError -> Int64:
+        """Return the byte position of the first base."""
         return self._number(2)
 
     def line_bases(self) raises ParseError -> Int64:
+        """Return the number of bases per complete sequence line."""
         return self._number(3)
 
     def line_width(self) raises ParseError -> Int64:
+        """Return the byte width of a complete line, including its line ending."""
         return self._number(4)
 
     def qual_offset(self) raises ParseError -> Optional[Int64]:
+        """Return the quality byte offset for a six-column index or None for FASTA."""
         if len(self.row) == 6:
             return self._number(5)
         return None
@@ -64,9 +70,11 @@ struct FaiView[O: ImmOrigin](Copyable, Movable):
         return n, self.offset(), bases, width, self.qual_offset()
 
     def validate(self) raises ParseError:
+        """Check all standard fields and their relationships without retaining an owned record."""
         _ = self._values()
 
     def replace(self, mut record: FaiRecord) raises ParseError:
+        """Update existing record storage from this row. Finish using old borrows first."""
         var (n, offset, bases, width, qual) = self._values()
         record.Name.clear()
         record.Name.extend(self.row.get_span(0))
@@ -77,6 +85,7 @@ struct FaiView[O: ImmOrigin](Copyable, Movable):
         record.QualOffset = qual
 
     def to_record(self) raises ParseError -> FaiRecord:
+        """Materialize an independent record before advancing the reader."""
         var (n, offset, bases, width, qual) = self._values()
         return FaiRecord(
             BString(self.row.get_span(0)), n, offset, bases, width, qual
@@ -109,26 +118,32 @@ struct FaiRecord(Copyable, Movable, Sized, Writable):
 
     @inline(.always)
     def name(ref[_] self) -> String:
+        """Read the indexed sequence name."""
         return self.Name.to_string()
 
     @inline(.always)
     def length(self) -> Int64:
+        """Return the indexed sequence length in bases."""
         return self.Length
 
     @inline(.always)
     def offset(self) -> Int64:
+        """Return the byte position of the first base."""
         return self.Offset
 
     @inline(.always)
     def line_bases(self) -> Int64:
+        """Return the number of bases per complete sequence line."""
         return self.LineBases
 
     @inline(.always)
     def line_width(self) -> Int64:
+        """Return the byte width of a complete line, including its line ending."""
         return self.LineWidth
 
     @inline(.always)
     def qual_offset(self) -> Optional[Int64]:
+        """Return the quality byte offset for a six-column index or None for FASTA."""
         return self.QualOffset
 
     @inline(.always)

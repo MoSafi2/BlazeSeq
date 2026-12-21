@@ -66,6 +66,7 @@ struct BedReader[
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
     ) raises:
+        """Consume the supplied byte source. Supply decompressed bytes for an injected reader."""
         self._rows = type_of(self._rows)(
             reader^, capacity=capacity, max_capacity=max_capacity
         )
@@ -86,6 +87,7 @@ struct BedReader[
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
     ) raises:
+        """Open a file and detect gzip from its contents. Opening can fail before the first read."""
         self = type_of(self)(
             GzipReader[FileReader](path, threads=threads),
             capacity=capacity,
@@ -93,6 +95,7 @@ struct BedReader[
         )
 
     def has_more(self) -> Bool:
+        """Check for remaining input. Use a checked read to distinguish clean EOF from failure."""
         return self._rows.has_more()
 
     def next_view(
@@ -102,6 +105,11 @@ struct BedReader[
             type_of(self._rows.lines.buffer.view()).origin, Self.standard_fields
         ]
     ]:
+        """Borrow the next row until the reader advances. Return None at clean EOF.
+
+        Raises:
+            ParseError: The input cannot be read or parsed.
+        """
         if case .some(row) = self._rows.next_view():
             if len(row) < Self.standard_fields:
                 self._rows.failed = True
@@ -113,6 +121,11 @@ struct BedReader[
         return None
 
     def next_record(mut self) raises ParseError -> Optional[BedRecord]:
+        """Return an independent record or None at clean EOF.
+
+        Raises:
+            ParseError: The input cannot be read or parsed.
+        """
         if case .some(row) = self.next_view():
             try:
                 return row.to_record()
@@ -122,6 +135,11 @@ struct BedReader[
         return None
 
     def read_into(mut self, mut record: BedRecord) raises ParseError -> Bool:
+        """Replace the destination on success. Return False at clean EOF.
+
+        Raises:
+            ParseError: The input cannot be read or parsed.
+        """
         if case .some(row) = self.next_view():
             try:
                 row.replace(record)
@@ -140,6 +158,8 @@ struct BedReader[
         Self.strict,
         origin_of(self),
     ]:
+        """Iterate borrowed rows. A fetch error prints a diagnostic and stops iteration.
+        """
         return _BedViews(Pointer(to=self))
 
     def records(
@@ -151,6 +171,8 @@ struct BedReader[
         Self.strict,
         origin_of(self),
     ]:
+        """Iterate owned records. Use next_record() to propagate errors.
+        """
         return _BedRecords(Pointer(to=self))
 
 

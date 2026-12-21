@@ -1,0 +1,290 @@
+---
+import '@fontsource-variable/source-serif-4/standard.css';
+import '@fontsource-variable/source-sans-3';
+import { Code } from 'astro:components';
+import { readFileSync } from 'node:fs';
+import flame from '../../../../assets/blazeseq.svg';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '') + '/';
+const repo = 'https://github.com/MoSafi2/BlazeSeq';
+const revision = process.env.DOCS_REV || 'main';
+const codeThemes = { light: 'github-light-high-contrast', dark: 'github-dark-high-contrast' } as const;
+const formats = [
+  ['FASTQ', 'Sequencing reads', 'Read, write, pairs, batches and GPU transfers'],
+  ['FASTA', 'Sequences', 'Read, write and stream in chunks'],
+  ['FAI', 'Sequence indexes', 'Read and write index entries'],
+  ['BED', 'Genomic intervals', 'Read and write BED3–9 and BED12'],
+  ['GFF3', 'Genome annotations', 'Read, write and query attributes'],
+  ['GTF', 'Genome annotations', 'Read, write and query attributes'],
+];
+const features = [
+  ['Unified reader API', 'Work with borrowed views, owned records and batches through a consistent API.', 'reading/'],
+  ['High-throughput parsing', 'SIMD-accelerated scanning, reusable buffers and parallel gzip decompression.', 'reading/#gzip-input'],
+  ['GPU support', 'Transfer selected FASTQ fields to the GPU for custom Mojo kernels.', 'device-batches/'],
+];
+const examples = [
+  ['Views', 'checked_fastq.mojo', 'Inspect each read before advancing the reader.'],
+  ['Records', 'keep_read.mojo', 'Keep the first read while inspecting the next one.'],
+  ['Batches', 'batch_sizes.mojo', 'Count reads and bases in batches of up to two reads.'],
+  ['GPU', 'device_batches.mojo', 'Transfer packed sequences and read boundaries to the GPU.'],
+].map(([label, file, caption]) => {
+  const source = readFileSync(new URL('../../../../examples/' + file, import.meta.url), 'utf8').trim();
+  // Show just the reader operations. The full program accepts a path on the command line.
+  const body = source.match(/^([ ]+)var (reader|reads) = FastqReader\(String\(args\[1\]\)\)[^]*$/m);
+  if (!body) throw new Error('Missing FASTQ reader in ' + file);
+  const operations = body[0].split('\n').slice(0, label === 'GPU' ? 2 : undefined)
+    .map(line => line.slice(body[1].length)).join('\n').replace('String(args[1])', '"reads.fastq.gz"');
+  const excerpt = label === 'GPU'
+    ? 'with DeviceContext() as ctx:\n' + operations.replace(/^/gm, '    ')
+    : 'from blazeseq import FastqReader\n\n' + operations;
+  return { label, file, caption, source, excerpt };
+});
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Read and write sequence and annotation files in Mojo. Work with borrowed views, owned records, FASTQ batches and GPU transfers." />
+  <meta name="revision" content={revision} />
+  <link rel="icon" href={base+'favicon.svg'} />
+  <title>BlazeSeq · High-performance bioinformatics I/O for Mojo</title>
+</head>
+<body>
+  <header>
+    <a class="brand" href={base}><img src={flame.src} alt="" />BlazeSeq</a>
+    <nav aria-label="Main">
+      <a href={base+'overview/'}><span class="long">Documentation</span><span class="short">Docs</span></a>
+      <a href={base+'api/'}>API reference</a>
+    </nav>
+    <a class="github" href={repo}>GitHub ↗</a>
+  </header>
+  <main>
+    <section class="intro" id="quick-start">
+      <div>
+        <h1>High-performance <br/>bioinformatics <br/>I/O for Mojo</h1>
+        <p>Read and write sequence and annotation files through a unified Mojo API.</p>
+        <div class="actions">
+          <a class="primary" href={base+'overview/#quick-start'}>Quick start →</a>
+          <a href={base+'api/'}>API reference →</a>
+        </div>
+      </div>
+      <div class="demo">
+        <div class="strip">
+          <div role="tablist" aria-label="FASTQ examples">
+            {examples.map(({label}, i) =>
+              <button role="tab" id={'tab-'+label} aria-controls={'example-'+label}
+                aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}>{label}</button>)}
+          </div>
+          <span>FASTQ</span>
+        </div>
+        {examples.map(({label, caption, file, source, excerpt}, i) => (
+          <div role="tabpanel" id={'example-'+label} aria-labelledby={'tab-'+label} hidden={i !== 0}>
+            <div class="snippet">
+              <Code code={excerpt} lang="mojo" themes={codeThemes} />
+            </div>
+            <p>{caption}</p>
+            <button class="open">Full example →</button>
+            <dialog aria-label={file}>
+              <div class="bar"><strong>{file}</strong><button class="copy">Copy code</button>
+                <form method="dialog"><button>Close</button></form></div>
+              <Code code={source} lang="mojo" themes={codeThemes} />
+              <p>Save as <code>{file}</code> and run with <a href={base+'reads.fastq'}>reads.fastq</a> in your <a href={base+'overview/#quick-start'}>Pixi project</a>{label==='GPU' && ' on a machine with a compatible GPU'}.</p>
+              <code>pixi run mojo run {file} reads.fastq</code>
+            </dialog>
+          </div>
+        ))}
+      </div>
+    </section>
+    <section id="file-formats">
+      <h2>Supported formats</h2>
+      <table>
+        <thead><tr><th>Format</th><th>Data</th><th>Capabilities</th></tr></thead>
+        <tbody>
+          {formats.map(([name, data, detail]) =>
+            <tr><th scope="row"><a href={base+'formats/#'+name.toLowerCase()}>{name}</a></th>
+              <td>{data}</td><td>{detail}</td></tr>)}
+        </tbody>
+      </table>
+    </section>
+    <section>
+      <h2>Main features</h2>
+      <div class="features">
+        {features.map(([heading, description, path]) =>
+          <div><h3><a href={base+path}>{heading}</a></h3><p>{description}</p></div>)}
+      </div>
+    </section>
+  </main>
+  <footer>
+    <a class="brand" href={base}><img src={flame.src} alt="" />BlazeSeq</a>
+    <a href={repo}>GitHub</a>
+    <a href={repo+'/blob/'+revision+'/CHANGELOG.md'}>Changelog</a>
+    <a href={repo+'/blob/'+revision+'/LICENSE'}>MIT License</a>
+  </footer>
+</body>
+</html>
+
+<script>
+  const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[role=tab]'));
+  function select(index: number) {
+    tabs.forEach((tab, i) => {
+      tab.setAttribute('aria-selected', String(i === index));
+      tab.tabIndex = i === index ? 0 : -1;
+      document.getElementById(tab.getAttribute('aria-controls')!)!.hidden = i !== index;
+    });
+    tabs[index].focus();
+  }
+  tabs.forEach((tab, i) => {
+    tab.addEventListener('click', () => select(i));
+    tab.addEventListener('keydown', event => {
+      const n = tabs.length;
+      const keys: Record<string, number> = {
+        ArrowLeft: (i+n-1)%n, ArrowRight: (i+1)%n, Home: 0, End: n-1,
+      };
+      if (event.key in keys) {
+        event.preventDefault();
+        select(keys[event.key]);
+      }
+    });
+  });
+  for (const panel of document.querySelectorAll('[role=tabpanel]')) {
+    const dialog = panel.querySelector('dialog')!;
+    const copy = dialog.querySelector('button.copy')!;
+    panel.querySelector('.open')!.addEventListener('click', () => {
+      copy.textContent = 'Copy code';
+      dialog.showModal();
+    });
+    copy.addEventListener('click', async () => {
+      const code = dialog.querySelector('pre')!;
+      try {
+        await navigator.clipboard.writeText(code.textContent!);
+        copy.textContent = 'Copied';
+      } catch {
+        window.getSelection()?.selectAllChildren(code);
+        copy.textContent = 'Copy selection';
+      }
+    });
+  }
+</script>
+
+<style>
+  * { box-sizing:border-box }
+  html {
+    --ink:#101933; --link:#006b68; --line:#9bacbe; --wash:#edf4f8; --strip:#dce9ef;
+    --display:'Source Serif 4 Variable', Georgia, serif;
+    --body:clamp(1rem, .85rem + .42vw, 1.125rem);
+    --control:clamp(1rem, .875rem + .25vw, 1.0625rem);
+    --code:clamp(.8125rem, .65rem + .42vw, .96875rem);
+    --caption:#40546a;
+    color:var(--ink); background:white;
+    font:100%/1.5 'Source Sans 3 Variable', system-ui, sans-serif;
+    font-synthesis:none;
+    accent-color:var(--link);
+    scrollbar-color:var(--line) transparent;
+  }
+  body { max-width:76rem; margin:auto; padding:0 clamp(1.15rem,4vw,3rem); font-size:var(--body) }
+  h1,h2,h3,p { margin:0 }
+  h1,h2,h3,.brand { font-family:var(--display); font-weight:650; line-height:1.14; letter-spacing:-.024em }
+  h2,h3 { text-wrap:balance }
+  ::selection { background:var(--ink); color:var(--wash) }
+  header,footer,.actions,.strip,.demo { font-size:var(--control) }
+  header a, footer a, .actions a, .open, .bar button { display:inline-flex; align-items:center; min-height:2.75rem }
+  a,button { color:var(--link); text-underline-offset:.18em; font-weight:600 }
+  a:hover,button:hover { text-decoration:underline; text-decoration-thickness:2px }
+  :focus-visible { outline:3px solid #d45e23; outline-offset:3px }
+  button { font:inherit; font-weight:600; padding:0; cursor:pointer; border:0; background:none }
+  header,nav,footer,.brand,.actions,.strip,.bar,[role=tablist] { display:flex; align-items:center; gap:clamp(1rem,3vw,2.4rem) }
+  header,footer { padding:.85rem 0; flex-wrap:wrap }
+  header a,.brand,h3 a { text-decoration:none; color:inherit }
+  nav { padding-left:2rem; position:relative }
+  nav::before { content:""; position:absolute; left:0; height:1.5rem; border-left:1px solid var(--line) }
+  nav .short { display:none }
+  nav a,.github { font-weight:560 }
+  .github,.bar .copy { margin-left:auto }
+  .brand { font-size:1.75rem; font-weight:700; gap:.45rem }
+  .brand img { width:1.35rem; height:auto }
+  footer { border-top:1px solid var(--line); padding-block:1.125rem }
+  footer .brand { margin-right:auto }
+  section { border-top:1px solid var(--line); padding:2.25rem 0 2.75rem }
+  .intro { display:grid; grid-template-columns: 41% minmax(0,1fr); gap:4%; padding:clamp(3rem,5vw,4.7rem) 0 }
+  h1 { font-size:clamp(2.125rem,4.35vw,3.375rem); line-height:1.05; letter-spacing:-.035em }
+  .intro > div:first-child p { margin:1.15rem 0 1.5rem; font-size:clamp(1.125rem,1rem + .42vw,1.375rem); line-height:1.42; max-width:38ch; text-wrap:pretty; color:var(--caption) }
+  .actions { gap:1.35rem; flex-wrap:wrap }
+  .primary { padding:.55rem 1.15rem; color:white; background:#006b68; border-radius:.3rem; text-decoration:none }
+  .primary:hover { background:#005451 }
+  .demo { align-self:center; min-width:0 }
+  .strip { background:var(--strip); border-radius:.42rem .42rem 0 0; justify-content:space-between; padding:0 1.25rem; gap:.4rem }
+  .strip span { font-size:.8125rem; font-weight:650; letter-spacing:.08em; color:var(--caption) }
+  [role=tablist] { gap:clamp(.8rem,2.4vw,2rem) }
+  [role=tab] { color:inherit; padding:.78rem .12rem .58rem; border-bottom:.18rem solid transparent }
+  [aria-selected=true] { color:var(--link); border-color:currentColor }
+  .snippet { border-radius:0 0 .42rem .42rem; background:var(--wash); display:grid; align-items:center; min-height:12.75rem; grid-template-columns:minmax(0,1fr) }
+  .demo :global(pre) { background:transparent!important; margin:0; padding:1.35rem; overflow:auto; line-height:1.65; font-size:var(--code) }
+  .snippet :global(pre) { white-space:pre-wrap; overflow-wrap:anywhere }
+  .snippet :global(.line) { box-sizing:border-box; display:inline-block; max-width:100%; padding-left:2ch; text-indent:-2ch }
+  .demo :global(code) { font-family:ui-monospace,'SFMono-Regular',Consolas,monospace }
+  .demo p { color:var(--caption); margin:.85rem 0 0; text-wrap:balance }
+  .open { text-decoration:underline }
+  dialog { width:min(52rem,94vw); max-height:88dvh; padding:1.35rem; background:var(--wash); color:inherit; border:1px solid var(--line); border-radius:.5rem }
+  dialog::backdrop { background:#06112a80 }
+  .bar { gap:1rem; flex-wrap:wrap; padding-bottom:.65rem; border-bottom:1px solid var(--line) }
+  .demo dialog :global(pre) { font-size:var(--code); line-height:1.6; padding:1rem 0; border-bottom:1px solid var(--line) }
+  dialog > code { font-size:var(--code); overflow-wrap:anywhere }
+  h2 { font-size:clamp(1.75rem,1.35rem + 1vw,2.25rem); margin-bottom:1.25rem }
+  table { width:100%; border-collapse:collapse; text-align:left }
+  td,th { padding:.58rem .75rem; border-bottom:1px solid var(--line) }
+  thead th { font-size:var(--control); font-weight:650; color:var(--caption) }
+  tr > :first-child { padding-left:0 }
+  tbody { font-variant-numeric:tabular-nums }
+  tbody th a { display:inline-block; font-weight:650; min-height:1.5rem }
+  tbody th { width:21% }
+  td:first-of-type { width:33% }
+  .features { display:grid; grid-template-columns:32% 38% 30% }
+  .features > div { padding:0 1.5rem; border-left:1px solid var(--line) }
+  .features > div:first-child { padding-left:0; border:0 }
+  .features > div:last-child { padding-right:0 }
+  h3 { font-size:clamp(1.25rem,1rem + .58vw,1.5rem); margin-bottom:.55rem }
+  h3 a { font-weight:inherit }
+  .features p { text-wrap:pretty; max-width:48ch }
+  @media(max-width:62rem) {
+    header { gap:1rem }
+    nav { padding-left:1rem; gap:1rem }
+    .strip span { display:none }
+    .actions { gap:.8rem }
+    .demo :global(pre) { padding:1rem }
+    .snippet { min-height:11rem }
+  }
+  @media(max-width:52rem) {
+    body { max-width:42rem }
+    nav::before { display:none }
+    nav { order:3; width:100%; padding:0; border:0; justify-content:space-between; flex-wrap:wrap; gap:.5rem }
+    .intro,.features { grid-template-columns:100%; gap:1.6rem }
+    .intro { padding:2rem 0 }
+    h1 { font-size:clamp(1.875rem,9.7vw,3rem) }
+    .intro > div:first-child p { margin:1rem 0 1.3rem }
+    .features > div { padding:0; border:0 }
+    .features p { text-wrap:balance }
+    [role=tablist] { justify-content:space-between; width:100% }
+    .strip { padding:0 .85rem }
+    footer .brand { width:100% }
+  }
+  @media(max-width:35rem) {
+    header { gap:0; padding:.6rem 0 .25rem }
+    nav { font-size:clamp(.875rem,4.1vw,1rem) }
+    .primary { padding-inline:.7rem }
+    nav a:first-child .long { display:none }
+    nav a:first-child .short { display:inline }
+    [role=tablist] { gap:.4rem }
+    section { padding:1.75rem 0 2rem }
+    footer { gap:.15rem 1rem }
+    .demo :global(pre) { padding:.85rem .75rem; letter-spacing:-.02em; white-space:pre-wrap; overflow-wrap:anywhere }
+    th,td { vertical-align:top; padding:.65rem .25rem }
+    tr > :nth-child(2) { display:none }
+    tbody th { width:29% }
+    .brand { font-size:1.55rem }
+  }
+  @media(prefers-color-scheme:dark) {
+    html { background:#101927; --ink:#edf5fc; --caption:#c3d4e5; --link:#89e0d5; --line:#475b72; --strip:#263950; --wash:#192638 }
+    .demo :global(.astro-code span) { color:var(--shiki-dark)!important }
+  }
+</style>

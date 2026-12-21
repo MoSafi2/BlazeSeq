@@ -39,8 +39,8 @@ max = ">=26.8"
 check-borrows = "python scripts/check_borrows.py"
 check-readers = "python scripts/check_readers.py"
 check-writer = "python scripts/check_writer.py"
-check-gpu = "bash -c 'set -euo pipefail; mojo build --Werror -I . --target-accelerator=nvidia:sm_89 examples/nw_gpu/main.mojo -o /tmp/blazeseq-nw-sm89; for file in examples/device_batches.mojo tests/gpu/test_*.mojo; do mojo build --Werror -I . --target-accelerator=nvidia:sm_89 \"$file\" -o /tmp/blazeseq-$(basename \"$file\" .mojo)-sm89; done'"
-test-gpu = "bash -c 'set -euo pipefail; for file in tests/gpu/test_*.mojo; do mojo run --Werror -I . -D ASSERT=all \"$file\"; done'"
+check-gpu = "bash -c 'set -euo pipefail; mojo build --Werror -I . --target-accelerator=nvidia:sm_89 examples/nw_gpu/main.mojo -o /tmp/blazeseq-nw-sm89; for file in examples/device_batches.mojo examples/device_reuse.mojo examples/gc_content.mojo tests/gpu/test_*.mojo; do mojo build --Werror -I . --target-accelerator=nvidia:sm_89 \"$file\" -o /tmp/blazeseq-$(basename \"$file\" .mojo)-sm89; done'"
+test-gpu = "python3 docs/check_examples.py --gpu && bash -c 'set -euo pipefail; for file in tests/gpu/test_*.mojo; do mojo run --Werror -I . -D ASSERT=all \"$file\"; done'"
 build = "mojo precompile --Werror -I . blazeseq -o blazeseq.mojoc"
 test = { cmd = "bash -c 'set -euo pipefail; for file in $(find tests -path tests/gpu -prune -o -name \"test_*.mojo\" -print | sort); do mojo run --Werror -I . -D ASSERT=all \"$file\"; done'" }
 [pypi-dependencies]
@@ -50,8 +50,10 @@ pymodo = ">=0.11.13, <0.12"
 nodejs = ">=26.6.0,<26.7"
 
 [feature.docs.tasks]
-docs = "rm -rf docs/site/src/content/docs/api && modo build && cd docs/site && npm install && node scripts/add-frontmatter.mjs && npm run build"
-docs-serve = "modo build && cd docs/site && npm install && node scripts/add-frontmatter.mjs && npm run dev"
+docs = "python docs/build.py"
+docs-sync = "python docs/verify.py"
+docs-serve = "python docs/build.py --serve"
+docs-check = { cmd = "python docs/check_examples.py", depends-on = ["docs"] }
 
 [feature.benchmark.dependencies]
 hyperfine = ">=1.20.0,<2"

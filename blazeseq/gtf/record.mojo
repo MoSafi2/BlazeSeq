@@ -70,18 +70,23 @@ struct GtfView[O: ImmOrigin](Copyable, Movable):
     var strict: Bool
 
     def seqid(self) -> StringSpan[origin=Self.O]:
+        """Read the reference sequence identifier in column one."""
         return StringSpan[origin=Self.O](unsafe_from_utf8=self.row.get_span(0))
 
     def source(self) -> StringSpan[origin=Self.O]:
+        """Read the annotation source in column two."""
         return StringSpan[origin=Self.O](unsafe_from_utf8=self.row.get_span(1))
 
     def feature_type(self) -> StringSpan[origin=Self.O]:
+        """Return the feature type in column three."""
         return StringSpan[origin=Self.O](unsafe_from_utf8=self.row.get_span(2))
 
     def attributes_span(self) -> Span[Byte, Self.O]:
+        """Borrow the raw ninth column without decoding or indexing it."""
         return self.row.get_span(8)
 
     def attributes(self) -> GtfAttributeView[Self.O]:
+        """Borrow a lazy attribute view. A single lookup may leave later errors unseen."""
         return {self.attributes_span(), self.row.ctx}
 
     def _coord(self, i: Int) raises ParseError -> UInt64:
@@ -91,15 +96,19 @@ struct GtfView[O: ImmOrigin](Copyable, Movable):
         return value
 
     def start(self) raises ParseError -> UInt64:
+        """Read the one-based inclusive start coordinate."""
         return self._coord(3)
 
     def end(self) raises ParseError -> UInt64:
+        """Read the one-based inclusive end coordinate."""
         return self._coord(4)
 
     def score(self) raises ParseError -> Optional[Float64]:
+        """Parse the optional score. An invalid number raises a parse error."""
         return feature_score(self.row.get_span(5), self.row.ctx)
 
     def strand(self) raises ParseError -> Optional[GtfStrand]:
+        """Read the optional strand, checking its format-specific symbols."""
         var data = self.row.get_span(6)
         if len(data) == 1:
             if data[0] == 43:
@@ -112,6 +121,7 @@ struct GtfView[O: ImmOrigin](Copyable, Movable):
         raise field_error(self.row.ctx, "Invalid strand")
 
     def phase(self) raises ParseError -> Optional[Byte]:
+        """Parse the optional coding phase. A present value must be 0, 1 or 2."""
         var data = self.row.get_span(7)
         if len(data) == 1:
             if data[0] == 46:
@@ -121,12 +131,15 @@ struct GtfView[O: ImmOrigin](Copyable, Movable):
         raise field_error(self.row.ctx, "Invalid phase")
 
     def start_position(self) raises ParseError -> Position:
+        """Convert the start to a one-based position."""
         return Position(self.start(), True)
 
     def end_position(self) raises ParseError -> Position:
+        """Convert the endpoint to a one-based position."""
         return Position(self.end(), True)
 
     def interval(self) raises ParseError -> Interval:
+        """Build the one-based closed feature interval."""
         var lo = self.start()
         var hi = self.end()
         if lo > hi:
@@ -153,6 +166,7 @@ struct GtfView[O: ImmOrigin](Copyable, Movable):
         return attrs^
 
     def validate(self) raises ParseError:
+        """Check all standard fields and their relationships without retaining an owned record."""
         _ = self.interval()
         _ = self.score()
         _ = self.strand()
@@ -180,6 +194,7 @@ struct GtfView[O: ImmOrigin](Copyable, Movable):
             raise field_error(self.row.ctx, "transcript_id missing")
 
     def replace(self, mut record: GtfRecord) raises ParseError:
+        """Update existing record storage from this row. Finish using old borrows first."""
         var bounds = self.interval()
         var score = self.score()
         var strand = self.strand()
@@ -199,6 +214,7 @@ struct GtfView[O: ImmOrigin](Copyable, Movable):
         record.Attributes = attrs^
 
     def to_record(self) raises ParseError -> GtfRecord:
+        """Materialize an independent record before advancing the reader."""
         var bounds = self.interval()
         return GtfRecord(
             BString(self.row.get_span(0)),
@@ -242,23 +258,29 @@ struct GtfRecord(Copyable, Movable, Writable):
 
     @inline(.always)
     def seqid(ref self) -> String:
+        """Read the reference sequence identifier in column one."""
         return self.Seqid.to_string()
 
     @inline(.always)
     def source(ref self) -> String:
+        """Read the annotation source in column two."""
         return self.Source.to_string()
 
     @inline(.always)
     def feature_type(ref self) -> String:
+        """Return the feature type in column three."""
         return self.Type.to_string()
 
     def start_position(self) -> Position:
+        """Convert the start to a one-based position."""
         return Position(self.Start, True)
 
     def end_position(self) -> Position:
+        """Convert the endpoint to a one-based position."""
         return Position(self.End, True)
 
     def interval(self) -> Interval:
+        """Build the one-based closed feature interval."""
         return Interval(
             Position(self.Start, True),
             Position(self.End, True),
@@ -266,6 +288,7 @@ struct GtfRecord(Copyable, Movable, Writable):
         )
 
     def get_attribute(ref self, key: String) -> Optional[BString]:
+        """Look up the first stored value for this key, or return None."""
         return self.Attributes.get(key)
 
     def get_all_attributes(ref self, key: String) -> List[BString]:

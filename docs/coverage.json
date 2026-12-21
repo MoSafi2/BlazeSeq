@@ -1,0 +1,756 @@
+{
+  "blazeseq": [
+    "bed",
+    "byte_string",
+    "fai",
+    "fasta",
+    "fastq",
+    "features",
+    "gff",
+    "gtf",
+    "io"
+  ],
+  "blazeseq.CONSTS": [
+    "comptime DEFAULT_CAPACITY",
+    "comptime EOF",
+    "comptime FASTQ_MAX_CAPACITY",
+    "comptime GB",
+    "comptime KB",
+    "comptime MAX_CAPACITY",
+    "comptime MAX_SHIFT",
+    "comptime MB",
+    "comptime U8",
+    "comptime USE_SIMD",
+    "comptime carriage_return",
+    "comptime fasta_header",
+    "comptime new_line",
+    "comptime quality_header",
+    "comptime read_header",
+    "comptime simd_width"
+  ],
+  "blazeseq.bed": [
+    "__init__",
+    "reader"
+  ],
+  "blazeseq.bed.reader": [
+    "struct BedLinePolicy"
+  ],
+  "blazeseq.bed.reader.BedLinePolicy": [
+    "def classify(mut self, line: Span[UInt8], ctx: ParseContext) -> LineAction"
+  ],
+  "blazeseq.bed.record.BedRecord": [
+    "BlockSizes",
+    "BlockStarts",
+    "Chrom",
+    "ChromEnd",
+    "ChromStart",
+    "ItemRgb",
+    "Name",
+    "NumFields",
+    "OtherFields",
+    "Score",
+    "Strand",
+    "ThickEnd",
+    "ThickStart",
+    "def __init__(out self)"
+  ],
+  "blazeseq.bed.record.BedView": [
+    "row",
+    "strict"
+  ],
+  "blazeseq.bed.record.ItemRgb": [
+    "b",
+    "def __init__(r: UInt8, g: UInt8, b: UInt8) -> Self",
+    "def write_to[w: Writer](self, mut writer: w)",
+    "g",
+    "r"
+  ],
+  "blazeseq.bed.record.Strand": [
+    "comptime Minus",
+    "comptime Plus",
+    "comptime Unknown",
+    "def __eq__(self, other: Self) -> Bool",
+    "def __init__(value: Int8) -> Self",
+    "def write_to[w: Writer](self, mut writer: w)",
+    "value"
+  ],
+  "blazeseq.bed.writer.BedWriter": [
+    "def __init__(out self, var writer: W)"
+  ],
+  "blazeseq.byte_string.BString": [
+    "cap",
+    "def __eq__(self, other: Self) -> Bool",
+    "def __getitem__(ref self, slice: Slice) -> Span[UInt8, origin_of(self)]",
+    "def __getitem__[I: Indexer](self, idx: I) -> UInt8",
+    "def __init__(out self, capacity: UInt = UInt(0))",
+    "def __init__(out self, s: Span[UInt8])",
+    "def __init__(out self, s: String)",
+    "def __init__(out self, s: StringSpan)",
+    "def __len__(self) -> Int",
+    "def __setitem__[I: Indexer](mut self, idx: I, val: UInt8)",
+    "def addr[I: Indexer](mut self, i: I) -> Pointer[UInt8, MutUntrackedOrigin]",
+    "def as_span(ref self) -> Span[UInt8, origin_of(self)]",
+    "def clear(mut self)",
+    "def extend(mut self, src: List[UInt8])",
+    "def extend(mut self, src: Self)",
+    "def extend(mut self, src: Span[UInt8])",
+    "def reserve(mut self, cap: UInt32)",
+    "def resize(mut self, size: UInt32)",
+    "def to_string(self) -> String",
+    "def write_to[w: Writer](self, mut writer: w)",
+    "ptr",
+    "size"
+  ],
+  "blazeseq.errors.FastxErrorCode": [
+    "comptime ASCII_INVALID",
+    "comptime BUFFER_AT_MAX",
+    "comptime BUFFER_EXCEEDED",
+    "comptime EOF",
+    "comptime ID_NO_AT",
+    "comptime OK",
+    "comptime OTHER",
+    "comptime QUALITY_OUT_OF_RANGE",
+    "comptime SEP_NO_PLUS",
+    "comptime SEQ_QUAL_LEN_MISMATCH",
+    "comptime UNEXPECTED_EOF",
+    "def __eq__(self, other: Self) -> Bool",
+    "def __init__(value: Int8) -> Self",
+    "def __ne__(self, other: Self) -> Bool",
+    "value"
+  ],
+  "blazeseq.errors.ParseError": [
+    "file_position",
+    "line_number",
+    "message",
+    "record_number",
+    "record_snippet"
+  ],
+  "blazeseq.errors.ValidationError": [
+    "field",
+    "message",
+    "record_number",
+    "record_snippet"
+  ],
+  "blazeseq.fai": [
+    "__init__",
+    "reader",
+    "record"
+  ],
+  "blazeseq.fai.record.FaiRecord": [
+    "Length",
+    "LineBases",
+    "LineWidth",
+    "Name",
+    "Offset",
+    "QualOffset",
+    "def __init__(out self)"
+  ],
+  "blazeseq.fai.record.FaiView": [
+    "row",
+    "strict"
+  ],
+  "blazeseq.fasta": [
+    "__init__",
+    "definition",
+    "reader",
+    "record"
+  ],
+  "blazeseq.fasta.definition.Definition": [
+    "Description",
+    "Id"
+  ],
+  "blazeseq.fasta.reader.FastaReader": [
+    "active",
+    "at_start",
+    "failed",
+    "limit",
+    "lines",
+    "number",
+    "pending_cr",
+    "scratch",
+    "seen"
+  ],
+  "blazeseq.fasta.record.FastaRecord": [
+    "def __eq__(self, other: Self) -> Bool",
+    "def __hash__[H: Hasher](self, mut hasher: H)",
+    "def __init__(out self)",
+    "def __init__(out self, id: Span[UInt8], sequence: Span[UInt8])",
+    "def __init__(out self, var id: BString, var sequence: BString)",
+    "def __ne__(self, other: Self) -> Bool",
+    "def __repr__(self) -> String",
+    "def write_to[w: Writer](self, mut writer: w)"
+  ],
+  "blazeseq.fasta.record.FastaView": [
+    "bases",
+    "header"
+  ],
+  "blazeseq.fastq": [
+    "__init__",
+    "quality_schema",
+    "record",
+    "record_batch",
+    "storage"
+  ],
+  "blazeseq.fastq.device.Both": [
+    "comptime encoding",
+    "comptime has_ids",
+    "comptime has_qual",
+    "comptime has_seq",
+    "def __init__(out self, var columns: _Buffers[Self.encoding], rows: Int, bases: Int, ids: Int, offset: UInt8, is_solexa: Bool)",
+    "ends",
+    "is_solexa",
+    "num_records",
+    "qual_buffer",
+    "quality_offset",
+    "seq_len",
+    "sequence_buffer"
+  ],
+  "blazeseq.fastq.device.Full": [
+    "comptime encoding",
+    "comptime has_ids",
+    "comptime has_qual",
+    "comptime has_seq",
+    "def __init__(out self, var columns: _Buffers[Self.encoding], rows: Int, bases: Int, ids: Int, offset: UInt8, is_solexa: Bool)",
+    "def to_records(self, ctx: DeviceContext) -> List[FastqRecord]",
+    "ends",
+    "id_buffer",
+    "id_ends",
+    "is_solexa",
+    "num_records",
+    "qual_buffer",
+    "quality_offset",
+    "seq_len",
+    "sequence_buffer",
+    "total_id_bytes"
+  ],
+  "blazeseq.fastq.device.Qual": [
+    "comptime encoding",
+    "comptime has_ids",
+    "comptime has_qual",
+    "comptime has_seq",
+    "def __init__(out self, var columns: _Buffers[Int(0)], rows: Int, bases: Int, ids: Int, offset: UInt8, is_solexa: Bool)",
+    "ends",
+    "is_solexa",
+    "num_records",
+    "qual_buffer",
+    "quality_offset",
+    "seq_len"
+  ],
+  "blazeseq.fastq.device.Seq": [
+    "comptime encoding",
+    "comptime has_ids",
+    "comptime has_qual",
+    "comptime has_seq",
+    "def __init__(out self, var columns: _Buffers[Self.encoding], rows: Int, bases: Int, ids: Int, offset: UInt8, is_solexa: Bool)",
+    "ends",
+    "num_records",
+    "seq_len",
+    "sequence_buffer"
+  ],
+  "blazeseq.fastq.device_reader.DeviceBatches": [
+    "def __deinit__(deinit self)",
+    "def __init__(out self, src: Pointer[BufferedSource[R], o], ctx: DeviceContext, limit: Int, rows: Int, schema: QualitySchema, ascii: Bool, quality: Bool)",
+    "def __iter__(var self) -> Self",
+    "def __next__(mut self) -> B"
+  ],
+  "blazeseq.fastq.packed.Encoding": [
+    "comptime dna2",
+    "comptime dna2n",
+    "comptime raw"
+  ],
+  "blazeseq.fastq.packed.PackedDnaView": [
+    "def __getitem__(self, i: Int) -> Byte",
+    "def __init__(words: Span[UInt32, o], length: Int, *, start: Int = Int(0)) -> Self",
+    "def __len__(self) -> Int",
+    "words"
+  ],
+  "blazeseq.fastq.paired.PairError": [
+    "comptime INCOMPLETE",
+    "comptime MISMATCH",
+    "comptime READ",
+    "def write_to(self, mut writer: T)",
+    "detail",
+    "kind",
+    "number",
+    "side"
+  ],
+  "blazeseq.fastq.paired.PairedFastqReader": [
+    "def __enter__(mut self) -> _Pairs[L, R, origin_of(self)]",
+    "def __exit__(self)",
+    "def __exit__[E: Movable](self, error: E) -> Bool"
+  ],
+  "blazeseq.fastq.quality_schema": [
+    "comptime generic_schema",
+    "comptime illumina_1_3_schema",
+    "comptime illumina_1_5_schema",
+    "comptime illumina_1_8_schema",
+    "comptime sanger_schema",
+    "comptime solexa_schema",
+    "struct QualitySchema"
+  ],
+  "blazeseq.fastq.quality_schema.QualitySchema": [
+    "LOWER",
+    "OFFSET",
+    "SCHEMA",
+    "UPPER",
+    "def __init__(name: StringSpan[ImmStaticOrigin], lower: UInt8, upper: UInt8, offset: UInt8) -> Self",
+    "def write_to[w: Writer](self, mut writer: w)",
+    "is_solexa"
+  ],
+  "blazeseq.fastq.reader.FastqReader": [
+    "quality_schema",
+    "src"
+  ],
+  "blazeseq.fastq.record.FastqRecord": [
+    "def __eq__(self, other: Self) -> Bool",
+    "def __hash__[H: Hasher](self, mut hasher: H)",
+    "def __init__(out self)",
+    "def __init__(out self, fast_str: String)",
+    "def __init__(out self, id: Span[UInt8], sequence: Span[UInt8], quality: Span[UInt8], phred_offset: Int8 = Int8(33))",
+    "def __init__(out self, id: String, sequence: String, quality: String, schema: QualitySchema = generic_schema)",
+    "def __init__(out self, row: FastqView)",
+    "def __init__(out self, var id: BString, var sequence: BString, var quality: BString, phred_offset: Int8)",
+    "def __ne__(self, other: Self) -> Bool",
+    "def __repr__(self) -> String",
+    "def write[w: Writer](self, mut writer: w)",
+    "def write_repr_to(self, mut writer: T)",
+    "def write_to[w: Writer](self, mut writer: w)"
+  ],
+  "blazeseq.fastq.record.FastqView": [
+    "def __init__(id: Span[UInt8, origin], sequence: Span[UInt8, origin], quality: Span[UInt8, origin], phred_offset: UInt8 = UInt8(33)) -> Self"
+  ],
+  "blazeseq.fastq.record.Validator": [
+    "check_ascii",
+    "check_quality",
+    "quality_schema"
+  ],
+  "blazeseq.fastq.record_batch": [
+    "comptime DEFAULT_BATCH_SIZE"
+  ],
+  "blazeseq.fastq.record_batch.DeviceFastqBatch": [
+    "ends",
+    "id_buffer",
+    "id_ends",
+    "is_solexa",
+    "num_records",
+    "qual_buffer",
+    "quality_offset",
+    "seq_len",
+    "sequence_buffer",
+    "total_id_bytes"
+  ],
+  "blazeseq.fastq.record_batch.FastqBatch": [
+    "def __init__(out self, *, capacity: Int = Int(4096), avg_id_length: Int = Int(64), avg_read_length: Int = Int(160), quality_offset: UInt8 = UInt8(33))",
+    "def __init__(out self, records: List[FastqRecord])",
+    "def __repr__(self) -> String",
+    "def write_repr_to(self, mut writer: T)",
+    "def write_to(self, mut writer: T)"
+  ],
+  "blazeseq.fastq.record_batch.StagedFastqBatch": [
+    "ends",
+    "id_data",
+    "id_ends",
+    "is_solexa",
+    "num_records",
+    "quality_data",
+    "quality_offset",
+    "sequence_data",
+    "total_id_bytes",
+    "total_seq_bytes"
+  ],
+  "blazeseq.fastq.sources": [
+    "struct BufferedSource[R: Reader]"
+  ],
+  "blazeseq.fastq.sources.BufferedSource": [
+    "def __init__(out self, var reader: R, capacity: Int, maximum: Int)",
+    "def error(self, message: String) -> ParseError",
+    "def scan(mut self) -> Optional[RecordOffsets]",
+    "failed",
+    "maximum",
+    "number",
+    "reader"
+  ],
+  "blazeseq.fastq.storage": [
+    "struct Store[T: TrivialRegisterPassable]"
+  ],
+  "blazeseq.fastq.storage.Store": [
+    "a",
+    "def __getitem__(self, index: Int) -> T",
+    "def __init__(out self, *, copy: Self)",
+    "def __init__(out self, n: Int)",
+    "def __len__(self) -> Int",
+    "def extend(mut self, s: Span[T])",
+    "def grow(mut self, n: Int)",
+    "def push(mut self, x: T)",
+    "def reserve(mut self, n: Int)",
+    "def span(self) -> Span[T, origin_of(self.a[\"element\"])]",
+    "used"
+  ],
+  "blazeseq.features": [
+    "__init__",
+    "ranges"
+  ],
+  "blazeseq.features.attributes": [
+    "def decode[gtf: Bool](raw: Span[UInt8], ctx: ParseContext) -> BString",
+    "struct AttributeValues[O: ImmOrigin, gtf: Bool]"
+  ],
+  "blazeseq.features.attributes.AttributeIndex": [
+    "def __init__[gtf: Bool](out self, var items: AttributeItems[gtf])",
+    "def __len__(self) -> Int",
+    "def get(self, key: String) -> Optional[BString]",
+    "def get_all(self, key: String) -> List[BString]"
+  ],
+  "blazeseq.features.attributes.AttributeItems": [
+    "ctx",
+    "def __iter__(var self) -> Self",
+    "def __next__(mut self) -> Tuple[BString, BString]",
+    "def next_item(mut self) -> Optional[Tuple[BString, BString]]",
+    "pos",
+    "raw"
+  ],
+  "blazeseq.features.attributes.AttributeValues": [
+    "cursor",
+    "def __iter__(var self) -> Self",
+    "def __next__(mut self) -> BString",
+    "def next_value(mut self) -> Optional[BString]",
+    "key",
+    "pending",
+    "pos"
+  ],
+  "blazeseq.features.ranges.Interval": [
+    "def __init__(out self, start: Position, end: Position)",
+    "def end(self) -> Position",
+    "def is_empty(self) -> Bool",
+    "def start(self) -> Position"
+  ],
+  "blazeseq.features.ranges.Position": [
+    "comptime MAX_VALUE",
+    "comptime MIN_VALUE",
+    "comptime UNSET",
+    "def __eq__(self, other: Self) -> Bool",
+    "def __init__(out self, value: UInt64)",
+    "def __lt__(self, other: Self) -> Bool"
+  ],
+  "blazeseq.gff": [
+    "__init__",
+    "reader"
+  ],
+  "blazeseq.gff.attributes": [
+    "def parse_gff3_attributes(span: Span[UInt8]) -> Gff3Attributes"
+  ],
+  "blazeseq.gff.attributes.Gff3AttributeView": [
+    "ctx",
+    "raw"
+  ],
+  "blazeseq.gff.attributes.Gff3Attributes": [
+    "def __init__(out self)",
+    "def __len__(self) -> Int"
+  ],
+  "blazeseq.gff.reader": [
+    "struct Gff3LinePolicy[strict: Bool]"
+  ],
+  "blazeseq.gff.reader.Gff3LinePolicy": [
+    "def __init__(out self)",
+    "def classify(mut self, line: Span[UInt8], ctx: ParseContext) -> LineAction",
+    "regions",
+    "seen_version"
+  ],
+  "blazeseq.gff.record.Gff3Record": [
+    "Attributes",
+    "End",
+    "Phase",
+    "Score",
+    "Seqid",
+    "Source",
+    "Start",
+    "Strand",
+    "Type",
+    "def __init__(out self)"
+  ],
+  "blazeseq.gff.record.Gff3Strand": [
+    "comptime Minus",
+    "comptime Plus",
+    "comptime Unknown",
+    "comptime Unstranded",
+    "def __eq__(self, other: Self) -> Bool",
+    "def __init__(value: Int8) -> Self",
+    "def write_to[w: Writer](self, mut writer: w)",
+    "value"
+  ],
+  "blazeseq.gff.record.Gff3View": [
+    "row",
+    "strict"
+  ],
+  "blazeseq.gff.record.SequenceRegion": [
+    "def __init__(out self, *, copy: Self)",
+    "def __init__(out self, var seqid: BString, region: Interval)",
+    "region",
+    "seqid"
+  ],
+  "blazeseq.gff.record.TargetAttribute": [
+    "def __init__(out self, *, copy: Self)",
+    "def __init__(out self, var target_id: BString, start: UInt64, end: UInt64, strand: Optional[Gff3Strand])",
+    "end",
+    "start",
+    "strand",
+    "target_id"
+  ],
+  "blazeseq.gtf": [
+    "__init__",
+    "reader"
+  ],
+  "blazeseq.gtf.attributes": [
+    "def parse_gtf_attributes(span: Span[UInt8]) -> GtfAttributes"
+  ],
+  "blazeseq.gtf.attributes.GtfAttributeView": [
+    "ctx",
+    "raw"
+  ],
+  "blazeseq.gtf.attributes.GtfAttributes": [
+    "def __init__(out self, *, copy: Self)",
+    "def __init__(out self, var gene_id: BString, var transcript_id: BString)",
+    "gene_id",
+    "transcript_id"
+  ],
+  "blazeseq.gtf.reader": [
+    "struct GtfLinePolicy"
+  ],
+  "blazeseq.gtf.reader.GtfLinePolicy": [
+    "def classify(mut self, line: Span[UInt8], ctx: ParseContext) -> LineAction"
+  ],
+  "blazeseq.gtf.record.GtfRecord": [
+    "Attributes",
+    "End",
+    "Phase",
+    "Score",
+    "Seqid",
+    "Source",
+    "Start",
+    "Strand",
+    "Type",
+    "def __init__(out self)"
+  ],
+  "blazeseq.gtf.record.GtfStrand": [
+    "comptime Minus",
+    "comptime Plus",
+    "comptime Unstranded",
+    "def __eq__(self, other: Self) -> Bool",
+    "def __init__(value: Int8) -> Self",
+    "def write_to[w: Writer](self, mut writer: w)",
+    "value"
+  ],
+  "blazeseq.gtf.record.GtfView": [
+    "row",
+    "strict"
+  ],
+  "blazeseq.io": [
+    "__init__",
+    "buffered",
+    "delimited",
+    "inflate"
+  ],
+  "blazeseq.io.buffered.BufferedReader": [
+    "def __getitem__(self, index: Int) -> Byte",
+    "def __getitem__(self, sl: ContiguousSlice) -> Span[UInt8, origin_of(self._storage[\"element\"])]",
+    "def __len__(self) -> Int",
+    "def peek(self, amt: Int) -> Span[UInt8, origin_of(self._storage[\"element\"])]",
+    "def take(mut self, count: Int) -> Span[UInt8, origin_of(self._storage[\"element\"])]",
+    "def view(self) -> Span[UInt8, origin_of(self._storage[\"element\"])]",
+    "def write_to[w: Writer](self, mut writer: w)",
+    "source"
+  ],
+  "blazeseq.io.buffered.EOFError": [
+    "def write_to(self, mut writer: T)"
+  ],
+  "blazeseq.io.buffered.LineIterator": [
+    "buffer",
+    "def __iter__(mut self) -> _LineIteratorIter[R, origin_of(self)]",
+    "def next_line(mut self) -> Span[UInt8, origin_of(self.buffer._storage[\"element\"])]",
+    "def read_line(mut self) -> Optional[Span[UInt8, origin_of(self.buffer._storage[\"element\"])]]"
+  ],
+  "blazeseq.io.compression.GzipReader": [
+    "boundary",
+    "comptime requires_init",
+    "def __init__(out self, var source: R, chunk: Int = Int(65536))",
+    "def __init__(out self: GzipReader[FileReader], path: String, *, threads: Int = Int(1)) where identical(R, FileReader)",
+    "def compressed(self) -> Bool",
+    "def eligible(self) -> Bool where Bool(identical(R, FileReader))",
+    "def enable(mut self, workers: Int) where Bool(identical(R, FileReader))",
+    "def read_into(mut self, mut dst: T)",
+    "engine",
+    "failed",
+    "finished",
+    "input",
+    "multi"
+  ],
+  "blazeseq.io.delimited.DefaultLinePolicy": [
+    "def classify(mut self, line: Span[UInt8], ctx: ParseContext) -> LineAction"
+  ],
+  "blazeseq.io.delimited.DelimitedReader": [
+    "failed",
+    "lines",
+    "policy",
+    "stopped"
+  ],
+  "blazeseq.io.delimited.DelimitedRecord": [
+    "comptime INLINE_BYTES",
+    "comptime INLINE_FIELDS",
+    "def __getitem__(ref self, idx: Int) -> BString",
+    "def __init__(out self)",
+    "def __init__(out self, view: DelimitedView[MAX])",
+    "def __len__(self) -> Int",
+    "def get_span(self, idx: Int) -> Span[UInt8, origin_of(self, self._long[\"element\"])]",
+    "def write_to[w: Writer](self, mut writer: w)"
+  ],
+  "blazeseq.io.delimited.DelimitedView": [
+    "ctx",
+    "def __len__(self) -> Int",
+    "def get_span(self, idx: Int) -> Span[UInt8, O]",
+    "def write_to[w: Writer](self, mut writer: w)"
+  ],
+  "blazeseq.io.delimited.FieldOffsets": [
+    "def __init__(out self)",
+    "def __len__(self) -> Int",
+    "def reset(mut self)",
+    "spill"
+  ],
+  "blazeseq.io.delimited.LineAction": [
+    "comptime HEADER",
+    "comptime METADATA",
+    "comptime SKIP",
+    "comptime STOP",
+    "comptime YIELD",
+    "def __eq__(self, other: Self) -> Bool"
+  ],
+  "blazeseq.io.delimited.LinePolicy": [
+    "def __init__(out self)",
+    "def classify(mut self, line: Span[UInt8], ctx: ParseContext) -> LineAction"
+  ],
+  "blazeseq.io.encode.GzipEncoder": [
+    "def __deinit__(deinit self)",
+    "def __init__(out self, var destination: S, *, level: Optional[Int] = None)"
+  ],
+  "blazeseq.io.fields": [
+    "def field_error(ctx: ParseContext, message: String) -> ParseError",
+    "def unsigned[limit: UInt64 = UInt64(18446744073709551615)](data: Span[UInt8], ctx: ParseContext) -> UInt64"
+  ],
+  "blazeseq.io.inflate": [
+    "struct Engine",
+    "struct Z"
+  ],
+  "blazeseq.io.inflate.Engine": [
+    "def __deinit__(deinit self)",
+    "def __init__(out self)",
+    "def reset(mut self)",
+    "def step[T: AnyType, o: MutOrigin](mut self, src: Span[UInt8], dst: Span[T, o]) -> Tuple[Int, Int, Bool]",
+    "lib",
+    "z"
+  ],
+  "blazeseq.io.inflate.Z": [
+    "adler",
+    "alloc_fn",
+    "def __init__(out self)",
+    "dst",
+    "free_fn",
+    "kind",
+    "left",
+    "msg",
+    "opaque",
+    "reserved",
+    "space",
+    "src",
+    "state",
+    "tin",
+    "tout"
+  ],
+  "blazeseq.io.output.Compression": [
+    "comptime auto",
+    "comptime gzip",
+    "comptime plain",
+    "def __init__(code: Int) -> Self"
+  ],
+  "blazeseq.io.parallel": [
+    "def budget(threads: Int) -> Int",
+    "def open_parallel(file: FileHandle, workers: Int) -> Optional[Parallel]",
+    "def seekable(handle: FileHandle) -> Bool",
+    "struct Parallel"
+  ],
+  "blazeseq.io.parallel.Parallel": [
+    "def __deinit__(deinit self)",
+    "def __init__(out self, var lib: OwnedDLHandle, file: FileHandle, workers: Int)",
+    "def error(self) -> Error",
+    "def read[T: AnyType, o: MutOrigin](mut self, dst: Span[T, o]) -> Int",
+    "handle",
+    "lib",
+    "workers"
+  ],
+  "blazeseq.io.readers": [
+    "ByteSink",
+    "Reader",
+    "comptime Destination[needs_init: Bool]",
+    "comptime Z_BUF_ERROR",
+    "comptime Z_DATA_ERROR",
+    "comptime Z_ERRNO",
+    "comptime Z_MEM_ERROR",
+    "comptime Z_NEED_DICT",
+    "comptime Z_OK",
+    "comptime Z_STREAM_END",
+    "comptime Z_STREAM_ERROR",
+    "comptime Z_VERSION_ERROR",
+    "comptime c_char_ptr",
+    "comptime c_int",
+    "comptime c_uint",
+    "comptime c_void_ptr"
+  ],
+  "blazeseq.io.readers.ByteSink": [
+    "comptime initialized",
+    "def append(mut self, value: UInt8)",
+    "def decompress(mut self, mut stream: GZFile)",
+    "def extend(mut self, src: Span[UInt8])",
+    "def generate(mut self, n: Int, f: T)",
+    "def inflate(mut self, mut stream: Engine, src: Span[UInt8]) -> Tuple[Int, Bool]",
+    "def parallel(mut self, mut stream: Parallel)",
+    "def read_from(mut self, h: FileHandle)",
+    "def remaining(self) -> Int"
+  ],
+  "blazeseq.io.readers.FileReader": [
+    "comptime requires_init",
+    "def read_into(mut self, mut dst: T)",
+    "handle"
+  ],
+  "blazeseq.io.readers.GZFile": [
+    "comptime requires_init",
+    "def __init__(out self, *, deinit move: Self)",
+    "def read_into(mut self, mut dst: T)",
+    "filename",
+    "handle",
+    "lib",
+    "mode"
+  ],
+  "blazeseq.io.readers.MemoryReader": [
+    "comptime requires_init",
+    "data",
+    "def exhausted(self) -> Bool",
+    "def read_into(mut self, mut dst: T)",
+    "position"
+  ],
+  "blazeseq.io.readers.Reader": [
+    "comptime requires_init",
+    "def read_into(mut self, mut dst: T)"
+  ],
+  "blazeseq.io.writers.BufferedWriter": [
+    "def __enter__(mut self) -> WriterHandle[S]",
+    "def __exit__(mut self)",
+    "def __exit__[E: Movable](mut self, error: E) -> Bool",
+    "def __init__(out self, var backend: S, *, capacity: Int = Int(262144))"
+  ],
+  "blazeseq.io.writers.FileWriter": [
+    "def __init__(out self, path: Path)",
+    "def __init__(out self, path: String)",
+    "def close(mut self)",
+    "def write_once(mut self, data: Span[UInt8]) -> Int"
+  ],
+  "blazeseq.io.writers.WriterHandle": [
+    "def __init__(out self, var state: ArcPointer[_State[S]])"
+  ]
+}

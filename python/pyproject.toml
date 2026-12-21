@@ -31,7 +31,7 @@ dev = ["pytest>=7.0"]
 
 [project.urls]
 Homepage = "https://github.com/MoSafi2/BlazeSeq"
-Documentation = "https://mosafi2.github.io/BlazeSeq/"
+Documentation = "https://github.com/MoSafi2/BlazeSeq/blob/main/python/README.md"
 Repository = "https://github.com/MoSafi2/BlazeSeq"
 Changelog = "https://github.com/MoSafi2/BlazeSeq/blob/main/CHANGELOG.md"
 

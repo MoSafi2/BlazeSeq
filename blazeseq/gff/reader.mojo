@@ -86,6 +86,7 @@ struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
     ) raises:
+        """Consume the supplied byte source. Supply decompressed bytes for an injected reader."""
         self._rows = type_of(self._rows)(
             reader^, capacity=capacity, max_capacity=max_capacity
         )
@@ -98,6 +99,7 @@ struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
     ) raises:
+        """Open a file and detect gzip from its contents. Opening can fail before the first read."""
         self = type_of(self)(
             GzipReader[FileReader](path, threads=threads),
             capacity=capacity,
@@ -105,6 +107,7 @@ struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         )
 
     def has_more(self) -> Bool:
+        """Check for remaining input. Use a checked read to distinguish clean EOF from failure."""
         return self._rows.has_more()
 
     def next_view(
@@ -112,6 +115,11 @@ struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
     ) raises ParseError -> Optional[
         Gff3View[type_of(self._rows.lines.buffer.view()).origin]
     ]:
+        """Borrow the next row until the reader advances. Return None at clean EOF.
+
+        Raises:
+            ParseError: The input cannot be read or parsed.
+        """
         if case .some(row) = self._rows.next_view():
             if len(row) != 9:
                 self._rows.failed = True
@@ -125,6 +133,11 @@ struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         return None
 
     def next_record(mut self) raises ParseError -> Optional[Gff3Record]:
+        """Return an independent record or None at clean EOF.
+
+        Raises:
+            ParseError: The input cannot be read or parsed.
+        """
         if case .some(row) = self.next_view():
             try:
                 return row.to_record()
@@ -134,6 +147,11 @@ struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         return None
 
     def read_into(mut self, mut record: Gff3Record) raises ParseError -> Bool:
+        """Replace the destination on success. Return False at clean EOF.
+
+        Raises:
+            ParseError: The input cannot be read or parsed.
+        """
         if case .some(row) = self.next_view():
             try:
                 row.replace(record)
@@ -144,17 +162,23 @@ struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         return False
 
     def sequence_regions(ref self) -> List[SequenceRegion]:
+        """Copy the sequence-region directives encountered so far."""
         return self._rows.policy.regions.copy()
 
     def sequence_regions_ref(
         ref self,
     ) -> ref[self._rows.policy.regions] List[SequenceRegion]:
+        """Borrow the current region list. Finish using it before advancing."""
         return self._rows.policy.regions
 
     def views(mut self) -> _Gff3Views[Self.R, Self.strict, origin_of(self)]:
+        """Iterate borrowed rows. A fetch error prints a diagnostic and stops iteration.
+        """
         return _Gff3Views(Pointer(to=self))
 
     def records(mut self) -> _Gff3Records[Self.R, Self.strict, origin_of(self)]:
+        """Iterate owned records. Use next_record() to propagate errors.
+        """
         return _Gff3Records(Pointer(to=self))
 
 

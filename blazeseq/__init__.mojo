@@ -10,15 +10,7 @@ Only FASTQ supports batches and GPU transfer.
 Write plain or gzip output with a scoped writer. Consume each view
 before advancing the reader.
 
-```mojo
-from blazeseq import FastqReader, open_writer
-
-def main() raises:
-    var reader = FastqReader("input.fastq")
-    with open_writer("output.fastq.gz") as writer:
-        while case .some(row) = reader.next_view():
-            writer.write(row)
-```
+See the checked workflow in `examples/example_fastq_writer.mojo`.
 """
 
 from blazeseq.fastq.record import FastqRecord, FastqView

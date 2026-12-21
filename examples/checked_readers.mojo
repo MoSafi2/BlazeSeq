@@ -7,16 +7,14 @@ from blazeseq import (
     Gff3Reader,
     GtfReader,
     GtfRecord,
-    DelimitedReader,
+    FastqReader,
 )
 
 
 def main() raises:
-    var table = DelimitedReader(
-        MemoryReader("name,value\na,1\n"), delimiter=44, has_header=True
-    )
-    while case .some(row) = table.next_record():
-        print(row[0], row[1])
+    var fastq = FastqReader(MemoryReader("@r1\nACGT\n+\nIIII\n"))
+    while case .some(row) = fastq.next_view():
+        print(row.id(), len(row))
 
     var bed = BedReader[6, MemoryReader](
         MemoryReader("chr1\t1\t8\tname\t30\t+\tcustom\n")

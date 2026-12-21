@@ -40,6 +40,12 @@ def main():
             check=True,
         )
         subprocess.run(
+            [str(python), str(root / "docs/check_examples.py"), "--python"],
+            cwd=directory,
+            env=clean_environment,
+            check=True,
+        )
+        subprocess.run(
             [
                 str(python),
                 "-m",

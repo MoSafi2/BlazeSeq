@@ -36,6 +36,7 @@ struct FastaReader[
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
     ) raises:
+        """Consume the supplied byte source. Supply decompressed bytes for an injected reader."""
         if (
             capacity <= 0
             or max_capacity < capacity
@@ -62,6 +63,7 @@ struct FastaReader[
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
     ) raises:
+        """Open a file and detect gzip from its contents. Opening can fail before the first read."""
         self = type_of(self)(
             GzipReader[FileReader](path, threads=threads),
             capacity=capacity,
@@ -69,6 +71,7 @@ struct FastaReader[
         )
 
     def has_more(self) -> Bool:
+        """Check for remaining input. Use a checked read to distinguish clean EOF from failure."""
         return not self.failed and (self.active or self.lines.has_more())
 
     def _error(self, message: String) -> ParseError:
@@ -206,6 +209,11 @@ struct FastaReader[
     ) raises ParseError -> Optional[
         FastaView[ImmOrigin(type_of(Span(self.scratch)).origin)]
     ]:
+        """Borrow the next row until the reader advances. Return None at clean EOF.
+
+        Raises:
+            ParseError: The input cannot be read or parsed.
+        """
         if not self.next_header():
             return None
         var split = len(self.scratch)
@@ -224,11 +232,21 @@ struct FastaReader[
         )
 
     def next_record(mut self) raises ParseError -> Optional[FastaRecord]:
+        """Return an independent record or None at clean EOF.
+
+        Raises:
+            ParseError: The input cannot be read or parsed.
+        """
         if case .some(row) = self.next_view():
             return row.to_record()
         return None
 
     def read_into(mut self, mut record: FastaRecord) raises ParseError -> Bool:
+        """Replace the destination on success. Return False at clean EOF.
+
+        Raises:
+            ParseError: The input cannot be read or parsed.
+        """
         if case .some(row) = self.next_view():
             row.replace(record)
             return True
@@ -237,11 +255,15 @@ struct FastaReader[
     def views(
         mut self,
     ) -> _FastaViews[Self.R, Self.check_ascii, Self.strict, origin_of(self)]:
+        """Iterate borrowed rows. A fetch error prints a diagnostic and stops iteration.
+        """
         return _FastaViews(Pointer(to=self))
 
     def records(
         mut self,
     ) -> _FastaRecords[Self.R, Self.check_ascii, Self.strict, origin_of(self)]:
+        """Iterate owned records. Use next_record() to propagate errors.
+        """
         return _FastaRecords(Pointer(to=self))
 
 

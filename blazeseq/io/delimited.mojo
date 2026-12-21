@@ -197,6 +197,7 @@ struct DelimitedView[O: ImmOrigin, MAX: Int = 64](
     var ctx: ParseContext
 
     def num_fields(self) -> Int:
+        """Count fields, including extra columns."""
         return len(self._offsets) // 2
 
     def __len__(self) -> Int:
@@ -207,6 +208,7 @@ struct DelimitedView[O: ImmOrigin, MAX: Int = 64](
         return self._line[self._offsets[2 * idx] : self._offsets[2 * idx + 1]]
 
     def get(self, idx: Int) -> Optional[Span[Byte, Self.O]]:
+        """Return the field at a zero-based index, or None if absent."""
         if idx < 0 or idx >= len(self):
             return None
         return self.get_span(idx)
@@ -217,6 +219,7 @@ struct DelimitedView[O: ImmOrigin, MAX: Int = 64](
 
     @inline(.always)
     def to_record(self) -> DelimitedRecord[Self.MAX]:
+        """Materialize an independent record before advancing the reader."""
         return DelimitedRecord[Self.MAX](self)
 
     def write_to[w: Writer](self, mut writer: w):
@@ -252,6 +255,7 @@ struct DelimitedRecord[MAX: Int = 64](Copyable, Movable, Sized, Writable):
 
     @inline(.always)
     def replace(mut self, view: DelimitedView[_, Self.MAX]):
+        """Copy a borrowed row into this record, reusing available storage."""
         self._size = len(view._line)
         self._count = len(view)
         self._long.clear()
@@ -274,6 +278,7 @@ struct DelimitedRecord[MAX: Int = 64](Copyable, Movable, Sized, Writable):
             self._wide.extend(view._offsets)
 
     def num_fields(self) -> Int:
+        """Count fields, including extra columns."""
         return self._count
 
     def __len__(self) -> Int:
@@ -295,6 +300,7 @@ struct DelimitedRecord[MAX: Int = 64](Copyable, Movable, Sized, Writable):
         return BString(self.get_span(idx))
 
     def get(ref self, idx: Int) -> Optional[BString]:
+        """Return the field at a zero-based index, or None if absent."""
         if idx < 0 or idx >= len(self):
             return None
         return self[idx]
@@ -331,6 +337,7 @@ struct DelimitedReader[
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
     ) raises:
+        """Consume the supplied byte source. Supply decompressed bytes for an injected reader."""
         comptime assert Self.MAX > 0
         if (
             capacity <= 0
@@ -369,6 +376,7 @@ struct DelimitedReader[
         delimiter: Byte = 9,
         has_header: Bool = False,
     ) raises:
+        """Open a file and detect gzip from its contents. Opening can fail before the first read."""
         self = type_of(self)(
             GzipReader[FileReader](path, threads=threads),
             capacity=capacity,
@@ -378,9 +386,11 @@ struct DelimitedReader[
         )
 
     def header(ref self) -> Optional[DelimitedRecord[Self.MAX]]:
+        """Copy the optional header. The data stream starts after this row."""
         return self._header.copy()
 
     def has_more(self) -> Bool:
+        """Check for remaining input. Use a checked read to distinguish clean EOF from failure."""
         return not self.stopped and not self.failed and self.lines.has_more()
 
     @inline(.always)
@@ -412,6 +422,11 @@ struct DelimitedReader[
     ) raises ParseError -> Optional[
         DelimitedView[type_of(self.lines.buffer.view()).origin, Self.MAX]
     ]:
+        """Borrow the next row until the reader advances. Return None at clean EOF.
+
+        Raises:
+            ParseError: The input cannot be read or parsed.
+        """
         if self.failed:
             raise ParseError("Input previously failed", self._record_number + 1)
         if self.stopped:
@@ -497,6 +512,11 @@ struct DelimitedReader[
     def next_record(
         mut self,
     ) raises ParseError -> Optional[DelimitedRecord[Self.MAX]]:
+        """Return an independent record or None at clean EOF.
+
+        Raises:
+            ParseError: The input cannot be read or parsed.
+        """
         if case .some(row) = self.next_view():
             return row.to_record()
         return None
@@ -505,6 +525,11 @@ struct DelimitedReader[
     def read_into(
         mut self, mut record: DelimitedRecord[Self.MAX]
     ) raises ParseError -> Bool:
+        """Replace the destination on success. Return False at clean EOF.
+
+        Raises:
+            ParseError: The input cannot be read or parsed.
+        """
         if case .some(row) = self.next_view():
             record.replace(row)
             return True
@@ -515,6 +540,8 @@ struct DelimitedReader[
     ) -> _DelimitedViews[
         Self.R, Self.P, Self.MAX, Self.flexible, Self.bed_space, origin_of(self)
     ]:
+        """Iterate borrowed rows. A fetch error prints a diagnostic and stops iteration.
+        """
         return _DelimitedViews(Pointer(to=self))
 
     def records(
@@ -522,6 +549,8 @@ struct DelimitedReader[
     ) -> _DelimitedRecords[
         Self.R, Self.P, Self.MAX, Self.flexible, Self.bed_space, origin_of(self)
     ]:
+        """Iterate owned records. Use next_record() to propagate errors.
+        """
         return _DelimitedRecords(Pointer(to=self))
 
 

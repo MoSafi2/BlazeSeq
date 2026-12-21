@@ -10,6 +10,8 @@ comptime DEFAULT_BATCH_SIZE = 4096
 
 
 struct FastqBatch(Copyable, Deinitable, Sized, Writable):
+    """Own reads in contiguous columns with shared quality encoding and per-read endpoints."""
+
     var _id_bytes: Store[Byte]
     var _sequence_bytes: Store[Byte]
     var _quality_bytes: Store[Byte]
@@ -50,6 +52,7 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
             self.add(record)
 
     def clear(mut self):
+        """Discard all reads while retaining allocated storage for reuse."""
         self._id_bytes.used = 0
         self._sequence_bytes.used = 0
         self._quality_bytes.used = 0
@@ -57,9 +60,11 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         self._ends.used = 0
 
     def add(mut self, record: FastqRecord) raises:
+        """Append one read. Check sequence and quality lengths and the shared quality encoding."""
         self.add(record.view())
 
     def add(mut self, record: FastqView) raises:
+        """Append one read. Check sequence and quality lengths and the shared quality encoding."""
         # Validate every row before touching lengths, capacities or endpoints.
         var id = record._id_bytes()
         var seq = record._sequence_bytes()
@@ -92,15 +97,19 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         return stage_batch_to_host(self, ctx)
 
     def num_records(self) -> Int:
+        """Return the number of reads currently stored."""
         return len(self._ends)
 
     def seq_len(self) -> Int:
+        """Count bases across all reads, excluding any padding."""
         return len(self._sequence_bytes)
 
     def quality_offset(self) -> UInt8:
+        """Return the offset used to interpret the quality bytes."""
         return self._quality_offset
 
     def __len__(self) -> Int:
+        """Count reads in this batch."""
         return self.num_records()
 
     def write_repr_to(self, mut writer: Some[Writer]):
@@ -116,6 +125,7 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         )
 
     def get_record(self, index: Int) raises -> FastqRecord:
+        """Copy a read at a zero-based index. An invalid index raises an error."""
         return FastqRecord(self.get_ref(index))
 
     def get_ref(
@@ -127,6 +137,7 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
             self._quality_bytes.span()[0],
         )
     ]:
+        """Borrow a read by zero-based index. Finish using it before modifying the batch."""
         if index < 0 or index >= len(self):
             raise Error("FastqBatch index out of range")
         return self._view(index)
@@ -160,6 +171,7 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         return row
 
     def to_records(self) raises -> List[FastqRecord]:
+        """Materialize all reads independently. This allocates storage for every record."""
         var n = self.num_records()
         var out = List[FastqRecord](capacity=n)
         for i in range(n):
@@ -188,6 +200,7 @@ struct DeviceFastqBatch(Deinitable, Movable):
     var id_ends: DeviceBuffer[.int64]
 
     def copy_to_host(self, ctx: DeviceContext) raises -> FastqBatch:
+        """Download buffers synchronously into a new owned CPU batch."""
         var staged = download_device_batch_to_staged(self, ctx)
         var batch = FastqBatch(quality_offset=self.quality_offset, capacity=0)
         batch._is_solexa = self.is_solexa
@@ -199,6 +212,7 @@ struct DeviceFastqBatch(Deinitable, Movable):
         return batch^
 
     def to_records(self, ctx: DeviceContext) raises -> List[FastqRecord]:
+        """Materialize all reads independently. This allocates storage for every record."""
         return self.copy_to_host(ctx).to_records()
 
 
