@@ -1,5 +1,8 @@
 # When the alignment readers reject a record
 
+> Historical results with eager validation. See the [current reader contract
+> and paired measurements](deferred-validation.md).
+
 Of **41 BAM probes**, BlazeSeq rejected **28** that both HTSlib and noodles
 returned on a native scan. Of those, **16** were still returned by all the
 additional peer paths below. The corresponding counts for **25 SAM probes**

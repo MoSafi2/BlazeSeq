@@ -10,6 +10,7 @@ from .fields import (
     _CigarStats,
     SAM,
 )
+from .tags import AlignmentTags
 from .decoded_tags import DecodedTag, DecodedTags, _TagStore
 
 
@@ -122,7 +123,7 @@ struct DecodedAlignment(Movable, _AlignmentScalars):
 
     def __init__[
         o: ImmOrigin, h: ImmOrigin, e: Int
-    ](out self, row: AlignmentView[o, h, e]):
+    ](out self, row: AlignmentView[o, h, e]) raises:
         """Materialize an encoded alignment into independent storage."""
         self = Self()
         self.replace(row)
@@ -134,8 +135,14 @@ struct DecodedAlignment(Movable, _AlignmentScalars):
 
     def replace[
         o: ImmOrigin, h: ImmOrigin, e: Int
-    ](mut self, row: AlignmentView[o, h, e]):
-        """Materialize a borrowed row or retained AlignmentRecord."""
+    ](mut self, row: AlignmentView[o, h, e]) raises:
+        """Validate before replacing any field of the previous alignment."""
+        var tags = row.tags()
+        self._replace(row, tags)
+
+    def _replace[
+        o: ImmOrigin, h: ImmOrigin, e: Int
+    ](mut self, row: AlignmentView[o, h, e], tags: AlignmentTags[o]):
         self._names.clear()
         self._name = self._save(row.qname())
         self._reference = self._save(row.reference_name())
@@ -151,7 +158,7 @@ struct DecodedAlignment(Movable, _AlignmentScalars):
         self._stats = row._cigar_stats()
         self._tags.clear()
         var expanded = row._uses_cg()
-        for field in row.tags():
+        for field in tags:
             if expanded and field.name() == "CG":
                 continue
             self._tags.append(field)

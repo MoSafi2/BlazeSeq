@@ -103,7 +103,7 @@ trait _QueryRow(Alignment, Deinitable, ImplicitlyCopyable):
     def _store(self, mut record: AlignmentRecord):
         ...
 
-    def _store(self, mut record: DecodedAlignment):
+    def _store_checked(self, mut record: DecodedAlignment):
         ...
 
 

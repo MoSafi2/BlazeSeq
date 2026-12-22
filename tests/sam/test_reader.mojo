@@ -5,6 +5,7 @@ from blazeseq import (
     Alignment,
     AlignmentFlags,
 )
+from blazeseq.CONSTS import simd_width
 from std.testing import assert_equal, assert_true, assert_raises, TestSuite
 
 comptime HEADER = "@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:1000\r\n"
@@ -232,16 +233,34 @@ def test_auxiliary_values() raises:
         "xx:B:A,1",
         "xx:B:",
     ]:
-        var r = SamReader(MemoryReader(HEADER + ROW + "\t" + tag), capacity=3)
+        var text = HEADER + ROW + "\t" + tag
+        var r = SamReader(MemoryReader(text), capacity=3, strict=True)
         with assert_raises():
             _ = r.next_view()
         assert_true(not r.has_more())
+        var ordinary = SamReader(MemoryReader(text), capacity=3)
+        with assert_raises():
+            ordinary.next_view().value().validate()
     var valid = (
         ROW
         + "\tXA:A:a\tXb:H:ABCD\tX0:B:I,0,4294967295\tZ9:Z:\ta0:i:-2147483648\tz9:B:f,-1.2e+3,0\tZZ:B:C"
     )
     var r = SamReader(MemoryReader(valid), capacity=1)
     assert_true(Bool(r.next_view()))
+
+
+def test_auxiliary_ascii_boundaries() raises:
+    for size in [0, simd_width - 1, simd_width, simd_width + 1, 2 * simd_width]:
+        var value = String(" ") * size
+        var prefix = ROW + "\tZZ:Z:" + value
+        var r = SamReader(MemoryReader(prefix + "\tXI:i:1"), capacity=1)
+        var row = r.next_view().value()
+        assert_equal(String(row.tag("ZZ").value().as_string()), value)
+        for bad in ["\x01", "\x7f", "é"]:
+            var data = prefix + bad + "\tXI:i:1"
+            var invalid = SamReader(MemoryReader(data), capacity=1)
+            with assert_raises(contains="Invalid SAM field byte"):
+                _ = invalid.next_view()
 
 
 def test_flag_predicates() raises:

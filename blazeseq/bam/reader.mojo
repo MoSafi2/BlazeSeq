@@ -31,7 +31,11 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
     _IndexSource where _positioned[R],
     _QuerySource where _indexed[R],
 ):
-    """Read BGZF-compressed BAM from a path or an injected compressed source."""
+    """Read BGZF-compressed BAM from a path or an injected compressed source.
+
+    Pass strict=True to check auxiliary data before returning encoded rows.
+    Long CIGAR resolution and decoded reads always check auxiliary data.
+    """
 
     comptime Position = VirtualOffset
     comptime _Row[o: MutOrigin] = AlignmentView[
@@ -45,6 +49,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
     var _maximum: Int
     var _number: Int
     var _failed: Bool
+    var _strict: Bool
     var _first: VirtualOffset
 
     def __init__[
@@ -56,6 +61,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
         max_header_bytes: Int = MAX_CAPACITY,
+        strict: Bool = False,
         backend: BgzfBackend = .auto,
         workers: Int = 1,
     ) raises:
@@ -66,6 +72,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             capacity: Initial decoded buffer size in bytes.
             max_capacity: Maximum BAM record body size in bytes.
             max_header_bytes: Header limit including the reference dictionary.
+            strict: Validate all tags during encoded reads, even when unused.
             backend: BGZF decoder choice. Automatic selection prefers libdeflate.
             workers: Maximum parallel BGZF decoder tasks, from 1 to 64.
 
@@ -77,6 +84,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             capacity=capacity,
             max_capacity=max_capacity,
             max_header_bytes=max_header_bytes,
+            strict=strict,
         )
 
     def __init__(
@@ -86,6 +94,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
         max_header_bytes: Int = MAX_CAPACITY,
+        strict: Bool = False,
     ) raises:
         """Read already decompressed BAM bytes, including the BAM header."""
         if (
@@ -101,6 +110,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         self._maximum = max_capacity
         self._number = 0
         self._failed = False
+        self._strict = strict
         self._first = VirtualOffset(0)
         self._read_header(max_header_bytes)
         comptime if _positioned[Self.R]:
@@ -113,6 +123,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
         max_header_bytes: Int = MAX_CAPACITY,
+        strict: Bool = False,
         backend: BgzfBackend = .auto,
         workers: Int = 1,
     ) raises:
@@ -123,6 +134,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             capacity: Initial decoded buffer size in bytes.
             max_capacity: Maximum BAM record body size in bytes.
             max_header_bytes: Header limit including the reference dictionary.
+            strict: Validate all tags during encoded reads, even when unused.
             backend: BGZF decoder choice. Automatic selection prefers libdeflate.
             workers: Maximum parallel BGZF decoder tasks, from 1 to 64.
 
@@ -134,6 +146,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             capacity=capacity,
             max_capacity=max_capacity,
             max_header_bytes=max_header_bytes,
+            strict=strict,
             backend=backend,
             workers=workers,
         )
@@ -275,7 +288,12 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
     def next_view[
         o: MutOrigin
     ](ref[o] self,) raises ParseError -> Optional[Self._Row[o]]:
-        """Borrow one row or return None at clean EOF."""
+        """Borrow one row. Tag validation can be deferred unless strict=True."""
+        return self._next_view(False)
+
+    def _next_view[
+        o: MutOrigin
+    ](ref[o] self, strict: Bool) raises ParseError -> Optional[Self._Row[o]]:
         var pos = Int64(self._buffer.stream_position())
         if self._failed:
             raise ParseError(
@@ -289,7 +307,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             guard case .some(data) = self._next_body() else:
                 self._failed = False
                 return None
-            var layout = decode(data, self._header)
+            var layout = decode(data, self._header, strict or self._strict)
             self._number += 1
             self._failed = False
             return AlignmentView[
@@ -304,9 +322,9 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         mut self, mut record: DecodedAlignment
     ) raises ParseError -> Bool:
         """Replace the decoded owner on success. Preserve it on EOF or error."""
-        guard case .some(row) = self.next_view() else:
+        guard case .some(row) = self._next_view(True) else:
             return False
-        record.replace(row)
+        row._store_checked(record)
         return True
 
     def read_into(

@@ -10,6 +10,11 @@ from .decoded import DecodedAlignment
 
 
 trait _QuerySource(_IndexSource):
+    def _next_view[
+        o: MutOrigin
+    ](ref[o] self, strict: Bool) raises ParseError -> Optional[Self._Row[o]]:
+        ...
+
     def seek(mut self, position: VirtualOffset) raises:
         ...
 
@@ -85,6 +90,12 @@ struct _Query[
         mut self,
     ) raises ParseError -> Optional[Self.S._Row[Self.o]]:
         """Return the next matching borrowed alignment or propagate errors."""
+        return self._next_view(False)
+
+    def _next_view(
+        mut self,
+        strict: Bool,
+    ) raises ParseError -> Optional[Self.S._Row[Self.o]]:
         while case .some(chunk) = self._plan._chunk(
             self._i, self._src[]._first_offset().packed
         ):
@@ -98,7 +109,7 @@ struct _Query[
                 self._started = False
                 self._i += 1
                 continue
-            if case .some(row) = self._src[].next_view():
+            if case .some(row) = self._src[]._next_view(strict):
                 if self._plan._matches(row):
                     return row
             elif chunk.end == ~UInt64(0):
@@ -111,9 +122,9 @@ struct _Query[
         mut self, mut record: DecodedAlignment
     ) raises ParseError -> Bool:
         """Replace the decoded owner on success. Preserve it on EOF or error."""
-        guard case .some(row) = self.next_view() else:
+        guard case .some(row) = self._next_view(True) else:
             return False
-        row._store(record)
+        row._store_checked(record)
         return True
 
     def read_into(

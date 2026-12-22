@@ -1,6 +1,11 @@
 # Phase 2 · Sequential SAM and BAM readers
 
-The public reader API is unchanged. The baseline is
+**Current API.** [Encoded reads defer auxiliary checks](../benchmark/alignments/suite/deferred-validation.md).
+Use `strict=True` to validate before publishing a view or encoded owner.
+`tags()` on encoded rows, `DecodedAlignment(row)` and `replace(row)` on a
+decoded owner can now raise. Direct decoded reads still validate every row.
+
+The original Phase 2 measurements below used eager validation. The baseline is
 [`61fa4a26`](https://github.com/MoSafi2/BlazeSeq/commit/61fa4a266d39072e9967500b073dda7b14b63832).
 Across four BAM inputs on one core, the
 [Phase 2 reader](https://github.com/MoSafi2/BlazeSeq/commit/76ead59cac7bf7fbc46295960a5ed27fe0205a79)
@@ -46,11 +51,12 @@ BamReader.next_view()                        SamReader.next_view()
   │  _refill() only for insufficient bytes     │
   └─ decode(body, header)                      └─ scan(line, header, policy)
                     ╲                         ╱
-                      validated _Layout
+                checked layout + tag state
                               │
                         AlignmentView
                       ╱               ╲
        AlignmentRecord.replace    DecodedAlignment.replace
+          retain tag state          validate, then write
 ```
 
 [BAM framing](../blazeseq/bam/reader.mojo) reads the four-byte length
@@ -71,11 +77,11 @@ the production framer directly.
 
 | Decision | Implementation and guarantee |
 |---|---|
-| Validate before publishing | Complete spans and the immutable header feed [BAM decode](../blazeseq/bam/decode.mojo) or [SAM scan](../blazeseq/sam/scan.mojo). Reader code records the start position before framing. EOF and parse failures leave the destination unchanged. |
+| Validate mandatory fields before publishing | Complete spans and the immutable header feed [BAM decode](../blazeseq/bam/decode.mojo) or [SAM scan](../blazeseq/sam/scan.mojo). Reader code records the start position before framing. EOF and parse failures leave the destination unchanged. |
 | Vectorize text scans | SAM checks printable bytes and locates the first delimiter with `pack_bits` and trailing-zero count. It ignores later lanes in that vector. Sequence validation folds ASCII case and accepts `=` and `.`. Loads stay inside complete vectors, followed by scalar tails. |
 | Reduce CIGAR work | SAM accumulates and bounds each operation length while scanning digits. All representations reuse validated query and reference spans. Decoded CIGAR bulk access copies its operation span. Long-CIGAR expansion keeps physical CG on encoded rows and removes only a consumed placeholder tag on decoded rows. |
 | Specialize bulk fields | [Sequence and quality](../blazeseq/alignment/fields.mojo) use bulk copies for ASCII and numeric inputs. A 512-byte compile-time table maps a BAM byte to two ASCII lanes. The last odd base ignores padding. SAM subtracts 33 in vectors. Individual access remains lazy. |
-| Validate tag keys once | A compile-time byte table indexes the 52-word duplicate set. The first position accepts letters and the second also accepts digits. Empty tag ranges bypass the set. [Borrowed tags](../blazeseq/alignment/tags.mojo) use bounded delimiter searches. |
+| Validate keys per tag section | A compile-time byte table indexes the 52-word duplicate set. The first position accepts letters and the second also accepts digits. Empty tag ranges bypass the set. [Borrowed tags](../blazeseq/alignment/tags.mojo) use bounded delimiter searches. |
 | Keep typed storage independent | [Decoded tags](../blazeseq/alignment/decoded_tags.mojo) store scalar bits or a pool offset in one word. Only Z/H payloads enter the text list. A tag borrows the store by index. Mojo tracks the origins of both name and payload. |
 | Bound array copying | For checked BAM B arrays, little-endian targets copy bytes from potentially unaligned input into a resized, aligned typed list. Text and other byte orders use element conversion. A subtype mismatch leaves the destination intact. |
 | Control code generation | Inline the small framing checks, tag iterator and tag append. Keep refill and the seven array conversions out of line. Specialize borrowed tag encoding at compile time. Retained encoded records select the encoding at runtime. |

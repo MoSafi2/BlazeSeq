@@ -13,6 +13,10 @@ from common import BIN, command, metadata
 HEADER = b"@HD\tVN:1.6\n@SQ\tSN:ref\tLN:1000\n"
 DRIVERS = (
     ("blaze", "scan"),
+    ("blaze", "encoded"),
+    ("blaze", "access"),
+    ("blaze", "validate-encoded"),
+    ("blaze", "strict"),
     ("blaze", "full"),
     ("htslib", "scan"),
     ("htslib", "aux"),
@@ -108,6 +112,9 @@ def bam_cases():
         "unknown_type": dict(tags=b"XY?\x01"),
         "incomplete_tag": dict(tags=b"XY"),
         "short_integer": dict(tags=b"XYi\x01"),
+        "bad_tail": dict(tags=b"NMC\x01XYi\x01"),
+        "cg_bad_tail": dict(cigar=(36, 35), tags=b"NMC\x01XYi\x01"),
+        "huge_array": dict(tags=b"XYBI" + struct.pack("<I", 0xFFFFFFFF)),
         "unterminated_string": dict(tags=b"XYZabc"),
         "invalid_character": dict(tags=b"XYA "),
         "odd_hex": dict(tags=b"XYHABC\0"),
@@ -151,6 +158,17 @@ def sam_cases():
         "lowercase_hex": b"XY:H:ab",
         "bad_integer": b"XY:i:z",
         "bad_float": b"XY:f:z",
+        "short_tag": b"XY",
+        "high_key": b"\x80Y:i:1",
+        "high_second_key": b"X\x80:i:1",
+        "high_int": b"XY:i:\x81",
+        "high_float": b"XY:f:\x81",
+        "nul_hex": b"XY:H:ab\x00f",
+        "control_before_tab": b"XY:i:1\x01\tNM:i:2",
+        "empty_int": b"XY:i:",
+        "overflow": b"XY:i:4294967296",
+        "unknown_type": b"XY:?:1",
+        "unknown_array_type": b"XY:B:?,1",
         "array_range": b"XY:B:C,256",
         "trailing_tab": b"",
         "nonprintable_string": b"XY:Z:\x01",
@@ -177,9 +195,60 @@ def probe(reader, mode, path):
     return "reject"
 
 
-# Keep the existing guarantees separate from observed acceptance of edge cases.
+# Pin when each probe should fail. A passing peer probe never gives
+# BlazeSeq permission to silently lose a stricter check.
 READABLE = {"valid", "missing_eof_marker", "all_missing"}
-OBSERVE = {"nonprintable_string", "zero_length_op"}
+DEFERRED = {
+    "bam": {
+        "duplicate_key",
+        "invalid_key_first",
+        "invalid_key_second",
+        "unknown_type",
+        "incomplete_tag",
+        "short_integer",
+        "unterminated_string",
+        "invalid_character",
+        "odd_hex",
+        "invalid_hex",
+        "lowercase_hex",
+        "unknown_array_type",
+        "short_array",
+        "bad_tail",
+        "huge_array",
+    },
+    "sam": {
+        "duplicate_key",
+        "invalid_key_first",
+        "invalid_key_second",
+        "invalid_hex",
+        "lowercase_hex",
+        "bad_integer",
+        "bad_float",
+    },
+}
+
+
+def check(ext, name, results):
+    readable = name in READABLE or (
+        ext == "bam" and name in {"nonprintable_string", "zero_length_op"}
+    )
+    for driver, status in results.items():
+        reader, mode = driver
+        if reader == "blaze":
+            encoded = mode in {"scan", "encoded"}
+            expected = (
+                "read" if readable or (encoded and name in DEFERRED[ext]) else "reject"
+            )
+            if status != expected:
+                raise ValueError(
+                    f"{ext}/{name}: expected {mode} to {expected}: {results}"
+                )
+        elif status == "reject":
+            boundary = "scan" if mode == "scan" else "full"
+            if results["blaze", boundary] != "reject":
+                raise ValueError(f"{ext}/{name}: missed {driver} rejection: {results}")
+    if name == "valid" and set(results.values()) != {"read"}:
+        raise ValueError(f"{ext}: valid control failed: {results}")
 
 
 def main():
@@ -193,19 +262,9 @@ def main():
             for name, data in cases:
                 path = Path(tmp) / f"{name}.{ext}"
                 path.write_bytes(data)
-                statuses = [probe(r, m, path) for r, m in DRIVERS]
-                expected = "read" if name in READABLE else "reject"
-                if statuses[0] != statuses[1]:
-                    raise ValueError(
-                        f"{path}: view and decoded paths differ: {statuses}"
-                    )
-                if name not in OBSERVE and statuses[0] != expected:
-                    raise ValueError(
-                        f"{path}: expected BlazeSeq to {expected}: {statuses}"
-                    )
-                if name == "valid" and set(statuses) != {"read"}:
-                    raise ValueError(f"{path}: valid control failed: {statuses}")
-                rows.append([ext, name, *statuses])
+                results = {d: probe(*d, path) for d in DRIVERS}
+                check(ext, name, results)
+                rows.append([ext, name, *results.values()])
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")

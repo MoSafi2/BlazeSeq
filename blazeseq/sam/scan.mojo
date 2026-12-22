@@ -2,13 +2,18 @@
 from std.memory import pack_bits
 from std.bit import count_trailing_zeros
 from blazeseq.CONSTS import simd_width
-from blazeseq.utils import memchr
 from blazeseq.alignment.fields import _valid_sequence, _CigarStats, CigarKind
 from blazeseq.alignment.tags import _TagNames, _hex
 from blazeseq.errors import ParseContext
 from blazeseq.io.fields import feature_score
 from blazeseq.alignment.header import AlignmentHeader
-from blazeseq.alignment.record import _Slice, _Layout, _Core, AlignmentFlags
+from blazeseq.alignment.record import (
+    _Slice,
+    _Layout,
+    _Core,
+    _Storage,
+    AlignmentFlags,
+)
 
 
 def _unsigned(d: Span[Byte, _], limit: Int) raises -> Int:
@@ -115,30 +120,45 @@ def _array(data: Span[Byte, _]) raises:
             _number(data[start:i], low, high)
 
 
-def _check_tags(data: Span[Byte, _]) raises:
+def _check_tags[full: Bool](data: Span[Byte, _]) raises:
     var names = _TagNames()
     var i = 0
     while i < len(data):
         if len(data) - i < 5 or data[i + 2] != 58 or data[i + 4] != 58:
             raise Error("Expected TAG:TYPE:VALUE")
-        names.add(data[i], data[i + 1])
+        comptime if full:
+            names.add(data[i], data[i + 1])
+        else:
+            if not 33 <= data[i] <= 126 or not 33 <= data[i + 1] <= 126:
+                raise Error("Invalid alignment tag name")
         var kind = data[i + 3]
         i += 5
         var start = i
-        i = memchr(data, 9, start)
-        if i < 0:
-            i = len(data)
+        # Fuse the ASCII check with delimiter search. Z can contain spaces.
+        i = _field_end[32](data, start)
         var value = data[start:i]
         match kind:
             case 65:  # A
                 if len(value) != 1 or not 33 <= value[0] <= 126:
                     raise Error("Invalid SAM character tag")
             case 105:  # i
-                _number(value, Int(Int32.min), Int(UInt32.max))
+                # Fewer than ten decimal digits cannot overflow either bound.
+                if full or len(value) >= 10:
+                    _number(value, Int(Int32.min), Int(UInt32.max))
+                elif not len(value):
+                    raise Error("Missing SAM integer tag")
             case 102:  # f
-                _float(value)
+                comptime if full:
+                    _float(value)
+                else:
+                    if not len(value):
+                        raise Error("Missing SAM float tag")
             case 72:  # H
-                _hex(value)
+                comptime if full:
+                    _hex(value)
+                else:
+                    if len(value) % 2:
+                        raise Error("Odd-length hex tag")
             case 66:  # B
                 _array(value)
             case 90:  # Z
@@ -162,13 +182,13 @@ def _resolve(
 
 
 @inline(.always)
-def _field_end(d: Span[Byte, _], start: Int) raises -> Int:
+def _field_end[minimum: Byte = 33](d: Span[Byte, _], start: Int) raises -> Int:
     # Stop at the first non-printable byte. Later lanes may already be in
     # another field, including optional text where spaces are significant.
     var i = start
     while i + simd_width <= len(d):
         var v = d.unsafe_ptr().unsafe_load[width=simd_width](i)
-        var mask = pack_bits(v.lt(33) | v.gt(126))
+        var mask = pack_bits(v.lt(minimum) | v.gt(126))
         if mask:
             i += Int(count_trailing_zeros(mask))
             if d[i] != 9:
@@ -176,14 +196,17 @@ def _field_end(d: Span[Byte, _], start: Int) raises -> Int:
             return i
         i += simd_width
     while i < len(d) and d[i] != 9:
-        if d[i] < 33 or d[i] > 126:
+        if d[i] < minimum or d[i] > 126:
             raise Error("Invalid SAM field byte")
         i += 1
     return i
 
 
 def scan(
-    d: Span[Byte, _], header: AlignmentHeader, required: Bool
+    d: Span[Byte, _],
+    header: AlignmentHeader,
+    required: Bool,
+    strict: Bool = True,
 ) raises -> _Layout:
     """Split only the required fields. Optional tags have no field count cap."""
     if not len(d) or d[0] == 64:
@@ -217,8 +240,13 @@ def scan(
         raise Error("Invalid SEQ")
     var cigar = _optional(d, f[5])
     var stats = _check_cigar(cigar.get(d), bases.end - bases.start)
+    var storage = _Storage.sam
     if i < len(d):
-        _check_tags(d[i:])
+        if strict:
+            _check_tags[True](d[i:])
+        else:
+            _check_tags[False](d[i:])
+            storage = .sam_pending
     var reference = _optional(d, f[2])
     var mate = _optional(d, f[6])
     var ref_id = _resolve(header, reference.get(d), required)
@@ -249,7 +277,7 @@ def scan(
             Int32(_tlen(f[8].get(d))),
             flags,
             mapq,
-            False,
+            storage,
         ),
     )
 

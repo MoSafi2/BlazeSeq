@@ -16,6 +16,7 @@ import differential as diff
 import profile_bam
 import profile_scan
 import report
+import validation_matrix as matrix
 
 ROW = b"q\t0\tref\t1\t30\t1M4N1M\t=\t10\t-5\tAC\t!!\tNM:i:1\tXB:B:s,-1,2\n"
 
@@ -86,6 +87,33 @@ class Records(unittest.TestCase):
             self.assertEqual(self.compare_rows(data, data)["tags"], 120)
 
 
+class Validation(unittest.TestCase):
+    def test_deferred_boundaries(self):
+        results = {
+            driver: "reject"
+            if driver[0] == "blaze" and driver[1] not in {"scan", "encoded"}
+            else "read"
+            for driver in matrix.DRIVERS
+        }
+        matrix.check("bam", "bad_tail", results)
+        for driver in matrix.DRIVERS:
+            with self.subTest(driver=driver):
+                changed = dict(results)
+                changed[driver] = "read" if results[driver] == "reject" else "reject"
+                if driver[0] == "blaze" or driver[1] == "scan":
+                    with self.assertRaises(ValueError):
+                        matrix.check("bam", "bad_tail", changed)
+                else:
+                    matrix.check("bam", "bad_tail", changed)
+
+    def test_full_peer_floor(self):
+        results = dict.fromkeys(matrix.DRIVERS, "read")
+        matrix.check("bam", "zero_length_op", results)
+        for driver in [("noodles", "access"), ("noodles", "full"), ("htslib", "aux")]:
+            with self.subTest(driver=driver), self.assertRaises(ValueError):
+                matrix.check("bam", "zero_length_op", {**results, driver: "reject"})
+
+
 class Reports(unittest.TestCase):
     def test_stage_totals(self):
         rows = {k: dict(records=3, total=5) for k in profile_bam.STAGES}
@@ -106,6 +134,7 @@ class Reports(unittest.TestCase):
             "inflate": (0, 130),
             "frame": (3, 130),
             "scan": (3, 0),
+            "strict": (3, 0),
             "full": (3, 25),
         }
         rows = {}

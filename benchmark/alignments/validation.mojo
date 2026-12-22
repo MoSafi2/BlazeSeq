@@ -7,7 +7,7 @@ from std.sys import argv
 
 
 def main() raises:
-    var reader = BamReader(argv()[1])
+    var reader = BamReader(argv()[1], strict=True)
     var buffer = List[Byte]()
     var offsets = List[Int]()
     offsets.append(0)

@@ -11,10 +11,10 @@ def main() raises:
     for _ in range(32):
         var start = perf_counter_ns()
         if bam:
-            var reader = BamReader(path)
+            var reader = BamReader(path, strict=True)
             var row = reader.next_view().value()
             print(perf_counter_ns() - start, row.sequence_length())
         else:
-            var reader = SamReader(path)
+            var reader = SamReader(path, strict=True)
             var row = reader.next_view().value()
             print(perf_counter_ns() - start, row.sequence_length())

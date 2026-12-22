@@ -4,7 +4,13 @@ from blazeseq.CONSTS import simd_width
 from blazeseq.utils import memchr
 from blazeseq.alignment.fields import _le32, _CigarStats, CigarKind
 from blazeseq.alignment.tags import _TagNames, _hex, _width
-from blazeseq.alignment.record import _Slice, _Layout, _Core, AlignmentFlags
+from blazeseq.alignment.record import (
+    _Slice,
+    _Layout,
+    _Core,
+    _Storage,
+    AlignmentFlags,
+)
 from blazeseq.alignment import AlignmentHeader
 
 
@@ -36,7 +42,28 @@ def _check_aux(
         i += 3
         if cg and kind != 66:
             raise Error("Expected CG:B,I for BAM CIGAR placeholder")
-        if kind == 90 or kind == 72:  # Z, H
+        var width = _width(kind)
+        if width:
+            if kind == 65 and i < len(d) and not 33 <= d[i] <= 126:
+                raise Error("Invalid BAM character tag")
+            i += width
+        elif kind == 66:
+            if len(d) - i < 5:
+                raise Error("Truncated BAM array")
+            kind = d[i]
+            var count = _le32(d, i + 1)
+            i += 5
+            if cg:
+                if kind != 73 or count == 0:
+                    raise Error(
+                        "Expected nonempty CG:B,I for BAM CIGAR placeholder"
+                    )
+                actual = _Slice(i, i + 4 * count)
+            width = _width(kind)
+            if width == 0 or kind == 65 or kind == 100:
+                raise Error("Invalid BAM tag type")
+            i += width * count
+        elif kind == 90 or kind == 72:  # Z, H
             var value = i
             i = memchr(d, 0, value)
             if i < 0:
@@ -44,28 +71,8 @@ def _check_aux(
             if kind == 72:
                 _hex(d[value:i])
             i += 1
-            continue
-        if kind == 65 and i < len(d) and not 33 <= d[i] <= 126:
-            raise Error("Invalid BAM character tag")
-        var count = 1
-        var array = kind == 66
-        if array:
-            if len(d) - i < 5:
-                raise Error("Truncated BAM array")
-            kind = d[i]
-            count = _le32(d, i + 1)
-            i += 5
-            # A long CIGAR is stored in CG:B,I instead of the two-op stub.
-            if cg:
-                if kind != 73 or count == 0:
-                    raise Error(
-                        "Expected nonempty CG:B,I for BAM CIGAR placeholder"
-                    )
-                actual = _Slice(i, i + 4 * count)
-        var width = _width(kind)
-        if width == 0 or (array and (kind == 65 or kind == 100)):
+        else:
             raise Error("Invalid BAM tag type")
-        i += width * count
         if i > len(d):
             raise Error("Truncated BAM tag payload")
     return actual
@@ -110,8 +117,10 @@ def _valid_scores[missing: Bool](scores: Span[Byte, _]) -> Bool:
     return True
 
 
-def decode(d: Span[Byte, _], header: AlignmentHeader) raises -> _Layout:
-    """Validate one BAM record body and locate its variable fields."""
+def decode(
+    d: Span[Byte, _], header: AlignmentHeader, strict: Bool = True
+) raises -> _Layout:
+    """Check the layout and mandatory fields, resolving long CIGAR eagerly."""
     if len(d) < 32:
         raise Error("Short BAM core")
     var ref_id = _signed(d, 0)
@@ -134,14 +143,19 @@ def decode(d: Span[Byte, _], header: AlignmentHeader) raises -> _Layout:
     var name = _Slice(32, name_end - 1)
     if name_end == 34 and d[32] == 42:
         name.end = 32
-    var placeholder = (
-        op_count == 2
-        and _le32(d, name_end) == (n << 4) + 4
-        and (d[name_end + 4] & 15) == 3
-    )
     var cigar = _Slice(name_end, seq)
+    var storage = _Storage.bam
     if aux < len(d):
-        cigar = _check_aux(d, aux, cigar, placeholder)
+        # A leading full soft clip can signal long CIGAR. Resolve the real
+        # operations before any index, projection, or pileup observes the row.
+        var soft_clip = op_count != 0 and _le32(d, name_end) == (n << 4) + 4
+        if strict or soft_clip:
+            var placeholder = (
+                soft_clip and op_count == 2 and (d[name_end + 4] & 15) == 3
+            )
+            cigar = _check_aux(d, aux, cigar, placeholder)
+        else:
+            storage = .bam_pending
     var stats = _CigarStats(0, 0, 0)
     for p in range(cigar.start, cigar.end, 4):
         var op = _le32(d, p)
@@ -177,6 +191,6 @@ def decode(d: Span[Byte, _], header: AlignmentHeader) raises -> _Layout:
             Int32(_signed(d, 28)),
             AlignmentFlags(flags),
             d[9],
-            True,
+            storage,
         ),
     )

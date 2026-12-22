@@ -59,9 +59,11 @@ contracts. A reference formatter failure fails the comparison.
 ## Validation timing
 
 Run `pixi run alignment-validation` after building the drivers. The
-[validation matrix](validation-matrix.md) separates native scan behavior
-from explicit field access and decoding. The runner checks BlazeSeq's
-view and decoded results and records peer behavior independently. It writes
+[validation contract and results](deferred-validation.md) cover encoded
+views, encoded owners, tag access, explicit validation, strict reads and
+full decoding. The runner checks the rejection stage for each input and
+fails if either native peer rejects an input that BlazeSeq accepts at the
+corresponding boundary. It writes
 `.pixi/alignment-suite/validation-matrix.csv`.
 
 ## Performance
@@ -87,7 +89,7 @@ wall time includes startup and teardown. No SAM formatting is timed.
 
 | Mode | BlazeSeq | HTSlib | noodles |
 |---|---|---|---|
-| scan | Checked borrowed next_view | Reused bam1_t via sam_read1 | Reused SAM or BAM Record via read_record |
+| scan | Borrowed next_view with deferred tags | Reused bam1_t via sam_read1 | Reused SAM or BAM Record via read_record |
 | filter | Same plus FLAG and MAPQ | Same plus core access | Same plus field access |
 | full | Reused DecodedAlignment | Reused C++ decoded buffers | Reused RecordBuf |
 
@@ -113,7 +115,9 @@ LD_LIBRARY_PATH="$PWD/.pixi/envs/default/lib" pixi run alignment-scan-profile /p
 ```
 
 [Measured stage costs and allocations](phase2-scan/README.md) cover
-startup, header, BGZF delivery, BAM framing and checked reads. The
+startup, header, BGZF delivery, BAM framing and strict reads. The
+BlazeSeq `strict` probe preserves that validation workload alongside
+the current default `scan`. The
 [driver](profile_scan.py) uses the same one-worker inputs on every path.
 It checks reference counts, inflated byte counts, record counts and
 decoded totals. The idle probe never opens the file and runs once per

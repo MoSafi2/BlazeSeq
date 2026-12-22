@@ -477,7 +477,17 @@ struct AlignmentTag[o: ImmOrigin](TagValue):
         )
 
 
-@fieldwise_init
+def _validate_tags(data: Span[Byte, _], packed: Bool) raises:
+    from blazeseq.bam.decode import _check_aux
+    from blazeseq.sam.scan import _check_tags
+    from .record import _Slice
+
+    if packed:
+        _ = _check_aux(data, 0, _Slice(0, 0), False)
+    else:
+        _check_tags[True](data)
+
+
 struct AlignmentTags[o: ImmOrigin](TagCollection):
     """Ordered access to native auxiliary fields without an index or copies.
 
@@ -489,6 +499,16 @@ struct AlignmentTags[o: ImmOrigin](TagCollection):
     var _packed: Bool
 
     comptime Iter = _TagIter[Self.o]
+
+    def __init__(out self, data: Span[Byte, Self.o], packed: Bool) raises:
+        """Check standalone BAM (packed) or SAM auxiliary bytes before iteration.
+        """
+        _validate_tags(data, packed)
+        self = Self(_checked=data, packed=packed)
+
+    def __init__(out self, *, _checked: Span[Byte, Self.o], packed: Bool):
+        self._data = _checked
+        self._packed = packed
 
     def __iter__(self) -> _TagIter[Self.o]:
         """Visit every stored tag, including a physical BAM CG tag.
@@ -532,7 +552,7 @@ struct _TagIter[o: ImmOrigin](Iterator, TagIterator):
         var i = self.offset
         if i >= len(d):
             raise StopIteration()
-        # The reader validated every boundary before publishing the row.
+        # AlignmentTags validated every boundary before exposing an iterator.
         var k = i + (2 if self.packed else 3)
         var start = i + (3 if self.packed else 5)
         var end = start

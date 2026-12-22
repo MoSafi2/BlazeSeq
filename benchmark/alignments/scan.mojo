@@ -24,7 +24,7 @@ def scan(
                 break
             count += got
     elif kind == "bam":
-        var bam = BamReader(path, backend=backend, workers=workers)
+        var bam = BamReader(path, backend=backend, workers=workers, strict=True)
         if bam.backend() != backend:
             raise Error("Unexpected BAM decoder")
         while case .some(row) = bam.next_view():

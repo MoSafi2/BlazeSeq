@@ -30,7 +30,11 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
     _IndexSource where _positioned[R],
     _QuerySource where _indexed[R],
 ):
-    """Use checked next_view() or next_record() for error-sensitive reads."""
+    """Read SAM with checked mandatory fields and deferred auxiliary values.
+
+    Pass strict=True to any constructor to check all tags during encoded
+    reads. Decoded reads always validate the complete record.
+    """
 
     comptime Position = VirtualOffset
     comptime _Row[o: MutOrigin] = AlignmentView[
@@ -43,6 +47,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
     var _require_dictionary: Bool
     var _number: Int
     var _failed: Bool
+    var _strict: Bool
 
     def __init__(
         out self,
@@ -51,6 +56,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
         max_header_bytes: Int = MAX_CAPACITY,
+        strict: Bool = False,
         require_dictionary: Bool = False,
     ) raises:
         """Read plain SAM from a byte source. Require named references to resolve with require_dictionary=True.
@@ -60,6 +66,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         self._lines = LineIterator(reader^, capacity, True, max_capacity)
         self._header = AlignmentHeader()
         self._failed = False
+        self._strict = strict
         self._number = 0
         self._first = VirtualOffset(0)
         self._require_dictionary = require_dictionary
@@ -92,6 +99,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
         max_header_bytes: Int = MAX_CAPACITY,
+        strict: Bool = False,
         require_dictionary: Bool = False,
     ) raises:
         """Open plain or gzip SAM by path. Named references must match a supplied dictionary.
@@ -101,6 +109,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
             capacity=capacity,
             max_capacity=max_capacity,
             max_header_bytes=max_header_bytes,
+            strict=strict,
             require_dictionary=require_dictionary,
         )
 
@@ -113,6 +122,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
         max_header_bytes: Int = MAX_CAPACITY,
+        strict: Bool = False,
         require_dictionary: Bool = False,
     ) raises -> SamReader[BgzfReader[FileReader]]:
         """Open BGZF SAM with virtual offsets and explicit decoder settings."""
@@ -123,6 +133,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
             capacity=capacity,
             max_capacity=max_capacity,
             max_header_bytes=max_header_bytes,
+            strict=strict,
             require_dictionary=require_dictionary,
         )
 
@@ -159,7 +170,12 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
     def next_view[
         o: MutOrigin
     ](ref[o] self,) raises ParseError -> Optional[Self._Row[o]]:
-        """Borrow one row or return None at clean EOF."""
+        """Borrow one row. Tag validation can be deferred unless strict=True."""
+        return self._next_view(False)
+
+    def _next_view[
+        o: MutOrigin
+    ](ref[o] self, strict: Bool) raises ParseError -> Optional[Self._Row[o]]:
         var pos = Int64(self._lines.stream_position())
         var number = self._lines.get_line_number() + 1
         if self._failed:
@@ -172,7 +188,12 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         self._failed = True
         try:
             if case .some(line) = self._lines.read_line():
-                var layout = scan(line, self._header, self._require_dictionary)
+                var layout = scan(
+                    line,
+                    self._header,
+                    self._require_dictionary,
+                    strict or self._strict,
+                )
                 self._number += 1
                 self._failed = False
                 return AlignmentView(line, layout, line)
@@ -185,9 +206,9 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         mut self, mut record: DecodedAlignment
     ) raises ParseError -> Bool:
         """Replace the decoded owner on success. Preserve it on EOF or error."""
-        guard case .some(row) = self.next_view() else:
+        guard case .some(row) = self._next_view(True) else:
             return False
-        record.replace(row)
+        row._store_checked(record)
         return True
 
     def read_into(

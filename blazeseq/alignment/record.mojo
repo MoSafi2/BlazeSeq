@@ -8,7 +8,7 @@ from .modifications import (
     ModificationError,
     _parse_modifications,
 )
-from .tags import AlignmentTags, AlignmentTag, TagCollection
+from .tags import AlignmentTags, AlignmentTag, TagCollection, _validate_tags
 from .fields import (
     AlignmentBases,
     AlignmentBytes,
@@ -162,8 +162,9 @@ trait Alignment:
         """Borrow the resolved mate reference name."""
         ...
 
-    def tags[borrow: ImmOrigin](ref[borrow] self) -> Self.Tags[borrow]:
-        """Borrow the auxiliary fields."""
+    def tags[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Tags[borrow]:
+        """Validate any deferred auxiliary data and borrow the whole collection.
+        """
         ...
 
     def tag[
@@ -179,20 +180,31 @@ trait Alignment:
     ](
         ref[borrow] self, standard: StringSpan, legacy: StringSpan
     ) raises ModificationError -> Optional[Self.Tags[borrow].Iter.Element]:
-        """Prefer the standard spelling even when its value is malformed."""
         try:
-            var tag = self.tag(standard)
-            if tag:
-                return tag^
-            return self.tag(legacy)
+            return Self._lookup_modification(self.tags(), standard, legacy)
         except:
             raise ModificationError(.tag_access, None, None)
 
-    def _validate_mn(self, sequence_length: Int) raises ModificationError:
+    @staticmethod
+    def _lookup_modification[
+        T: TagCollection
+    ](tags: T, standard: StringSpan, legacy: StringSpan) raises -> Optional[
+        T.Iter.Element
+    ]:
+        """Prefer the standard spelling even when its value is malformed."""
+        var tag = tags.get(standard)
+        if tag:
+            return tag^
+        return tags.get(legacy)
+
+    @staticmethod
+    def _validate_mn[
+        T: TagCollection
+    ](tags: T, sequence_length: Int) raises ModificationError:
         """Check MN even when missing SEQ prevents a length comparison."""
-        var tag: type_of(self.tag("MN"))
+        var tag: Optional[T.Iter.Element]
         try:
-            tag = self.tag("MN")
+            tag = tags.get("MN")
         except:
             raise ModificationError(.tag_access, None, None)
         if case .some(field) = tag:
@@ -218,16 +230,23 @@ trait Alignment:
         Positions index the stored sequence. Groups own all returned data
         and remain valid after reader advancement or owner replacement.
         """
-        var tag = self._modification_tag("MM", "Mm")
+        # Validate a deferred section only once across MM, Mm and MN.
+        var tags: type_of(self.tags())
+        var tag: Optional[type_of(tags).Iter.Element]
+        try:
+            tags = self.tags()
+            tag = Self._lookup_modification(tags, "MM", "Mm")
+        except:
+            raise ModificationError(.tag_access, None, None)
         if case .some(field) = tag:
 
             def parse(
                 data: Span[Byte, _]
-            ) raises ModificationError {imm self} -> List[
+            ) raises ModificationError {imm self, imm tags} -> List[
                 BaseModificationGroup
             ]:
                 var sequence = self.sequence()
-                self._validate_mn(len(sequence))
+                Self._validate_mn(tags, len(sequence))
                 return _parse_modifications(
                     data, sequence, self.flags().is_reverse()
                 )
@@ -396,6 +415,22 @@ struct _Slice(ImplicitlyCopyable):
         return StringSpan(unsafe_from_utf8=self.get(data))
 
 
+enum _Storage(Equatable, TrivialRegisterPassable):
+    # Share the previous encoding byte. An encoded copy retains the same
+    # validation state, even when it outlives its reader and dictionary.
+    case sam
+    case bam
+    case sam_pending
+    case bam_pending
+
+    def packed(self) -> Bool:
+        return self == .bam or self == .bam_pending
+
+    def validate(self, data: Span[Byte, _]) raises:
+        if self == .bam_pending or self == .sam_pending:
+            _validate_tags(data, self == .bam_pending)
+
+
 @fieldwise_init
 struct _Core(ImplicitlyCopyable):
     # Both parsers check signed coordinates and TLEN before narrowing.
@@ -407,11 +442,11 @@ struct _Core(ImplicitlyCopyable):
     var tlen: Int32
     var flags: AlignmentFlags
     var mapq: Byte
-    var packed: Bool
+    var storage: _Storage
 
     @staticmethod
     def missing() -> Self:
-        return Self(-1, -1, -1, -1, 0, AlignmentFlags.UNMAPPED, 255, False)
+        return Self(-1, -1, -1, -1, 0, AlignmentFlags.UNMAPPED, 255, .sam)
 
 
 @fieldwise_init
@@ -443,7 +478,7 @@ struct _Layout(ImplicitlyCopyable):
         return AlignmentSequence[o, encoding](
             self.bases.get(data),
             self.length,
-            self.core.packed,
+            self.core.storage.packed(),
         )
 
     def quality_view[
@@ -451,7 +486,7 @@ struct _Layout(ImplicitlyCopyable):
     ](self, data: Span[Byte, o]) -> AlignmentQuality[o]:
         return AlignmentQuality(
             self.scores.get(data),
-            Byte(0 if self.core.packed else 33),
+            Byte(0 if self.core.storage.packed() else 33),
         )
 
     def cigar_view[
@@ -459,7 +494,7 @@ struct _Layout(ImplicitlyCopyable):
     ](self, data: Span[Byte, o]) -> AlignmentCigar[o]:
         return AlignmentCigar(
             self.cigar.get(data),
-            self.core.packed,
+            self.core.storage.packed(),
             self.stats,
         )
 
@@ -524,7 +559,10 @@ trait _EncodedAlignment(_AlignmentScalars):
     def _uses_cg(self) -> Bool:
         # Only expanded BAM CIGARs point inside the auxiliary payload.
         ref layout = self._metadata()
-        return layout.core.packed and layout.cigar.start > layout.tags.start
+        return (
+            layout.core.storage.packed()
+            and layout.cigar.start > layout.tags.start
+        )
 
     def sequence_length(self) -> Int:
         """Count stored bases, returning zero for missing sequence."""
@@ -532,7 +570,7 @@ trait _EncodedAlignment(_AlignmentScalars):
 
     def is_bam(self) -> Bool:
         """Return whether the backing record uses BAM encoding."""
-        return self._metadata().core.packed
+        return self._metadata().core.storage.packed()
 
 
 @fieldwise_init
@@ -610,26 +648,42 @@ struct AlignmentView[o: ImmOrigin, h: ImmOrigin = o, encoding: Int = SAM](
         """Borrow the logical CIGAR for typed iteration and formatting."""
         return self._layout.cigar_view(self._data)
 
-    def tags[borrow: ImmOrigin](ref[borrow] self) -> AlignmentTags[Self.o]:
-        """Borrow auxiliary fields in their original order.
+    def validate(self) raises:
+        """Finish all deferred checks without copying or decoding the row."""
+        self._layout.core.storage.validate(self.raw_tags())
 
-        Returns:
-            An iterable view over the original SAM or BAM fields.
+    def tags[
+        borrow: ImmOrigin
+    ](ref[borrow] self) raises -> AlignmentTags[Self.o]:
+        """Check the complete tag section before exposing any typed field.
+
+        Retain the returned collection for repeated lookups on a deferred row.
         """
+        self.validate()
+        return self._checked_tags()
+
+    def _checked_tags(self) -> AlignmentTags[Self.o]:
         comptime if Self.encoding == OWNED:
-            return AlignmentTags(self.raw_tags(), self.is_bam())
+            return AlignmentTags(_checked=self.raw_tags(), packed=self.is_bam())
         else:
-            return AlignmentTags(self.raw_tags(), Self.encoding == BAM)
+            return AlignmentTags(
+                _checked=self.raw_tags(), packed=Self.encoding == BAM
+            )
 
     def raw_tags(self) -> Span[Byte, Self.o]:
-        """Native BAM auxiliary bytes or tab-delimited SAM tags."""
+        """Native auxiliary bytes. This intentionally skips deferred checks."""
         return self._layout.tags.get(self._data)
 
     def _store(self, mut record: AlignmentRecord):
         record.replace(self)
 
-    def _store(self, mut record: DecodedAlignment):
-        record.replace(self)
+    def _store_checked(self, mut record: DecodedAlignment):
+        # The reader requested a strict view, so failure is already contextual.
+        debug_assert(
+            self._layout.core.storage == .bam
+            or self._layout.core.storage == .sam
+        )
+        record._replace(self, self._checked_tags())
 
     def to_record(self) -> AlignmentRecord:
         """Copy this row and referenced names into an independent owner."""
@@ -698,7 +752,7 @@ struct AlignmentRecord(Movable, _EncodedAlignment):
         self._data.clear()
         self._data.extend(row._data)
         var layout = row._layout
-        if layout.core.packed:
+        if layout.core.storage.packed():
             # The reader's header can disappear while this owner is retained.
             var same = layout._same_reference()
             var start = len(self._data)
@@ -755,14 +809,15 @@ struct AlignmentRecord(Movable, _EncodedAlignment):
         """Borrow the logical CIGAR for typed iteration and formatting."""
         return self._layout.cigar_view(Span(self._data))
 
-    def tags[borrow: ImmOrigin](ref[borrow] self) -> Self.Tags[borrow]:
-        """Borrow auxiliary fields in their original order.
+    def validate(self) raises:
+        """Finish any deferred checks on the retained encoded bytes."""
+        self._layout.core.storage.validate(self.raw_tags())
 
-        Returns:
-            An iterable view over the original SAM or BAM fields.
-        """
-        return AlignmentTags(self.raw_tags(), self.is_bam())
+    def tags[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Tags[borrow]:
+        """Borrow checked tags. Reuse this collection for multiple lookups."""
+        self.validate()
+        return AlignmentTags(_checked=self.raw_tags(), packed=self.is_bam())
 
     def raw_tags(self) -> Span[Byte, type_of(Span(self._data)).origin]:
-        """Native BAM auxiliary bytes or tab-delimited SAM tags."""
+        """Native auxiliary bytes. This intentionally skips deferred checks."""
         return self._layout.tags.get(Span(self._data))

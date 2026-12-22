@@ -107,6 +107,14 @@ def owners[R: _AlignmentReader](mut reader: R, mode: String) raises:
                     + len(row.cigar())
                     + len(row.tags())
                 )
+    elif mode == "encoded" or mode == "validate-encoded":
+        var record = AlignmentRecord()
+        var validate = mode == "validate-encoded"
+        while reader.read_into(record):
+            if validate:
+                record.validate()
+            count += 1
+            total += record.sequence_length()
     elif mode == "dump-owned":
         var record = AlignmentRecord()
         while reader.read_into(record):
@@ -156,6 +164,13 @@ def scan[R: Reader](var reader: SamReader[R], mode: String) raises:
     if mode == "pileup":
         pileup(reader^)
         return
+    if mode == "access":
+        var checked = 0
+        while case .some(row) = reader.next_view():
+            _ = row.tags()
+            checked += 1
+        print(checked, 0)
+        return
     if mode.startswith("dump"):
         dictionary(reader.header())
     if mode != "dump-view" and mode != "filter" and mode != "scan":
@@ -193,6 +208,13 @@ def scan(var reader: BamReader, mode: String) raises:
         return
     if mode == "pileup":
         pileup(reader^)
+        return
+    if mode == "access":
+        var checked = 0
+        while case .some(row) = reader.next_view():
+            _ = row.tags()
+            checked += 1
+        print(checked, 0)
         return
     if mode.startswith("dump"):
         dictionary(reader.header())
@@ -236,6 +258,8 @@ def main() raises:
     var args = argv()
     var path = args[1]
     var workers = Int(args[3])
+    var strict = args[2] == "strict"
+    var mode = String("scan") if strict else args[2]
     if args[2] == "idle":
         print(0, 0)
     elif args[2] == "bgzf" or args[2] == "inflate":
@@ -243,8 +267,8 @@ def main() raises:
             raise Error("Delivery probes require one worker")
         drain(path, args[2])
     elif path.endswith(".bam"):
-        scan(BamReader(path, workers=workers), args[2])
+        scan(BamReader(path, workers=workers, strict=strict), mode)
     elif path.endswith(".bgz"):
-        scan(SamReader.open_bgzf(path, workers=workers), args[2])
+        scan(SamReader.open_bgzf(path, workers=workers, strict=strict), mode)
     else:
-        scan(SamReader(path), args[2])
+        scan(SamReader(path, strict=strict), mode)

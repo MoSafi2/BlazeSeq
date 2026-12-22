@@ -1,5 +1,8 @@
 # Phase 2 · BlazeSeq, HTSlib and noodles
 
+> Historical results with eager validation. See the [current reader contract
+> and paired measurements](deferred-validation.md).
+
 Benchmark of [`e3b8a50e`](https://github.com/MoSafi2/BlazeSeq/commit/e3b8a50eda007d562c80290e10aa929cb42d23a7)
 on one Intel Core i7-13700K performance core. [Raw trials](phase2-peers.csv)
 include wall time, CPU time, peak RSS, counts and throughput.

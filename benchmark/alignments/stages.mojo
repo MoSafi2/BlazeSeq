@@ -9,7 +9,9 @@ from std.sys import argv
 
 def main() raises:
     var args = argv()
-    var reader = BamReader[FileReader](decoded=FileReader(Path(args[1])))
+    var reader = BamReader[FileReader](
+        decoded=FileReader(Path(args[1])), strict=True
+    )
     var mode = args[2]
     var count = 0
     var total = 0

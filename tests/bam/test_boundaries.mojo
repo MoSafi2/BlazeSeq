@@ -80,16 +80,22 @@ def frame(data: List[Byte]) -> List[Byte]:
     return result^
 
 
-def reader(data: List[Byte]) raises -> BamReader[BgzfReader[MemoryReader]]:
+def reader(
+    data: List[Byte], *, strict: Bool = False
+) raises -> BamReader[BgzfReader[MemoryReader]]:
     var stream = header()
     stream.extend(frame(data))
-    return BamReader(MemoryReader(member(stream)), capacity=1)
+    return BamReader(MemoryReader(member(stream)), capacity=1, strict=strict)
 
 
 def reject(data: List[Byte], reason: String) raises:
-    var r = reader(data)
+    var r = reader(data, strict=True)
     with assert_raises(contains=reason):
         _ = r.next_view()
+    # The default may defer tags, but no malformed body may pass validate().
+    var ordinary = reader(data)
+    with assert_raises(contains=reason):
+        ordinary.next_view().value().validate()
 
 
 def bad_header(data: List[Byte], reason: String) raises:
@@ -428,8 +434,12 @@ def test_auxiliary_validation() raises:
         var data = body()
         data.extend(Span(tags))
         with assert_raises():
-            var r = reader(data)
+            var r = reader(data, strict=True)
             _ = r.next_view()
+        var deferred = reader(data)
+        var row = deferred.next_view().value()
+        with assert_raises():
+            _ = row.tags()
 
 
 def test_short_cg() raises:
@@ -450,7 +460,9 @@ def test_short_cg() raises:
     data[len(data) - 4] = 31
     reject(data, "opcode")
     data[48] = 67
-    reject(data, "CG:B,I")
+    var bad = reader(data)
+    with assert_raises(contains="CG:B,I"):
+        _ = bad.next_view()
 
 
 def test_qname_chunk_boundaries() raises:

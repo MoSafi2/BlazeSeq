@@ -1,5 +1,8 @@
 # Phase 2 · Sequential BAM scan profile
 
+> Historical results with eager validation. See the [current reader contract
+> and paired measurements](../deferred-validation.md).
+
 On 6,412,020 chr11 records the median BlazeSeq scan took **2.236 s**.
 Of this, the BGZF delivery workload took **1.756 s**. Framing added
 **26 ms** and returning checked views added **454 ms**. Removing the

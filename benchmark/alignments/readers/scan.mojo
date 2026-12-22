@@ -90,7 +90,9 @@ struct Decoded(Movable):
 
 def main() raises:
     var args = argv()
-    var reader = BamReader(args[1], workers=Int(args[2]), backend=.libdeflate)
+    var reader = BamReader(
+        args[1], workers=Int(args[2]), backend=.libdeflate, strict=True
+    )
     var count = 0
     var total = 0
     if args[3] == "raw":
