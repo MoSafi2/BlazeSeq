@@ -19,6 +19,7 @@ from blazeseq.alignment.query import (
     _QueryMode,
     _Chunk,
     _merge,
+    _sort,
 )
 
 
@@ -234,6 +235,7 @@ struct Index(Movable, Sized):
                 var windows = c.count(8)
                 for _ in range(windows):
                     linear.append(c.offset())
+            _sort(bins)
             self._refs.append(_Reference(bins^, chunks^, linear^, metadata))
         if c.pos != len(data):
             self._unplaced = c.offset()
@@ -288,11 +290,14 @@ struct Index(Movable, Sized):
             if id < 0 or region.start < 0 or region.end < region.start:
                 raise Error("Unknown reference or invalid alignment interval")
             if region.end > region.start:
+                if region.end > 1 << (self._shift + 3 * self._depth):
+                    raise Error(
+                        "Interval outside alignment index coordinate range"
+                    )
                 windows.append(_Interval(id, region.start, region.end))
         _merge(windows)
         var chunks = List[_Chunk]()
-        for window in windows:
-            self._select(window, chunks)
+        self._select(windows, chunks)
         _merge(chunks)
         return AlignmentQueryPlan(
             windows^, chunks^, len(self), .regions, header._sam
@@ -311,33 +316,35 @@ struct Index(Movable, Sized):
             List[_Interval](), chunks^, len(self), mode, self._sam
         )
 
-    def _select(self, region: _Interval, mut out_chunks: List[_Chunk]) raises:
-        if region.end > 1 << (self._shift + 3 * self._depth):
-            raise Error("Interval outside alignment index coordinate range")
-        ref entry = self._refs[region.id]
-        var lower = UInt64(0)
-        var window = region.start >> self._shift
-        if window < len(entry.linear):
-            lower = entry.linear[window]
-        for b in entry.bins:
-            # At each level eight child bins cover one parent. Select the
-            # unique level for this bin and compare its ordinal to the query.
-            var level = self._depth
-            while level and b.number < ((1 << (3 * level)) - 1) // 7:
-                level -= 1
-            var ordinal = b.number - ((1 << (3 * level)) - 1) // 7
+    def _select(self, windows: List[_Interval], mut chunks: List[_Chunk]):
+        for level in range(self._depth + 1):
             var shift = self._shift + 3 * (self._depth - level)
-            if (
-                ordinal < region.start >> shift
-                or ordinal > (region.end - 1) >> shift
-            ):
-                continue
-            for i in range(b.first, b.limit):
-                var chunk = entry.chunks[i]
-                if chunk.end > lower:
-                    out_chunks.append(
-                        _Chunk(max(lower, chunk.start), chunk.end)
-                    )
+            var base = ((1 << (3 * level)) - 1) // 7
+            var previous_id = -1
+            var previous_last = -1
+            var previous_lower = UInt64(0)
+            for w in windows:
+                ref entry = self._refs[w.id]
+                var lower = UInt64(0)
+                var window = w.start >> self._shift
+                if window < len(entry.linear):
+                    lower = entry.linear[window]
+                var first = base + (w.start >> shift)
+                var last = base + ((w.end - 1) >> shift)
+                # Disjoint intervals can only share the boundary bin at
+                # this level. A smaller BAI offset can expose earlier chunks.
+                if (
+                    w.id == previous_id
+                    and first == previous_last
+                    and lower >= previous_lower
+                ):
+                    first += 1
+                    if first > last:
+                        continue
+                entry.select(first, last, lower, chunks)
+                previous_id = w.id
+                previous_last = last
+                previous_lower = lower
 
 
 struct IndexBuilder(Movable):

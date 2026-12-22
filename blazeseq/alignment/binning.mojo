@@ -1,14 +1,17 @@
 """Internal BGZF binning independent of alignment record encoding."""
 
 from blazeseq.io import VirtualOffset
-from .query import _Chunk
+from .query import _Chunk, _Ordered, _sort
 
 
 @fieldwise_init
-struct _Bin(ImplicitlyCopyable):
+struct _Bin(_Ordered):
     var number: Int
     var first: Int
     var limit: Int
+
+    def before(self, other: Self) -> Bool:
+        return self.number <= other.number
 
 
 @fieldwise_init
@@ -31,6 +34,27 @@ struct _Reference(Movable):
     var chunks: List[_Chunk]
     var linear: List[UInt64]
     var metadata: Optional[IndexMetadata]
+
+    def select(
+        self, first: Int, last: Int, lower: UInt64, mut out_chunks: List[_Chunk]
+    ):
+        var lo = 0
+        var hi = len(self.bins)
+        while lo < hi:
+            var mid = (lo + hi) // 2
+            if self.bins[mid].number < first:
+                lo = mid + 1
+            else:
+                hi = mid
+        while lo < len(self.bins) and self.bins[lo].number <= last:
+            var b = self.bins[lo]
+            for i in range(b.first, b.limit):
+                var chunk = self.chunks[i]
+                if chunk.end > lower:
+                    out_chunks.append(
+                        _Chunk(max(lower, chunk.start), chunk.end)
+                    )
+            lo += 1
 
 
 struct _BinningIndexBuilder(Movable):
@@ -65,6 +89,7 @@ struct _BinningIndexBuilder(Movable):
             var first = len(entry.chunks)
             entry.chunks.extend(Span(self.pending[number]))
             entry.bins.append(_Bin(number, first, len(entry.chunks)))
+        _sort(entry.bins)
         self.pending.clear()
 
     def _fill_through(mut self, id: Int):

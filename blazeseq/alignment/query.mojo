@@ -3,10 +3,12 @@
 from .record import Alignment
 
 
-trait _Range(Deinitable, ImplicitlyCopyable):
+trait _Ordered(Deinitable, ImplicitlyCopyable):
     def before(self, other: Self) -> Bool:
         ...
 
+
+trait _Range(_Ordered):
     def absorb(mut self, other: Self) -> Bool:
         ...
 
@@ -16,6 +18,9 @@ struct _Interval(_Range):
     var id: Int
     var start: Int
     var end: Int
+
+    def precedes(self, tid: Int, pos: Int) -> Bool:
+        return self.id < tid or (self.id == tid and self.end <= pos)
 
     def before(self, other: Self) -> Bool:
         return self.id < other.id or (
@@ -44,8 +49,7 @@ struct _Chunk(_Range):
         return True
 
 
-def _merge[T: _Range](mut chunks: List[T]):
-    # Sort and union genomic intervals or virtual file ranges.
+def _sort[T: _Ordered](mut chunks: List[T]):
     var n = len(chunks)
     if n < 2:
         return
@@ -66,8 +70,13 @@ def _merge[T: _Range](mut chunks: List[T]):
                     b += 1
         chunks, temp = temp^, chunks^
         width *= 2
+
+
+def _merge[T: _Range](mut chunks: List[T]):
+    # Union genomic intervals or virtual file ranges.
+    _sort(chunks)
     var j = 0
-    for i in range(1, n):
+    for i in range(1, len(chunks)):
         var chunk = chunks[i]
         if not chunks[j].absorb(chunk):
             j += 1
@@ -83,7 +92,9 @@ trait _PlanStorage(Deinitable, Movable):
     def _chunk(self, i: Int, first: UInt64) -> Optional[_Chunk]:
         ...
 
-    def _matches[A: Alignment](self, ref row: A) raises -> Bool:
+    def _matches[
+        A: Alignment
+    ](self, ref row: A, mut window: Int) raises -> Bool:
         ...
 
 
@@ -116,8 +127,10 @@ struct AlignmentQueryPlan(_PlanStorage):
     def _chunk(self, i: Int, first: UInt64) -> Optional[_Chunk]:
         return self._view()._chunk(i, first)
 
-    def _matches[A: Alignment](self, ref row: A) raises -> Bool:
-        return self._view()._matches(row)
+    def _matches[
+        A: Alignment
+    ](self, ref row: A, mut window: Int) raises -> Bool:
+        return self._view()._matches(row, window)
 
     def interval_count(self) -> Int:
         """Return the number of disjoint genomic intervals after normalization.
@@ -154,7 +167,9 @@ struct _PlanView[w: ImmOrigin, c: ImmOrigin](_PlanStorage):
             chunk.start = max(first, chunk.start)
         return chunk
 
-    def _matches[A: Alignment](self, ref row: A) raises -> Bool:
+    def _matches[
+        A: Alignment
+    ](self, ref row: A, mut window: Int) raises -> Bool:
         match self._mode:
             case .unplaced:
                 return not row.reference_id()
@@ -164,12 +179,22 @@ struct _PlanView[w: ImmOrigin, c: ImmOrigin](_PlanStorage):
                 pass
         var id = row.reference_id().or_else(-1)
         var pos = row.position().or_else(-1)
-        for w in self._windows:
-            if (
-                id == w.id
-                and pos >= 0
-                and pos < w.end
-                and row.overlap_end().or_else(-1) > w.start
-            ):
-                return True
+        if id < 0 or pos < 0:
+            return False
+        # The disjoint windows are ordered by end as well as start.
+        # Recover the first possible match if coordinates went backwards.
+        if window and not self._windows[window - 1].precedes(id, pos):
+            var hi = window
+            window = 0
+            while window < hi:
+                var mid = (window + hi) // 2
+                if self._windows[mid].precedes(id, pos):
+                    window = mid + 1
+                else:
+                    hi = mid
+        while window < len(self._windows):
+            var w = self._windows[window]
+            if not w.precedes(id, pos):
+                return w.id == id and row.overlap_end().or_else(-1) > w.start
+            window += 1
         return False

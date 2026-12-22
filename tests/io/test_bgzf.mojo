@@ -324,5 +324,47 @@ def test_repeated_seek_with_outstanding_groups() raises:
             assert_true(r.tell() == VirtualOffset(offset + 67, 0))
 
 
+def test_short_range_resumes_and_seek_clears_hint() raises:
+    var data = abc()
+    data.extend(abc())
+    data.extend(extra())
+    var r = BgzfReader(MemoryReader(data^), workers=3)
+    var buf = List[Byte](length=3, fill=0)
+    var start = VirtualOffset(0, 0)
+    r.seek(start)
+    r._hint_range(start, VirtualOffset(31, 1))
+    for _ in range(2):
+        assert_equal(read_into_span(r, Span(buf), 3), UInt64(3))
+        assert_true(not r._pool.active())
+    assert_equal(read_into_span(r, Span(buf), 3), UInt64(3))
+    assert_true(r._pool.active())
+    r.seek(start)
+    assert_equal(read_into_span(r, Span(buf), 3), UInt64(3))
+    assert_true(r._pool.active())
+
+
+def test_parallel_range_boundary_and_resume() raises:
+    # Span more than two compressed groups and wrap the slot ring.
+    var n = 8500
+    var data = List[Byte]()
+    for _ in range(n + 4):
+        data.extend(abc())
+    var r = BgzfReader(MemoryReader(data^), workers=3)
+    var buf = List[Byte](length=3, fill=0)
+    for within in [0, 1]:
+        var start = VirtualOffset(0, 1)
+        r.seek(start)
+        r._hint_range(start, VirtualOffset(31 * n, within))
+        assert_equal(read_into_span(r, Span(buf), 3), UInt64(2))
+        for _ in range(n - 1 + within):
+            assert_equal(read_into_span(r, Span(buf), 3), UInt64(3))
+        # This slot remains owned by the caller until the next refill.
+        assert_true(r._pool.active())
+        assert_equal(len(r._stream[].groups[r._group].frames), r._frame_index)
+        assert_true(r.tell() == VirtualOffset(31 * (n + within), 0))
+        assert_equal(read_into_span(r, Span(buf), 3), UInt64(3))
+        assert_equal(buf[0], Byte(97))
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

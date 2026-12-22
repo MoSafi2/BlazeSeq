@@ -285,5 +285,66 @@ def test_independent_index() raises:
     assert_true(not both.next_view())
 
 
+def test_window_regression() raises:
+    var r = BamReader(BAM)
+    var idx = Index.discover(BAM)
+    var regions: List[Region] = [
+        Region("chr1", 0, 1),
+        Region("chr1", 3, 4),
+        Region("chr1", 30000, 30001),
+        Region("chr2", 99, 100),
+    ]
+    var plan = idx.plan(r.header(), regions)
+    var first = r.next_record()
+    var second = r.next_record()
+    var window = 0
+    while case .some(row) = r.next_view():
+        _ = plan._matches(row, window)
+    assert_equal(window, 3)
+    assert_true(plan._matches(second.value(), window))
+    assert_equal(window, 1)
+    assert_true(plan._matches(first.value(), window))
+    assert_equal(window, 0)
+
+
+def test_shared_parent_bin_lower_bound() raises:
+    from blazeseq.alignment.binning import _Bin
+    from blazeseq.alignment.query import _Chunk
+
+    var r = BamReader(BAM)
+    var index = Index(BAM + ".bai")
+    # Three disjoint windows share a parent bin. The last BAI lower
+    # bound goes backwards and must restore the early part of its chunk.
+    index._refs[0].bins = [_Bin(0, 0, 1)]
+    index._refs[0].chunks = [_Chunk(10, 100)]
+    index._refs[0].linear = [40, 80, 20]
+    var windows: List[Region] = [
+        Region("chr1", 0, 1),
+        Region("chr1", 16384, 16385),
+        Region("chr1", 32768, 32769),
+    ]
+    var plan = index.plan(r.header(), windows)
+    assert_equal(plan.chunk_count(), 1)
+    assert_equal(plan._chunks[0].start, UInt64(20))
+    assert_equal(plan._chunks[0].end, UInt64(100))
+
+
+def test_many_windows_and_early_exit() raises:
+    var regions = List[Region]()
+    for i in range(1000):
+        regions.append(Region("chr1", 10 + i * 20, 11 + i * 20))
+    regions.append(Region("chr2", 99, 100))
+    for suffix in [".bai", ".csi"]:
+        var r = BamReader(BAM, workers=4)
+        var plan = Index(BAM + suffix).plan(r.header(), regions)
+        var query = r.execute(plan)
+        assert_equal(String(query.next_view().value().qname()), "skip")
+        assert_equal(String(r.next_view().value().qname()), "del")
+        var again = r.execute(plan)
+        assert_equal(String(again.next_view().value().qname()), "skip")
+        assert_equal(String(again.next_view().value().qname()), "other")
+        assert_true(not again.next_view())
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

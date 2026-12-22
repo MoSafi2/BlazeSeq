@@ -110,12 +110,12 @@ and document intentional differences.
 - [ ] **Phase 3 — Plan partitioning (D).** Divide execution among independent
   readers. Ensure each matching record is emitted once, including records
   spanning multiple regions or BGZF blocks. Preserve file order when required.
-
-- [ ] **High priority — Deferred research on multi-region query algorithms.**
-  Planning scans every populated bin on a reference for each requested interval.
-  Filtering can test every interval for each candidate record, making large panels costly.
-  Review newer indexing and interval intersection algorithms before choosing a design.
-  Benchmark sparse and dense queries for latency, memory use and parallel scalability.
+- [x] **Multi-region query execution.** Select sorted bins by level, skip
+  redundant boundary bins, advance a cursor through disjoint intervals and
+  bound BGZF inflation to the requested virtual range.
+- [ ] **Query scheduling follow-up.** Revisit persistent workers and merging
+  nearby chunks if broader measurements justify the added complexity. Check
+  memory use and scaling across core counts and storage devices.
 
 ## Index construction lifecycle
 

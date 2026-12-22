@@ -35,6 +35,21 @@ specific cases. Full differential coverage is still open.
 | BAM fs/index.rs and index/indexer.rs | Index.build and IndexBuilder | bam/test_build_index covers sort order, tied positions, empty references, unplaced tails, truncation, forward-only sources, virtual offset continuity, cross-member records and the BAI/CSI boundary. Construction is in memory only. |
 | SAM fs/index.rs and io/indexed_reader.rs | Index.build, IndexBuilder, discover, plan, SamReader.open_bgzf, tell, seek, query, query_many, query_unmapped and execute | sam/test_index compares in-memory BAI and CSI with samtools 1.25 sidecars and noodles-sam 0.96.0 CSI. bam/test_positioning covers split records, CRLF, missing final newline, empty inputs, unplaced tails and references beyond the BAI limit. |
 
+### Multi-region traversal
+
+Index loading and construction sort populated bin descriptors by number.
+The planner searches each binning level for the normalized intervals and
+unions the selected chunks. It revisits a shared boundary bin when the
+BAI lower offset decreases. Each execution keeps its own interval cursor,
+with binary search to recover from backward coordinate jumps.
+
+For indexed BAM and BGZF SAM, chunks spanning less than two compressed
+input groups (256 KiB) inflate synchronously. Larger chunks can use the
+configured workers. The feeder pauses after the last requested member.
+A subsequent sequential read can continue past that boundary. The hint
+limits speculative inflation, while the underlying byte reader may buffer
+additional compressed data.
+
 ## Comparison rules
 
 - Convert noodles one-based positions to zero-based starts. A nonempty
