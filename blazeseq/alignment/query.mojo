@@ -35,9 +35,16 @@ struct _Interval(_Range):
 
 
 @fieldwise_init
-struct _Chunk(_Range):
+struct _Chunk(ImplicitlyCopyable):
     var start: UInt64
     var end: UInt64
+
+
+@fieldwise_init
+struct _PlannedChunk(_Range):
+    var start: UInt64
+    var end: UInt64
+    var last_window: Int
 
     def before(self, other: Self) -> Bool:
         return self.start <= other.start
@@ -45,6 +52,8 @@ struct _Chunk(_Range):
     def absorb(mut self, other: Self) -> Bool:
         if other.start > self.end:
             return False
+        # The union remains relevant until all contributing windows expire.
+        self.last_window = max(self.last_window, other.last_window)
         self.end = max(self.end, other.end)
         return True
 
@@ -89,7 +98,7 @@ trait _PlanStorage(Deinitable, Movable):
     def _pileup_target(self, tid: Int, pos: Int, mut window: Int) -> Int:
         ...
 
-    def _chunk(self, i: Int, first: UInt64) -> Optional[_Chunk]:
+    def _chunk(self, i: Int, first: UInt64) -> Optional[_PlannedChunk]:
         ...
 
     def _matches[
@@ -109,7 +118,7 @@ struct AlignmentQueryPlan(_PlanStorage):
     """Reusable selection for one indexed file. Owns no reader or index."""
 
     var _windows: List[_Interval]
-    var _chunks: List[_Chunk]
+    var _chunks: List[_PlannedChunk]
     var _reference_count: Int
     var _mode: _QueryMode
     var _sam: Optional[Bool]
@@ -124,7 +133,7 @@ struct AlignmentQueryPlan(_PlanStorage):
     def _pileup_target(self, tid: Int, pos: Int, mut window: Int) -> Int:
         return self._view()._pileup_target(tid, pos, window)
 
-    def _chunk(self, i: Int, first: UInt64) -> Optional[_Chunk]:
+    def _chunk(self, i: Int, first: UInt64) -> Optional[_PlannedChunk]:
         return self._view()._chunk(i, first)
 
     def _matches[
@@ -146,7 +155,7 @@ struct AlignmentQueryPlan(_PlanStorage):
 struct _PlanView[w: ImmOrigin, c: ImmOrigin](_PlanStorage):
     # Borrow the list elements so replacing an active plan invalidates the cursor.
     var _windows: Span[_Interval, Self.w]
-    var _chunks: Span[_Chunk, Self.c]
+    var _chunks: Span[_PlannedChunk, Self.c]
     var _mode: _QueryMode
 
     def _pileup_target(self, tid: Int, pos: Int, mut window: Int) -> Int:
@@ -159,7 +168,7 @@ struct _PlanView[w: ImmOrigin, c: ImmOrigin](_PlanStorage):
             window += 1
         return Int.max
 
-    def _chunk(self, i: Int, first: UInt64) -> Optional[_Chunk]:
+    def _chunk(self, i: Int, first: UInt64) -> Optional[_PlannedChunk]:
         if i >= len(self._chunks):
             return None
         var chunk = self._chunks[i]

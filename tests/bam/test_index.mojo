@@ -317,7 +317,7 @@ def test_shared_parent_bin_lower_bound() raises:
     # bound goes backwards and must restore the early part of its chunk.
     index._refs[0].bins = [_Bin(0, 0, 1)]
     index._refs[0].chunks = [_Chunk(10, 100)]
-    index._refs[0].linear = [40, 80, 20]
+    index._refs[0].offsets = [40, 80, 20]
     var windows: List[Region] = [
         Region("chr1", 0, 1),
         Region("chr1", 16384, 16385),
@@ -344,6 +344,103 @@ def test_many_windows_and_early_exit() raises:
         assert_equal(String(again.next_view().value().qname()), "skip")
         assert_equal(String(again.next_view().value().qname()), "other")
         assert_true(not again.next_view())
+
+
+def test_compact_index_layouts() raises:
+    from std.sys import size_of
+    from blazeseq.alignment.binning import _Bin
+    from blazeseq.alignment.query import _Chunk, _PlannedChunk
+
+    assert_equal(size_of[_Chunk](), 16)
+    comptime if size_of[Int]() == 8:
+        assert_equal(size_of[_Bin](), 24)
+        assert_equal(size_of[_PlannedChunk](), 24)
+
+
+def test_csi_sparse_bounds() raises:
+    from test_boundaries import put
+
+    # Depth two. Bin 2 starts at the same coordinate as leaf 17.
+    # Write out of order so sorting must keep each loffset with its bin.
+    var data: List[Byte] = [67, 83, 73, 1]
+    for v in [14, 2, 0, 2, 6]:
+        put(data, v)
+    for number, loffset, start, end in [
+        (2, 75, 80, 90),
+        (11, 35, 40, 50),
+        (0, 0, 10, 100),
+        (10, 999, 0, 0),
+        (18, 999, 90, 100),
+        (9, 15, 20, 30),
+    ]:
+        put(data, number)
+        put(data, loffset, 8)
+        put(data, Int(end != 0))
+        if end:
+            put(data, start, 8)
+            put(data, end, 8)
+    put(data, 0)
+    var idx = Index(Span(data))
+    ref entry = idx._refs[0]
+    assert_equal(len(entry.offsets), len(entry.bins))
+    assert_equal(entry.csi_lower(9), UInt64(15))
+    assert_equal(entry.csi_lower(10), UInt64(0))
+    assert_equal(entry.csi_lower(15), UInt64(35))
+    assert_equal(entry.csi_lower(17), UInt64(75))
+    assert_equal(entry.csi_lower(18), UInt64(0))
+    assert_equal(entry.upper(9), UInt64(40))
+    assert_equal(entry.upper(16), UInt64(80))
+    assert_equal(entry.upper(72), ~UInt64(0))
+    var r = BamReader(BAM)
+    var plan = idx.plan(r.header(), Region("chr1", 0, 16384))
+    assert_equal(plan.chunk_count(), 1)
+    assert_equal(plan._chunks[0].start, UInt64(15))
+    assert_equal(plan._chunks[0].end, UInt64(40))
+
+
+def test_chunk_expiration_and_resume() raises:
+    from blazeseq.alignment.query import _PlannedChunk, _merge
+
+    # A contained range can keep a larger merged chunk alive.
+    var chunks: List[_PlannedChunk] = [
+        _PlannedChunk(20, 30, 2),
+        _PlannedChunk(10, 40, 0),
+        _PlannedChunk(40, 50, 1),
+    ]
+    _merge(chunks)
+    assert_equal(len(chunks), 1)
+    assert_equal(chunks[0].last_window, 2)
+    assert_equal(chunks[0].end, UInt64(50))
+
+    var r = BamReader(BAM, workers=4)
+    var idx = Index.build(BAM)
+    var plan = idx.plan(r.header(), Region("chr1", 0, 1))
+    # After "two" the window is exhausted. Neither the rest of this
+    # range nor a subsequent expired range should advance the reader.
+    var boundary = idx.metadata(1).value()
+    plan._chunks[0].end = boundary.start.packed
+    plan._chunks.append(
+        _PlannedChunk(boundary.start.packed, boundary.end.packed, 0)
+    )
+    var hits = r.execute(plan)
+    assert_equal(String(hits.next_view().value().qname()), "one")
+    assert_true(not hits.next_view())
+    assert_equal(String(r.next_view().value().qname()), "skip")
+
+
+def test_same_leaf_keeps_last_window() raises:
+    var regions: List[Region] = [
+        Region("chr1", 0, 1),
+        Region("chr1", 8, 9),
+        Region("chr1", 100, 101),
+    ]
+    var r = BamReader(BAM)
+    for suffix in [".bai", ".csi"]:
+        var plan = Index(BAM + suffix).plan(r.header(), regions)
+        var hits = r.execute(plan)
+        assert_equal(String(hits.next_view().value().qname()), "one")
+        assert_equal(String(hits.next_view().value().qname()), "skip")
+        assert_true(not hits.next_view())
 
 
 def main() raises:

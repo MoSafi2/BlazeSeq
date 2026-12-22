@@ -104,6 +104,12 @@ struct _Query[
         while case .some(chunk) = self._plan._chunk(
             self._i, self._src[]._first_offset().packed
         ):
+            # Indexed data is coordinate sorted. Skip both the unread tail
+            # of the active chunk and any later chunks for expired windows.
+            if self._window > chunk.last_window:
+                self._started = False
+                self._i += 1
+                continue
             if not self._started:
                 try:
                     var start = VirtualOffset(chunk.start)

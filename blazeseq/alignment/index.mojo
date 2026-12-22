@@ -1,6 +1,5 @@
 """BAI and CSI construction, loading and planning for BGZF alignments."""
 
-from std.collections import Set
 from std.pathlib import Path
 from blazeseq.io import BgzfReader, FileReader, VirtualOffset, read_into_span
 from blazeseq.alignment.fields import _le32
@@ -18,6 +17,7 @@ from blazeseq.alignment.query import (
     _Interval,
     _QueryMode,
     _Chunk,
+    _PlannedChunk,
     _merge,
     _sort,
 )
@@ -195,19 +195,15 @@ struct Index(Movable, Sized):
         for _ in range(count):
             var bins = List[_Bin]()
             var chunks = List[_Chunk]()
-            var linear = List[UInt64]()
+            var offsets = List[UInt64]()
             var metadata = Optional[IndexMetadata](None)
-            var seen = Set[Int]()
+            var by_number = Dict[Int, UInt64]()
             var n = c.count(16 if self._csi else 8)
             for _ in range(n):
                 var number = c.word()
-                if number in seen:
+                if number in by_number:
                     raise Error("Duplicate alignment index bin")
-                seen.add(number)
-                if self._csi:
-                    _ = (
-                        c.offset()
-                    )  # Optional lower bound. Keep all candidate chunks.
+                by_number[number] = c.offset() if self._csi else UInt64(0)
                 var m = c.count(16)
                 if number == bin_count + 1:
                     if m != 2:
@@ -231,12 +227,21 @@ struct Index(Movable, Sized):
                     chunks.append(_Chunk(start, end))
                     self._last = max(self._last, end)
                 bins.append(_Bin(number, first, len(chunks)))
-            if not self._csi:
+            _sort(bins)
+            if self._csi:
+                offsets.reserve(len(bins))
+                for b in bins:
+                    # Never let an empty bin or an inconsistent lower
+                    # offset hide records in the first chunk.
+                    var loffset = by_number[b.number]
+                    if b.first == b.limit or loffset > chunks[b.first].start:
+                        loffset = 0
+                    offsets.append(loffset)
+            else:
                 var windows = c.count(8)
                 for _ in range(windows):
-                    linear.append(c.offset())
-            _sort(bins)
-            self._refs.append(_Reference(bins^, chunks^, linear^, metadata))
+                    offsets.append(c.offset())
+            self._refs.append(_Reference(bins^, chunks^, offsets^, metadata))
         if c.pos != len(data):
             self._unplaced = c.offset()
         if c.pos != len(data):
@@ -296,7 +301,7 @@ struct Index(Movable, Sized):
                     )
                 windows.append(_Interval(id, region.start, region.end))
         _merge(windows)
-        var chunks = List[_Chunk]()
+        var chunks = List[_PlannedChunk]()
         self._select(windows, chunks)
         _merge(chunks)
         return AlignmentQueryPlan(
@@ -307,44 +312,54 @@ struct Index(Movable, Sized):
         self, *, include_placed: Bool = False
     ) -> AlignmentQueryPlan:
         """Plan the unplaced tail or all flag-unmapped records."""
-        var chunks = List[_Chunk]()
+        var chunks = List[_PlannedChunk]()
         chunks.append(
-            _Chunk(UInt64(0) if include_placed else self._last, ~UInt64(0))
+            _PlannedChunk(
+                UInt64(0) if include_placed else self._last, ~UInt64(0), Int.max
+            )
         )
         var mode: _QueryMode = .unmapped if include_placed else .unplaced
         return AlignmentQueryPlan(
             List[_Interval](), chunks^, len(self), mode, self._sam
         )
 
-    def _select(self, windows: List[_Interval], mut chunks: List[_Chunk]):
-        for level in range(self._depth + 1):
-            var shift = self._shift + 3 * (self._depth - level)
-            var base = ((1 << (3 * level)) - 1) // 7
-            var previous_id = -1
-            var previous_last = -1
-            var previous_lower = UInt64(0)
-            for w in windows:
-                ref entry = self._refs[w.id]
-                var lower = UInt64(0)
-                var window = w.start >> self._shift
-                if window < len(entry.linear):
-                    lower = entry.linear[window]
-                var first = base + (w.start >> shift)
-                var last = base + ((w.end - 1) >> shift)
-                # Disjoint intervals can only share the boundary bin at
-                # this level. A smaller BAI offset can expose earlier chunks.
+    def _select(
+        self, windows: List[_Interval], mut chunks: List[_PlannedChunk]
+    ):
+        var leaf_base = ((1 << (3 * self._depth)) - 1) // 7
+        for i in range(len(windows)):
+            var w = windows[i]
+            var left = w.start >> self._shift
+            var right = (w.end - 1) >> self._shift
+            # Identical leaf spans have identical bins and file bounds.
+            # Select them once, retaining the final window for pruning.
+            if i + 1 < len(windows):
+                var nxt = windows[i + 1]
                 if (
-                    w.id == previous_id
-                    and first == previous_last
-                    and lower >= previous_lower
+                    w.id == nxt.id
+                    and left == nxt.start >> self._shift
+                    and right == (nxt.end - 1) >> self._shift
                 ):
-                    first += 1
-                    if first > last:
-                        continue
-                entry.select(first, last, lower, chunks)
-                previous_id = w.id
-                previous_last = last
-                previous_lower = lower
+                    continue
+            ref entry = self._refs[w.id]
+            var lower = UInt64(0)
+            if self._csi:
+                lower = entry.csi_lower(leaf_base + left)
+            elif left < len(entry.offsets):
+                lower = entry.offsets[left]
+            var upper = entry.upper(leaf_base + right)
+            if lower >= upper:
+                continue
+            var bounds = _PlannedChunk(lower, upper, i)
+            for level in range(self._depth + 1):
+                var shift = 3 * (self._depth - level)
+                var base = ((1 << (3 * level)) - 1) // 7
+                entry.select(
+                    base + (left >> shift),
+                    base + (right >> shift),
+                    bounds,
+                    chunks,
+                )
 
 
 struct IndexBuilder(Movable):

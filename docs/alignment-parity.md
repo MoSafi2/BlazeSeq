@@ -38,10 +38,17 @@ specific cases. Full differential coverage is still open.
 ### Multi-region traversal
 
 Index loading and construction sort populated bin descriptors by number.
-The planner searches each binning level for the normalized intervals and
-unions the selected chunks. It revisits a shared boundary bin when the
-BAI lower offset decreases. Each execution keeps its own interval cursor,
-with binary search to recover from backward coordinate jumps.
+The planner clips candidate chunks using BAI linear offsets or CSI lower
+offsets and the first chunk of a bin strictly to the right of the interval.
+Missing bounds leave the corresponding end open. In-memory CSI indexes
+have no stored lower offsets.
+
+Indexed queries require coordinate-sorted input and a matching index.
+Merged chunks retain the last interval that can require them. Once the
+cursor passes that interval, it skips the unread tail and any subsequent
+expired chunks. Binary search can reposition the interval cursor for a
+backward jump among rows already read. It cannot recover skipped rows
+from unsorted input. Use a sequential traversal for such files.
 
 For indexed BAM and BGZF SAM, chunks spanning less than two compressed
 input groups (256 KiB) inflate synchronously. Larger chunks can use the
