@@ -175,8 +175,8 @@ struct DecodedAlignment(Movable, _AlignmentScalars):
         )
         self._scalars = layout.core
         layout.sequence_view[e](data).decode_into(self._bases)
-        layout.quality_view(data).decode_into(self._scores)
-        layout.cigar_view(data).decode_into(self._ops)
+        layout.quality_view[e](data).decode_into(self._scores)
+        layout.cigar_view[e](data).decode_into(self._ops)
         self._stats = layout.stats
         self._tags.clear()
         var packed = layout.core.storage.packed()
@@ -236,9 +236,13 @@ struct DecodedAlignment(Movable, _AlignmentScalars):
 
     def quality[
         borrow: ImmOrigin
-    ](ref[borrow] self) -> AlignmentQuality[type_of(Span(self._scores)).origin]:
+    ](ref[borrow] self) -> AlignmentQuality[
+        type_of(Span(self._scores)).origin, phred33=False
+    ]:
         """Borrow numeric Phred scores, empty when absent."""
-        return AlignmentQuality(Span(self._scores), 0)
+        return AlignmentQuality[
+            type_of(Span(self._scores)).origin, phred33=False
+        ](Span(self._scores))
 
     def cigar[
         borrow: ImmOrigin

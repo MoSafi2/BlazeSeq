@@ -5,7 +5,7 @@ referenced BAM names. Both check packed BAM field boundaries on read,
 following the noodles `Record` approach. `DecodedAlignment` validates
 every field before replacing the previous record.
 
-[Field access and retained storage](field-access.md) · [Earlier post-inflation measurements](bam-after-inflation.md) · [Validation probes](deferred-validation.csv)
+[Current measurements](compact-layout.md) · [Field access and retained storage](field-access.md) · [Earlier post-inflation measurements](bam-after-inflation.md) · [Validation probes](deferred-validation.csv)
 
 | Operation | Checks and failure behavior |
 |---|---|
@@ -42,9 +42,9 @@ def main() raises:
 ```
 
 Save `tags()`, `quality().checked()` or `cigar().checked()` for repeated
-passes. On x86-64, a borrowed BAM view holds four offsets and three spans
-(80 bytes). `reader.Record()` selects a 72-byte BAM owner or a 200-byte
-SAM owner, plus owned storage. A borrowed SAM view is 208 bytes.
+passes. On x86-64, a borrowed BAM view holds four 32-bit offsets and
+three spans (64 bytes). `reader.Record()` selects a 56-byte BAM owner or
+a 200-byte SAM owner, plus owned storage. A borrowed SAM view is 208 bytes.
 
 ## Field boundaries
 

@@ -11,7 +11,6 @@ from blazeseq.alignment.fields import (
     CigarKind,
     CigarOp,
     _ByteIter,
-    _CigarIter,
     _le32,
 )
 from .decode import _score_count, _cigar_stats
@@ -54,7 +53,7 @@ struct _Scores[o: ImmOrigin](ScoreCursor):
 struct _BamQuality[o: ImmOrigin](ImplicitlyCopyable, QualityScores):
     """Borrow numeric scores. Indexing checks the requested byte in O(1)."""
 
-    comptime Checked = AlignmentQuality[Self.o]
+    comptime Checked = AlignmentQuality[Self.o, phred33=False]
     comptime Iter = _ByteIter[Self.Checked]
     comptime Cursor = _Scores[Self.o]
     var _data: Span[Byte, Self.o]
@@ -79,7 +78,7 @@ struct _BamQuality[o: ImmOrigin](ImplicitlyCopyable, QualityScores):
     def checked(self) raises -> Self.Checked:
         """Check missingness and the entire score range using the SIMD validator.
         """
-        return Self.Checked(self._data[: _score_count(self._data)], 0)
+        return Self.Checked(self._data[: _score_count(self._data)])
 
     def __iter__(self) raises -> Self.Iter:
         return self.checked().__iter__()
@@ -128,8 +127,8 @@ struct _Ops[o: ImmOrigin](CigarCursor):
 struct _BamCigar[o: ImmOrigin](CigarOperations, ImplicitlyCopyable):
     """Borrow logical BAM operations after resolving the CG placeholder."""
 
-    comptime Checked = AlignmentCigar[Self.o]
-    comptime Iter = _CigarIter[Self.o]
+    comptime Checked = AlignmentCigar[Self.o, packed=True]
+    comptime Iter = Self.Checked.Iter
     comptime Cursor = _Ops[Self.o]
     var _data: Span[Byte, Self.o]
     var _expected: Int
@@ -145,7 +144,7 @@ struct _BamCigar[o: ImmOrigin](CigarOperations, ImplicitlyCopyable):
     def checked(self) raises -> Self.Checked:
         """Return a reusable borrow with validated, cached CIGAR statistics."""
         var stats = _cigar_stats(self._data, self._expected)
-        return Self.Checked(self._data, True, stats)
+        return Self.Checked(self._data, stats)
 
     def query_length(self) raises -> Int:
         return self.checked().query_length()

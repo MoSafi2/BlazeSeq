@@ -483,21 +483,14 @@ struct _Layout(ImplicitlyCopyable):
         )
 
     def quality_view[
-        o: ImmOrigin
-    ](self, data: Span[Byte, o]) -> AlignmentQuality[o]:
-        return AlignmentQuality(
-            self.scores.get(data),
-            Byte(0 if self.core.storage.packed() else 33),
-        )
+        e: Int, o: ImmOrigin
+    ](self, data: Span[Byte, o]) -> AlignmentQuality[o, e == SAM]:
+        return AlignmentQuality[o, e == SAM](self.scores.get(data))
 
     def cigar_view[
-        o: ImmOrigin
-    ](self, data: Span[Byte, o]) -> AlignmentCigar[o]:
-        return AlignmentCigar(
-            self.cigar.get(data),
-            self.core.storage.packed(),
-            self.stats,
-        )
+        e: Int, o: ImmOrigin
+    ](self, data: Span[Byte, o]) -> AlignmentCigar[o, e != SAM]:
+        return AlignmentCigar[o, e != SAM](self.cigar.get(data), self.stats)
 
 
 def _position(value: Int) -> Optional[Int]:
@@ -622,11 +615,13 @@ struct AlignmentView[
     """Borrowed sequence type."""
     comptime Quality[borrow: ImmOrigin] = _BamQuality[
         Self.o
-    ] if Self.encoding == BAM else AlignmentQuality[Self.o]
+    ] if Self.encoding == BAM else AlignmentQuality[
+        Self.o, Self.encoding == SAM
+    ]
     """Borrowed quality type."""
     comptime Cigar[borrow: ImmOrigin] = _BamCigar[
         Self.o
-    ] if Self.encoding == BAM else AlignmentCigar[Self.o]
+    ] if Self.encoding == BAM else AlignmentCigar[Self.o, Self.encoding != SAM]
     """Borrowed CIGAR type."""
 
     comptime _LayoutType = _Packed[
@@ -729,7 +724,7 @@ struct AlignmentView[
 
     def sequence_length(self) -> Int:
         comptime if Self.encoding == BAM:
-            return self._layout.bounds.aux - self._layout.bounds.qual
+            return self._layout.bounds.sequence_length()
         else:
             return self._layout.length
 
@@ -740,7 +735,7 @@ struct AlignmentView[
         comptime if Self.encoding == BAM:
             var b = self._layout.bounds
             return AlignmentSequence[Self.o, Self.encoding](
-                self._data[b.seq : b.qual], b.aux - b.qual
+                self._data[Int(b.seq) : Int(b.qual)], b.sequence_length()
             )
         else:
             return self._layout.sequence_view[Self.encoding](self._data)
@@ -750,23 +745,23 @@ struct AlignmentView[
         """
         comptime if Self.encoding == BAM:
             var b = self._layout.bounds
-            return _BamQuality(self._data[b.qual : b.aux])
+            return _BamQuality(self._data[Int(b.qual) : Int(b.aux)])
         else:
-            return self._layout.quality_view(self._data)
+            return self._layout.quality_view[Self.encoding](self._data)
 
     def cigar[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Cigar[borrow]:
         """Resolve CG if necessary. BAM operations are checked on use."""
         comptime if Self.encoding == BAM:
             var b = self._layout.bounds
             var cigar = b.logical_cigar[False](self._data)
-            return _BamCigar(cigar.get(self._data), b.aux - b.qual)
+            return _BamCigar(cigar.get(self._data), b.sequence_length())
         else:
-            return self._layout.cigar_view(self._data)
+            return self._layout.cigar_view[Self.encoding](self._data)
 
     def _uses_cg(self) raises -> Bool:
         comptime if Self.encoding == BAM:
             var b = self._layout.bounds
-            return b.logical_cigar[False](self._data).start > b.aux
+            return b.logical_cigar[False](self._data).start > Int(b.aux)
         else:
             return (
                 self.is_bam()
@@ -794,7 +789,7 @@ struct AlignmentView[
     def raw_tags(self) -> Span[Byte, Self.o]:
         """Native auxiliary bytes. This intentionally skips deferred checks."""
         comptime if Self.encoding == BAM:
-            return self._data[self._layout.bounds.aux :]
+            return self._data[Int(self._layout.bounds.aux) :]
         else:
             return self._layout.tags.get(self._data)
 

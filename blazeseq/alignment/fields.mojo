@@ -183,8 +183,8 @@ struct _ByteIter[Field: AlignmentBytes](IterableOwned, Iterator, ScoreIterator):
 
 
 @fieldwise_init
-struct _CheckedScores[o: ImmOrigin](ScoreCursor):
-    var _it: _ByteIter[AlignmentQuality[Self.o]]
+struct _CheckedScores[o: ImmOrigin, phred33: Bool](ScoreCursor):
+    var _it: _ByteIter[AlignmentQuality[Self.o, Self.phred33]]
 
     def next_score(mut self) raises AlignmentFieldError -> Optional[Byte]:
         try:
@@ -256,17 +256,18 @@ struct AlignmentSequence[o: ImmOrigin, encoding: Int](
 
 
 @fieldwise_init
-struct AlignmentQuality[o: ImmOrigin](
+struct AlignmentQuality[o: ImmOrigin, phred33: Bool](
     AlignmentBytes, ImplicitlyCopyable, QualityScores
 ):
-    """Numeric Phred scores. String formatting uses Phred+33."""
+    """Checked scores over Phred+33 SAM text or numeric BAM and decoded bytes.
+    """
 
     var _bytes: Span[Byte, Self.o]
-    var _offset: Byte
+    comptime _offset = Byte(33 if Self.phred33 else 0)
 
     comptime Checked = Self
     comptime Iter = _ByteIter[Self]
-    comptime Cursor = _CheckedScores[Self.o]
+    comptime Cursor = _CheckedScores[Self.o, Self.phred33]
 
     def checked(self) -> Self:
         return self
@@ -288,11 +289,11 @@ struct AlignmentQuality[o: ImmOrigin](
         return self._byte_at(i)
 
     def _byte_at(self, i: Int) -> Byte:
-        return self._bytes[i] - self._offset
+        return self._bytes[i] - Self._offset
 
     def decode_into(self, mut dst: List[Byte]):
         """Copy numeric scores or remove the SAM offset in full vectors."""
-        if self._offset == 0:
+        comptime if not Self.phred33:
             dst.clear()
             dst.extend(self._bytes)
             return
@@ -300,7 +301,7 @@ struct AlignmentQuality[o: ImmOrigin](
         var i = 0
         while i + simd_width <= len(self):
             var v = self._bytes.unsafe_ptr().unsafe_load[width=simd_width](i)
-            dst.unsafe_ptr().unsafe_store(i, v - self._offset)
+            dst.unsafe_ptr().unsafe_store(i, v - Self._offset)
             i += simd_width
         while i < len(self):
             dst[i] = self._byte_at(i)
@@ -309,7 +310,7 @@ struct AlignmentQuality[o: ImmOrigin](
     def write_to[w: Writer](self, mut writer: w):
         """Write quality scores as Phred+33 text."""
         for b in self._bytes:
-            writer.write(chr(Int(b) - Int(self._offset) + 33))
+            writer.write(chr(Int(b) - Int(Self._offset) + 33))
 
 
 @fieldwise_init
@@ -503,17 +504,16 @@ trait CigarOperations(Deinitable, Sized):
 
 
 @fieldwise_init
-struct AlignmentCigar[o: ImmOrigin](
+struct AlignmentCigar[o: ImmOrigin, packed: Bool](
     CigarOperations, ImplicitlyCopyable, Writable
 ):
-    """Borrow a validated logical CIGAR. Missing CIGARs are empty."""
+    """Borrow a validated logical CIGAR over packed BAM words or SAM text."""
 
-    comptime Iter = _CigarIter[Self.o]
+    comptime Iter = _CigarIter[Self.o, Self.packed]
     comptime Checked = Self
     comptime Cursor = _CheckedOps[Self.Iter]
 
     var _bytes: Span[Byte, Self.o]
-    var _packed: Bool
     var _stats: _CigarStats
 
     def checked(self) -> Self:
@@ -526,7 +526,7 @@ struct AlignmentCigar[o: ImmOrigin](
         """Index packed words directly or walk the variable-width SAM text."""
         if i < 0 or i >= len(self):
             raise Error("Invalid CIGAR index")
-        if self._packed:
+        comptime if Self.packed:
             var word = _le32(self._bytes, i * 4)
             return CigarOp(word >> 4, CigarKind._bam(word & 15))
         var it = self.__iter__()
@@ -570,7 +570,7 @@ struct AlignmentCigar[o: ImmOrigin](
         Returns:
             A fresh iterator borrowing the CIGAR bytes.
         """
-        return Self.Iter(self._bytes, self._packed, 0)
+        return Self.Iter(self._bytes, 0)
 
     def write_to[w: Writer](self, mut writer: w):
         """Write the decoded CIGAR or an empty string.
@@ -581,7 +581,7 @@ struct AlignmentCigar[o: ImmOrigin](
         Args:
             writer: Destination for the formatted text.
         """
-        if self._packed:
+        comptime if Self.packed:
             for op in self:
                 writer.write(op)
         else:
@@ -589,7 +589,9 @@ struct AlignmentCigar[o: ImmOrigin](
 
 
 @fieldwise_init
-struct _CigarIter[o: ImmOrigin](CigarIterator, IterableOwned, Iterator):
+struct _CigarIter[o: ImmOrigin, packed: Bool](
+    CigarIterator, IterableOwned, Iterator
+):
     comptime Element = CigarOp
     comptime IteratorOwnedType = Self
 
@@ -597,14 +599,13 @@ struct _CigarIter[o: ImmOrigin](CigarIterator, IterableOwned, Iterator):
         return self^
 
     var data: Span[Byte, Self.o]
-    var packed: Bool
     var offset: Int
 
     def __next__(mut self) raises StopIteration -> CigarOp:
         var i = self.offset
         if i >= len(self.data):
             raise StopIteration()
-        if self.packed:
+        comptime if Self.packed:
             var word = _le32(self.data, i)
             self.offset += 4
             return CigarOp(word >> 4, CigarKind._bam(word & 15))

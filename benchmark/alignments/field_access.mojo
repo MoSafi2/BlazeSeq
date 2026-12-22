@@ -1,5 +1,6 @@
-"""Consume bounded BAM fields after inflation with observable checksums."""
+"""Sum BAM scores and operations from BGZF files or pre-inflated bodies."""
 from blazeseq import Alignment, BamReader, CigarOp, FileReader
+from blazeseq.io import Reader
 from std.pathlib import Path
 from std.sys import argv
 
@@ -32,7 +33,7 @@ def consume[mode: Int, A: Alignment](ref row: A) raises -> Int:
     return total
 
 
-def run[mode: Int](mut reader: BamReader[FileReader], owned: Bool) raises:
+def run[mode: Int, R: Reader](mut reader: BamReader[R], owned: Bool) raises:
     var count = 0
     var total = 0
     if owned:
@@ -47,15 +48,27 @@ def run[mode: Int](mut reader: BamReader[FileReader], owned: Bool) raises:
     print(count, total)
 
 
-def main() raises:
-    var args = argv()
-    var reader = BamReader[FileReader](decoded=FileReader(Path(args[1])))
-    var owned = args[3] == "record"
-    if args[2] == "first":
+def measure[
+    R: Reader
+](mut reader: BamReader[R], mode: String, owned: Bool) raises:
+    if mode == "first":
         run[0](reader, owned)
-    elif args[2] == "loops":
+    elif mode == "loops":
         run[1](reader, owned)
-    elif args[2] == "cursor":
+    elif mode == "cursor":
         run[2](reader, owned)
     else:
         raise Error("Expected first, loops or cursor")
+
+
+def main() raises:
+    var args = argv()
+    var owned = args[3] == "record"
+    if not owned and args[3] != "view":
+        raise Error("Expected view or record")
+    if args[1].endswith(".bam"):
+        var reader = BamReader(args[1])
+        measure(reader, args[2], owned)
+    else:
+        var reader = BamReader[FileReader](decoded=FileReader(Path(args[1])))
+        measure(reader, args[2], owned)

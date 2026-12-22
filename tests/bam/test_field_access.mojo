@@ -1,8 +1,10 @@
 """Regression cases for plain loops, typed cursors and indexed reads."""
+from std.sys import size_of
 from std.testing import TestSuite, assert_equal, assert_true, assert_raises
 from blazeseq import (
     Alignment,
     AlignmentRecord,
+    AlignmentView,
     DecodedAlignment,
     BamReader,
     SamReader,
@@ -11,6 +13,7 @@ from blazeseq import (
     CigarOp,
 )
 from blazeseq.alignment import AlignmentFieldErrorKind, CigarOperations, BAM
+from blazeseq.bam.decode import _BamBounds
 from test_boundaries import body, put, reader
 
 comptime ROOT = "tests/test_data/alignment/"
@@ -75,6 +78,59 @@ def test_generic_traversal() raises:
     check_traversal(owner.view())
     with assert_raises(contains="CIGAR index"):
         _ = sam.cigar()[2]
+
+
+def test_bam_inline_storage() raises:
+    # Sizes of the descriptors alone. The payload is borrowed or on the heap.
+    comptime View = AlignmentView[ImmStaticOrigin, encoding=BAM]
+    assert_equal(size_of[_BamBounds](), 16)
+    comptime if size_of[Int]() == 8:
+        assert_equal(size_of[View](), 64)
+        assert_equal(size_of[AlignmentRecord[BAM]](), 56)
+        assert_equal(size_of[View.Quality[ImmStaticOrigin].Checked](), 16)
+        assert_equal(size_of[View.Cigar[ImmStaticOrigin].Checked](), 40)
+        assert_equal(size_of[View.Cigar[ImmStaticOrigin].Iter](), 24)
+
+
+def test_bounds_before_narrowing() raises:
+    # The largest positive l_seq has a QUAL end beyond signed Int32.
+    # Reject the truncated body during framing, before publishing a view.
+    var data = body()
+    data[12] = 255
+    data[13] = 255
+    for i in range(16, 19):
+        data[i] = 255
+    data[19] = 127
+    var source = reader(data)
+    with assert_raises(contains="layout"):
+        _ = source.next_view()
+
+
+def test_checked_field_encodings() raises:
+    var bam = reader(sample(0, 93))
+    var binary = bam.next_record()
+    var sam = SamReader(MemoryReader("q\t4\t*\t0\t0\t1M1I\t*\t0\t0\tAC\t!~\n"))
+    var text = sam.next_record()
+    var decoded = DecodedAlignment(text.value())
+    var numeric = binary.value().quality().checked()
+    var ascii_scores = text.value().quality().checked()
+    var packed = binary.value().cigar().checked()
+    var ascii_ops = text.value().cigar().checked()
+    assert_equal(String(numeric), "!~")
+    assert_equal(String(ascii_scores), "!~")
+    assert_equal(String(packed), "1M1I")
+    assert_equal(String(ascii_ops), "1M1I")
+    var sc = numeric.cursor()
+    var oc = packed.cursor()
+    for i in range(2):
+        var q = ascii_scores[i]
+        assert_equal(q, Byte(i * 93))
+        assert_equal(sc.next_score().value(), q)
+        assert_equal(decoded.phred(i), q)
+        assert_equal(oc.next_op().value().kind, ascii_ops[i].kind)
+        assert_equal(decoded.cigar()[i].kind, packed[i].kind)
+    assert_true(not sc.next_score())
+    assert_true(not oc.next_op())
 
 
 def test_empty_owner() raises:

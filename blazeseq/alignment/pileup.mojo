@@ -98,9 +98,11 @@ struct PileupEntry[o: ImmOrigin, e: Int](ImplicitlyCopyable):
             if q < self._slot[].quality_length:
                 ref row = self.record()
                 comptime if Self.e == BAM:
-                    return row._data[row._layout.bounds.qual + q]
+                    return row._data[Int(row._layout.bounds.qual) + q]
                 else:
-                    return row._layout.quality_view(Span(row._data))._byte_at(q)
+                    return row._layout.quality_view[Self.e](
+                        Span(row._data)
+                    )._byte_at(q)
         return None
 
     def is_deletion(self) -> Bool:

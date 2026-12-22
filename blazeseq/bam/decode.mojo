@@ -138,10 +138,12 @@ def _cigar_stats(data: Span[Byte, _], n: Int) raises -> _CigarStats:
 struct _BamBounds(ImplicitlyCopyable):
     """Physical field starts in a body checked through QUAL."""
 
-    var cigar: Int
-    var seq: Int
-    var qual: Int
-    var aux: Int
+    # The body fits in a signed 32-bit block_size. Validate offsets in Int
+    # before narrowing and widen again for indexing and CIGAR arithmetic.
+    var cigar: UInt32
+    var seq: UInt32
+    var qual: UInt32
+    var aux: UInt32
 
     @staticmethod
     @inline(.always)
@@ -157,32 +159,39 @@ struct _BamBounds(ImplicitlyCopyable):
         var aux = qual + n
         if aux > len(d):
             raise Error("Invalid BAM record layout")
-        return Self(cigar, seq, qual, aux)
+        return Self(UInt32(cigar), UInt32(seq), UInt32(qual), UInt32(aux))
+
+    @inline(.always)
+    def sequence_length(self) -> Int:
+        return Int(self.aux) - Int(self.qual)
 
     def name(self, d: Span[Byte, _]) raises -> _Slice:
-        if self.cigar < 34 or d[self.cigar - 1] != 0:
+        var end = Int(self.cigar) - 1
+        if end < 33 or d[end] != 0:
             raise Error("Invalid BAM record layout")
-        if not _valid_name(d[32 : self.cigar - 1]):
+        if not _valid_name(d[32:end]):
             raise Error("Invalid BAM QNAME")
-        if self.cigar == 34 and d[32] == 42:
+        if end == 33 and d[32] == 42:
             return _Slice(32, 32)
-        return _Slice(32, self.cigar - 1)
+        return _Slice(32, end)
 
     @inline(.always)
     def _placeholder(self, d: Span[Byte, _]) -> Bool:
+        var start = Int(self.cigar)
         return (
-            self.seq - self.cigar == 8
-            and _le32(d, self.cigar) == ((self.aux - self.qual) << 4) + 4
-            and (d[self.cigar + 4] & 15) == 3
+            Int(self.seq) - start == 8
+            and _le32(d, start) == (self.sequence_length() << 4) + 4
+            and (d[start + 4] & 15) == 3
         )
 
     @inline(.always)
     def logical_cigar[full: Bool](self, d: Span[Byte, _]) raises -> _Slice:
-        var cigar = _Slice(self.cigar, self.seq)
-        if self.aux < len(d):
+        var cigar = _Slice(Int(self.cigar), Int(self.seq))
+        var aux = Int(self.aux)
+        if aux < len(d):
             var placeholder = self._placeholder(d)
             if full or placeholder:
-                return _check_aux(d, self.aux, cigar, placeholder)
+                return _check_aux(d, aux, cigar, placeholder)
         return cigar
 
     @inline(.always)
@@ -208,10 +217,10 @@ struct _BamBounds(ImplicitlyCopyable):
         _check_position(Int(core.mate_pos))
         var name = self.name(d)
         var cigar = self.logical_cigar[True](d)
-        var stats = _cigar_stats(cigar.get(d), self.aux - self.qual)
-        var scores = _Slice(
-            self.qual, self.qual + _score_count(d[self.qual : self.aux])
-        )
+        var qual = Int(self.qual)
+        var aux = Int(self.aux)
+        var stats = _cigar_stats(cigar.get(d), aux - qual)
+        var scores = _Slice(qual, qual + _score_count(d[qual:aux]))
         core.storage = .bam
         return _Layout(
             name,
@@ -219,10 +228,10 @@ struct _BamBounds(ImplicitlyCopyable):
             cigar,
             stats,
             mate,
-            _Slice(self.seq, self.qual),
+            _Slice(Int(self.seq), qual),
             scores,
-            _Slice(self.aux, len(d)),
-            self.aux - self.qual,
+            _Slice(aux, len(d)),
+            aux - qual,
             core,
         )
 

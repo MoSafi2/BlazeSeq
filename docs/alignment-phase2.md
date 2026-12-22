@@ -4,9 +4,26 @@
 `AlignmentView` and `AlignmentRecord` check indexed BAM scores and operations
 individually. Ordinary loops check the entire field first. Cursors check
 incrementally. `row.validate()` and `DecodedAlignment` check the whole row.
-The BAM view is 80 bytes on x86-64 and its encoded owner is 72 bytes.
-SAM retains its existing check timing and 200-byte owner. See the latest
-[post-inflation measurements](../benchmark/alignments/suite/field-access.md).
+On x86-64 the BAM view occupies 64 bytes and its owner 56 bytes, excluding
+heap storage. The SAM view and owner remain 208 and 200 bytes. The latest
+[measurements](../benchmark/alignments/suite/compact-layout.md) cover both
+pre-inflated and compressed BAM, plus plain SAM.
+
+The four physical BAM offsets in `_BamBounds` use `UInt32`. The reader
+computes the offsets in `Int` and verifies they fit inside a body of at most
+2³¹ − 1 bytes before narrowing. Header and retained-name offsets still use
+`Int`. CIGAR sums and placeholder comparisons also use `Int`.
+
+Checked quality and CIGAR borrows specialize on the input encoding.
+SAM quality has a Phred+33 offset. BAM and decoded scores are already
+numeric. A checked CIGAR iterator walks either packed words or variable-width
+text. Generic callers keep the same `Alignment` operations.
+
+The inline size is independent of alignment. In a tightly packed array of
+56-byte owners aligned to 8 bytes, only two of every eight start offsets
+(0 and 8 modulo 64) put the entire descriptor in one 64-byte cache line.
+Phase 3 must account for the actual stride, payload and placement.
+
 The sections below describe the earlier Phase 2 measurements.
 
 The original Phase 2 measurements below used eager validation. The baseline is
