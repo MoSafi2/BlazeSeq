@@ -176,9 +176,7 @@ struct _Window(Movable):
             type_of(self._data(0)).origin, type_of(names).origin, BAM
         ](
             self._data(i),
-            _Packed[type_of(names).origin](
-                self.storage.rows[i].bounds, locations
-            ),
+            _Packed(self.storage.rows[i].bounds, locations),
             names,
         )
 

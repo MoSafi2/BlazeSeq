@@ -332,7 +332,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             var names, locations = self._header._dictionary()
             var row = Self._Row[o, False](
                 data,
-                _Packed[Self._HeaderOrigin[o]](bounds, locations),
+                _Packed(bounds, locations),
                 names,
             )
             var result: Self._Row[o, decoded]

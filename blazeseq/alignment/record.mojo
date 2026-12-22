@@ -585,11 +585,11 @@ struct _NameBounds(ImplicitlyCopyable):
 
 
 @fieldwise_init
-struct _Packed[h: ImmOrigin, retained: Bool = False](ImplicitlyCopyable):
+struct _Packed[Names: ImplicitlyCopyable & Deinitable](ImplicitlyCopyable):
     """Borrow dictionary locations or keep only the retained name offsets."""
 
     var bounds: _BamBounds
-    var names: _NameBounds if Self.retained else Span[_Slice, Self.h]
+    var names: Self.Names
 
 
 @fieldwise_init
@@ -625,7 +625,7 @@ struct AlignmentView[
     """Borrowed CIGAR type."""
 
     comptime _LayoutType = _Packed[
-        Self.h, Self.retained
+        _NameBounds if Self.retained else Span[_Slice, Self.h]
     ] if Self.encoding == BAM else _Layout
     var _data: Span[Byte, Self.o]
     var _layout: Self._LayoutType
@@ -812,30 +812,24 @@ struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
     """
 
     comptime _LayoutType = _Packed[
-        ImmStaticOrigin, True
+        _NameBounds
     ] if Self.encoding == BAM else _Layout
 
     # Project the list element origin from a hypothetical borrow of the owner.
     comptime _DataOrigin[borrow: ImmOrigin] = type_of(
         Span(Span[Self, borrow]()[0]._data)
     ).origin
-    comptime Name[borrow: ImmOrigin] = StringSpan[
-        origin=Self._DataOrigin[borrow]
-    ]
-    """Query name borrowed from record bytes."""
-    comptime ReferenceName[borrow: ImmOrigin] = StringSpan[
-        origin=Self._DataOrigin[borrow]
-    ]
-    """Reference names borrowed from this record."""
-    comptime Tags[borrow: ImmOrigin] = AlignmentTags[Self._DataOrigin[borrow]]
-    """Encoded auxiliary fields."""
-    comptime Sequence[borrow: ImmOrigin] = AlignmentSequence[
-        Self._DataOrigin[borrow], Self.encoding
-    ]
-    """Borrowed sequence type."""
     comptime _View[borrow: ImmOrigin] = AlignmentView[
         Self._DataOrigin[borrow], encoding=Self.encoding, retained=True
     ]
+    comptime Name[borrow: ImmOrigin] = Self._View[borrow].Name[borrow]
+    """Query name borrowed from record bytes."""
+    comptime ReferenceName[borrow: ImmOrigin] = Self.Name[borrow]
+    """Reference names borrowed from this record."""
+    comptime Tags[borrow: ImmOrigin] = Self._View[borrow].Tags[borrow]
+    """Encoded auxiliary fields."""
+    comptime Sequence[borrow: ImmOrigin] = Self._View[borrow].Sequence[borrow]
+    """Borrowed sequence type."""
     comptime Quality[borrow: ImmOrigin] = Self._View[borrow].Quality[borrow]
     """Borrowed quality type."""
     comptime Cigar[borrow: ImmOrigin] = Self._View[borrow].Cigar[borrow]
@@ -857,7 +851,7 @@ struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
             self._data[9] = 255
             self._data[14] = 4
             self._data[32] = 42
-            self._layout = _Packed[ImmStaticOrigin, True](
+            self._layout = _Packed(
                 _BamBounds(34, 34, 34, 34), _NameBounds(34, 34)
             )
         else:
@@ -897,9 +891,7 @@ struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
             var split = len(self._data)
             if row._core().ref_id != row._core().mate_id:
                 self._data.extend(row._ref_slice(True).get(row._references))
-            self._layout = _Packed[ImmStaticOrigin, True](
-                row._layout.bounds, _NameBounds(end, split)
-            )
+            self._layout = _Packed(row._layout.bounds, _NameBounds(end, split))
         else:
             self._layout = row._layout
 
@@ -913,16 +905,10 @@ struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
         comptime V = AlignmentView[
             type_of(data).origin, encoding=Self.encoding, retained=True
         ]
-        var layout: V._LayoutType
-        var end: Int
+        var layout: V._LayoutType = self._layout
+        var end = len(data)
         comptime if Self.encoding == BAM:
-            layout = _Packed[type_of(data).origin, True](
-                self._layout.bounds, self._layout.names
-            )
             end = self._layout.names.end
-        else:
-            layout = self._layout
-            end = len(data)
         return V(data[:end], layout, data)
 
     def _core(self) -> _Core:
