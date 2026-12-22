@@ -1,0 +1,163 @@
+"""Bounded BAM fields. Only validated spans reach infallible iterators."""
+
+from blazeseq.alignment.fields import (
+    AlignmentFieldError,
+    AlignmentQuality,
+    AlignmentCigar,
+    QualityScores,
+    ScoreCursor,
+    CigarOperations,
+    CigarCursor,
+    CigarKind,
+    CigarOp,
+    _ByteIter,
+    _CigarIter,
+    _le32,
+)
+from .decode import _score_count, _cigar_stats
+
+
+@inline(.always)
+def _score(value: Byte, index: Int) raises AlignmentFieldError -> Byte:
+    if value > 93:
+        if value == 255:
+            raise AlignmentFieldError(.mixed_missing, index, 255, 93)
+        raise AlignmentFieldError(.invalid_score, index, Int(value), 93)
+    return value
+
+
+@fieldwise_init
+struct _Scores[o: ImmOrigin](ScoreCursor):
+    var _data: Span[Byte, Self.o]
+    var _i: Int
+
+    @inline(.always)
+    def next_score(mut self) raises AlignmentFieldError -> Optional[Byte]:
+        """Check each score before consuming it. Preserve the failing index."""
+        if self._i == len(self._data):
+            return None
+        if self._i == 0 and self._data[0] == 255:
+            # Missing QUAL is empty only when every byte is 255.
+            for j in range(1, len(self._data)):
+                if self._data[j] != 255:
+                    raise AlignmentFieldError(
+                        .mixed_missing, j, Int(self._data[j]), 255
+                    )
+            self._i = len(self._data)
+            return None
+        var q = _score(self._data[self._i], self._i)
+        self._i += 1
+        return q
+
+
+@fieldwise_init
+struct _BamQuality[o: ImmOrigin](ImplicitlyCopyable, QualityScores):
+    """Borrow numeric scores. Indexing checks the requested byte in O(1)."""
+
+    comptime Checked = AlignmentQuality[Self.o]
+    comptime Iter = _ByteIter[Self.Checked]
+    comptime Cursor = _Scores[Self.o]
+    var _data: Span[Byte, Self.o]
+
+    def __len__(self) -> Int:
+        """Logical length from the missing marker. Use checked() to verify it.
+        """
+        if len(self._data) and self._data[0] == 255:
+            return 0
+        return len(self._data)
+
+    def __getitem__(self, i: Int) raises -> Byte:
+        if i < 0 or i >= len(self._data):
+            raise Error("Missing quality or invalid quality index")
+        var q = self._data[i]
+        if self._data[0] == 255:
+            if q != 255:
+                raise Error("Inconsistent missing BAM quality")
+            raise Error("Missing quality or invalid quality index")
+        return _score(q, i)
+
+    def checked(self) raises -> Self.Checked:
+        """Check missingness and the entire score range using the SIMD validator.
+        """
+        return Self.Checked(self._data[: _score_count(self._data)], 0)
+
+    def __iter__(self) raises -> Self.Iter:
+        return self.checked().__iter__()
+
+    def cursor(self) -> Self.Cursor:
+        return Self.Cursor(self._data, 0)
+
+    def decode_into(self, mut dst: List[Byte]) raises:
+        self.checked().decode_into(dst)
+
+
+@inline(.always)
+def _op(data: Span[Byte, _], index: Int) raises AlignmentFieldError -> CigarOp:
+    # Both callers bound the word index before multiplying it.
+    var word = _le32(data, index * 4)
+    var code = word & 15
+    if code > 8:
+        raise AlignmentFieldError(.invalid_opcode, index, code, 8)
+    return CigarOp(word >> 4, CigarKind._bam(code))
+
+
+@fieldwise_init
+struct _Ops[o: ImmOrigin](CigarCursor):
+    var _data: Span[Byte, Self.o]
+    var _expected: Int
+    var _i: Int
+    var _query: Int
+
+    @inline(.always)
+    def next_op(mut self) raises AlignmentFieldError -> Optional[CigarOp]:
+        """Check opcodes on consumption and query length at exhaustion."""
+        if self._i == len(self._data) // 4:
+            if self._i and self._expected and self._query != self._expected:
+                raise AlignmentFieldError(
+                    .query_length, self._i, self._query, self._expected
+                )
+            return None
+        var op = _op(self._data, self._i)
+        if op.kind.consumes_query():
+            self._query += op.length
+        self._i += 1
+        return op
+
+
+@fieldwise_init
+struct _BamCigar[o: ImmOrigin](CigarOperations, ImplicitlyCopyable):
+    """Borrow logical BAM operations after resolving the CG placeholder."""
+
+    comptime Checked = AlignmentCigar[Self.o]
+    comptime Iter = _CigarIter[Self.o]
+    comptime Cursor = _Ops[Self.o]
+    var _data: Span[Byte, Self.o]
+    var _expected: Int
+
+    def __len__(self) -> Int:
+        return len(self._data) // 4
+
+    def __getitem__(self, i: Int) raises -> CigarOp:
+        if i < 0 or i >= len(self):
+            raise Error("Invalid CIGAR index")
+        return _op(self._data, i)
+
+    def checked(self) raises -> Self.Checked:
+        """Return a reusable borrow with validated, cached CIGAR statistics."""
+        var stats = _cigar_stats(self._data, self._expected)
+        return Self.Checked(self._data, True, stats)
+
+    def query_length(self) raises -> Int:
+        return self.checked().query_length()
+
+    def reference_span(self) raises -> Int:
+        return self.checked().reference_span()
+
+    def __iter__(self) raises -> Self.Iter:
+        return self.checked().__iter__()
+
+    def cursor(self) -> Self.Cursor:
+        return Self.Cursor(self._data, self._expected, 0, 0)
+
+    def decode_into(self, mut dst: List[CigarOp]) raises:
+        self.checked().decode_into(dst)

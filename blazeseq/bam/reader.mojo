@@ -37,6 +37,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
     Decoded reads validate the entire alignment before replacing the owner.
     """
 
+    comptime encoding = BAM
     comptime Position = VirtualOffset
     comptime _HeaderOrigin[o: MutOrigin] = origin_of(
         Span[Self, o]()[0]._header._bytes[0],
@@ -306,7 +307,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             var names, locations = self._header._dictionary()
             var row = Self._Row[o, False](
                 data,
-                _Packed(bounds, locations),
+                _Packed[Self._HeaderOrigin[o]](bounds, locations),
                 names,
             )
             var result: Self._Row[o, decoded]
@@ -333,7 +334,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         return True
 
     def read_into(
-        mut self, mut record: AlignmentRecord
+        mut self, mut record: AlignmentRecord[Self.encoding]
     ) raises ParseError -> Bool:
         """Preserve the previous record on EOF or error."""
         guard case .some(row) = self.next_view() else:

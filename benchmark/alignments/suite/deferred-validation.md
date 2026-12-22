@@ -5,7 +5,7 @@ referenced BAM names. Both check packed BAM field boundaries on read,
 following the noodles `Record` approach. `DecodedAlignment` validates
 every field before replacing the previous record.
 
-[Post-inflation measurements](bam-after-inflation.md) · [Validation probes](deferred-validation.csv)
+[Field access and retained storage](field-access.md) · [Earlier post-inflation measurements](bam-after-inflation.md) · [Validation probes](deferred-validation.csv)
 
 | Operation | Checks and failure behavior |
 |---|---|
@@ -13,8 +13,10 @@ every field before replacing the previous record.
 | `row.to_record()`, `AlignmentRecord.replace(row)`, implicit borrow | Preserve deferred checks. Out-of-range reference IDs survive copying and raise on access. |
 | `flags()`, `mapping_quality()`, `template_length()`, `sequence()`, `sequence_length()`, `raw_tags()` | Read bounded data without scanning names, operations, scores or tags. Raw auxiliary bytes can be malformed. |
 | `qname()`, reference and mate names, IDs and positions | Check the requested field. A borrowed BAM numeric ID lookup needs only the dictionary length. |
-| `cigar()`, coordinate operations | Resolve a matching CG placeholder, check opcodes and compare the query span with stored SEQ. Projections, region overlap, index construction and pileup check the fields they use. |
-| `quality()`, `phred(i)` | Check the score range or the entire missing-value run. Pileup checks scores once per active row. |
+| `cigar()`, `cigar()[i]` | Resolve a matching CG placeholder, then check only the indexed opcode. Span calculations and coordinate projections validate the full logical CIGAR. |
+| `quality()`, `phred(i)` | Borrow scores in constant time. Indexing checks the selected score and the first missing marker. Pileup validates all scores once per active row. |
+| `for`, `checked()`, `values()`, `decode_into()` | Validate the entire selected field before iteration or output. A checked field supports formatting and repeated use. |
+| `cursor().next_score()`, `cursor().next_op()` | Consume a valid prefix. Report invalid scores and opcodes with an index. Verify missing quality before returning empty and CIGAR length at exhaustion. |
 | `tags()`, `tag("NM")` | Check the entire tag section. A malformed suffix after NM raises. |
 | `row.validate()` | Finish deferred checks without materializing fields. |
 | `DecodedAlignment(row)`, `decoded.replace(row)`, `next_decoded()`, `read_into(DecodedAlignment)` | Validate before writing. Failure preserves the previous destination. |
@@ -39,11 +41,10 @@ def main() raises:
             print(row.qname(), nm.as_int())
 ```
 
-Save the returned `tags()`, `quality()` or `cigar()` for repeated use.
-Encoded rows are immutable. Repeated accessor calls repeat their checks.
-On x86-64 a borrowed BAM view holds four offsets and three spans, **80
-bytes** in total. The SAM view is 208 bytes. `AlignmentRecord` is 200
-bytes plus owned storage.
+Save `tags()`, `quality().checked()` or `cigar().checked()` for repeated
+passes. On x86-64, a borrowed BAM view holds four offsets and three spans
+(80 bytes). `reader.Record()` selects a 72-byte BAM owner or a 200-byte
+SAM owner, plus owned storage. A borrowed SAM view is 208 bytes.
 
 ## Field boundaries
 

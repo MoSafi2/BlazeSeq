@@ -1,5 +1,6 @@
 """Typed auxiliary fields across SAM text, binary BAM and retained records."""
 
+from blazeseq import AlignmentRecord
 from blazeseq import (
     DecodedAlignment,
     AlignmentTags,
@@ -150,43 +151,48 @@ def test_bam_tags() raises:
 
 
 def test_lookup_and_storage() raises:
-    for binary in [False, True]:
-        var bam = BamReader(ROOT + "reads.bam")
-        var sam = SamReader(ROOT + "reads.sam")
-        var item = bam.next_record() if binary else sam.next_record()
-        var record = item.take()
-        _ = bam.next_view()
-        _ = sam.next_view()
-        var row = record.view()
-        var names = String()
-        for field in row.tags():
-            names += String(field.name())
-        assert_equal(names, "NMZZXY")
-        assert_true(not row.tag("nm"))
-        assert_equal(row.tag("NM").value().as_int(), 1)
-        assert_equal(String(row.tag("ZZ").value().as_string()), "a b")
-        var tag = row.tag("XY").value()
-        assert_equal(String(tag.kind()), "B")
-        assert_equal(String(tag.subtype()), "s")
-        var a = tag.as_array[DType.int16]()
-        assert_equal(
-            Int(a.raw_bytes().unsafe_ptr()),
-            Int(tag.raw_value().unsafe_ptr()) + (5 if binary else 2),
-        )
-        assert_equal(
-            Int(a.raw_bytes().unsafe_ptr()) + len(a.raw_bytes()),
-            Int(row.raw_tags().unsafe_ptr()) + len(row.raw_tags()),
-        )
-        assert_equal(a[0], Int16(-2))
-        with assert_raises(contains="dtype"):
-            _ = tag.as_array[DType.uint16]()
-        with assert_raises(contains="integer"):
-            _ = tag.as_int()
-        with assert_raises(contains="array"):
-            _ = row.tag("NM").value().as_array[DType.int8]()
-        for bad in ["", "N", "XYZ", "0A", "A:"]:
-            with assert_raises(contains="name"):
-                _ = row.tag(bad)
+    var bam = BamReader(ROOT + "reads.bam")
+    var sam = SamReader(ROOT + "reads.sam")
+    var binary = bam.next_record()
+    var text = sam.next_record()
+    _ = bam.next_view()
+    _ = sam.next_view()
+    _check_retained(binary.value())
+    _check_retained(text.value())
+
+
+def _check_retained[e: Int](ref record: AlignmentRecord[e]) raises:
+    var binary = record.is_bam()
+    var row = record.view()
+    var names = String()
+    for field in row.tags():
+        names += String(field.name())
+    assert_equal(names, "NMZZXY")
+    assert_true(not row.tag("nm"))
+    assert_equal(row.tag("NM").value().as_int(), 1)
+    assert_equal(String(row.tag("ZZ").value().as_string()), "a b")
+    var tag = row.tag("XY").value()
+    assert_equal(String(tag.kind()), "B")
+    assert_equal(String(tag.subtype()), "s")
+    var a = tag.as_array[DType.int16]()
+    assert_equal(
+        Int(a.raw_bytes().unsafe_ptr()),
+        Int(tag.raw_value().unsafe_ptr()) + (5 if binary else 2),
+    )
+    assert_equal(
+        Int(a.raw_bytes().unsafe_ptr()) + len(a.raw_bytes()),
+        Int(row.raw_tags().unsafe_ptr()) + len(row.raw_tags()),
+    )
+    assert_equal(a[0], Int16(-2))
+    with assert_raises(contains="dtype"):
+        _ = tag.as_array[DType.uint16]()
+    with assert_raises(contains="integer"):
+        _ = tag.as_int()
+    with assert_raises(contains="array"):
+        _ = row.tag("NM").value().as_array[DType.int8]()
+    for bad in ["", "N", "XYZ", "0A", "A:"]:
+        with assert_raises(contains="name"):
+            _ = row.tag(bad)
 
 
 def test_empty_and_mismatched_tags() raises:

@@ -1,3 +1,4 @@
+from blazeseq.alignment import SAM
 from blazeseq import (
     SamReader,
     MemoryReader,
@@ -31,7 +32,7 @@ def main() raises:
 def _primary[A: Alignment](ref row: A) raises -> Bool:
     assert_equal(row.sequence()[0], Byte(65))
     assert_equal(row.quality()[0], Byte(0))
-    assert_equal(String(row.cigar()), "4M")
+    assert_equal(String(row.cigar().checked()), "4M")
     return row.flags().is_primary() and not row.flags().is_unmapped()
 
 
@@ -70,7 +71,7 @@ def test_refills() raises:
         assert_true(not reader.next_record())
 
 
-def _retained() raises -> AlignmentRecord:
+def _retained() raises -> AlignmentRecord[SAM]:
     var r = SamReader(MemoryReader(ROW))
     var result = r.next_record()
     return result.take()
@@ -96,7 +97,7 @@ def test_ownership() raises:
 def test_late_error() raises:
     var input = HEADER + ROW + "\n"
     var r = SamReader(MemoryReader(input + "bad\n" + ROW), capacity=5)
-    var saved = AlignmentRecord()
+    var saved = AlignmentRecord[SAM]()
     assert_true(r.read_into(saved))
     for _ in range(2):
         try:
@@ -165,7 +166,7 @@ def test_dictionary_policy() raises:
         "x\t1\tchr1\t1\t30\t1M\tother\t1\t0\tA\t!",
     ]:
         var r = SamReader(MemoryReader(HEADER + ROW + "\n" + row), capacity=1)
-        var saved = AlignmentRecord()
+        var saved = AlignmentRecord[SAM]()
         assert_true(r.has_more())
         assert_true(r.read_into(saved))
         with assert_raises(contains="Unknown SAM reference"):

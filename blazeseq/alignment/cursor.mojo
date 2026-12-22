@@ -9,7 +9,7 @@ from .record import AlignmentRecord
 from .decoded import DecodedAlignment
 
 
-trait _QuerySource(_IndexSource):
+trait _QuerySource(_AlignmentReader, _IndexSource):
     def _next_view[
         decoded: Bool, o: MutOrigin
     ](ref[o] self) raises ParseError -> Optional[Self._Row[o, decoded]]:
@@ -78,6 +78,7 @@ struct _Query[
     """Borrow an alignment reader while traversing indexed chunks in file order.
     """
 
+    comptime encoding = Self.S.encoding
     var _src: Pointer[Self.S, Self.o]
     var _plan: Self.P
     var _i: Int
@@ -131,7 +132,7 @@ struct _Query[
         return True
 
     def read_into(
-        mut self, mut record: AlignmentRecord
+        mut self, mut record: AlignmentRecord[Self.encoding]
     ) raises ParseError -> Bool:
         """Preserve the previous record on EOF or error."""
         guard case .some(row) = self.next_view() else:

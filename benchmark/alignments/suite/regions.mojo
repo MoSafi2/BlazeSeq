@@ -5,7 +5,7 @@ from blazeseq.alignment.cursor import _QuerySource
 from blaze import emit
 
 
-def run[R: _QuerySource & Deinitable](var reader: R) raises:
+def run[R: _QuerySource](var reader: R) raises:
     var args = argv()
     var index: Index
     if args[3] == "build":

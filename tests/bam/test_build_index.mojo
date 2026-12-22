@@ -1,5 +1,6 @@
 """In-memory BAI/CSI construction and indexed reads over BGZF boundaries."""
 
+from blazeseq.alignment import BAM
 from blazeseq import (
     BamReader,
     BgzfReader,
@@ -219,7 +220,7 @@ def test_forward_only() raises:
     var f = open(SAMPLE, "r")
     var r = BamReader(_ForwardOnly(MemoryReader(f.read_bytes())), capacity=1)
     var builder = IndexBuilder(r.header())
-    var encoded = AlignmentRecord()
+    var encoded = AlignmentRecord[BAM]()
     var decoded = DecodedAlignment()
     var start = r.tell()
     assert_true(r.read_into(encoded))

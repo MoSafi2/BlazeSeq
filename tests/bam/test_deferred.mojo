@@ -1,6 +1,7 @@
 """Encoded rows check the fields used. Decoding validates before mutation."""
 
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
+from blazeseq.alignment import BAM
 from blazeseq import (
     AlignmentRecord,
     BamReader,
@@ -69,7 +70,7 @@ def test_bam_field_independence_and_rollback() raises:
         assert_true(not row.tag("NM"))
         assert_true(not row.flags().is_unmapped())
         if offset != 34:
-            assert_equal(String(row.cigar()), "2M")
+            assert_equal(String(row.cigar().checked()), "2M")
         if offset < 39:
             assert_equal(len(row.quality()), 2)
         if offset != 0:
@@ -94,7 +95,7 @@ def test_bam_field_independence_and_rollback() raises:
                 _ = row.aligned_pairs()
         else:
             with assert_raises(contains="quality"):
-                _ = row.quality()
+                _ = row.quality().checked()
         with assert_raises(contains="BAM"):
             row.validate()
         var saved = row.to_record()
@@ -130,7 +131,7 @@ def test_bam_field_independence_and_rollback() raises:
                 _ = saved.reference_span()
         else:
             with assert_raises(contains="quality"):
-                _ = saved.phred(0)
+                _ = saved.phred(offset - 39)
         var direct = BamReader(MemoryReader(stream(data)), capacity=1)
         with assert_raises(contains="BAM"):
             _ = direct.read_into(replacement)
@@ -143,11 +144,11 @@ def test_cigar_consumers() raises:
     var data = mapped()
     data[34] = 16  # 1M with two stored bases
     var source = BamReader(MemoryReader(stream(data)))
-    var saved = AlignmentRecord()
+    var saved = AlignmentRecord[BAM]()
     assert_true(source.read_into(saved))
     assert_equal(String(saved.sequence()), "AC")
     with assert_raises(contains="lengths differ"):
-        _ = saved.cigar()
+        _ = saved.cigar().checked()
     with assert_raises(contains="lengths differ"):
         _ = DecodedAlignment(saved)
     var builder = BamReader(MemoryReader(stream(data)))
@@ -174,7 +175,7 @@ def test_missing_scores_and_pileup() raises:
         _ = pileup.next_column()
     data[40] = 255
     var r = BamReader(MemoryReader(stream(data)))
-    var saved = AlignmentRecord()
+    var saved = AlignmentRecord[BAM]()
     assert_true(r.read_into(saved))
     assert_equal(len(saved.quality()), 0)
     var decoded = DecodedAlignment(saved)
@@ -223,7 +224,7 @@ def test_failed_replacement() raises:
 
 def test_sam_reuse_and_lookup() raises:
     var r = SamReader(MemoryReader(BAD + SAM), capacity=1)
-    var saved = AlignmentRecord()
+    var saved = r.Record()
     assert_true(r.read_into(saved))
     assert_equal(String(saved.qname()), "q")
     with assert_raises(contains="Duplicate alignment tag"):

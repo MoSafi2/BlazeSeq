@@ -1,15 +1,15 @@
 """Single-source coordinate-sorted pileup with borrowed columns."""
 
-from .fields import CigarKind, CigarOp
+from .fields import BAM, CigarKind, CigarOp
 from .projection import _Coordinates, _Run
 from .record import AlignmentRecord
 from .reader import _AlignmentReader
 
 
-struct _Active(Movable):
+struct _Active[e: Int](Movable):
     # No self-references. Reuse both encoded storage and the logical CIGAR
     # when this slot becomes free, without unpacking bases or tags.
-    var row: AlignmentRecord
+    var row: AlignmentRecord[Self.e]
     var ops: List[CigarOp]
     var cursor: _Coordinates
     var run: _Run
@@ -18,7 +18,7 @@ struct _Active(Movable):
     var quality_length: Int
 
     def __init__(out self):
-        self.row = AlignmentRecord()
+        self.row = AlignmentRecord[Self.e]()
         self.ops = List[CigarOp]()
         self.cursor = _Coordinates(0, 0)
         self.run = _Run(0, 0, CigarOp(0, CigarKind.MATCH))
@@ -27,12 +27,12 @@ struct _Active(Movable):
         self.quality_length = 0
 
     def reset(
-        mut self, mut incoming: AlignmentRecord, start: Int, end: Int
+        mut self, mut incoming: AlignmentRecord[Self.e], start: Int, end: Int
     ) raises:
         swap(self.row, incoming)
         self.row.cigar().decode_into(self.ops)
         # Validate once per active row, never once per pileup column.
-        self.quality_length = len(self.row.quality())
+        self.quality_length = len(self.row.quality().checked())
         self.cursor = _Coordinates(0, start)
         self.index = 0
         self.end = end
@@ -65,13 +65,13 @@ struct _Active(Movable):
 
 
 @fieldwise_init
-struct PileupEntry[o: ImmOrigin](ImplicitlyCopyable):
+struct PileupEntry[o: ImmOrigin, e: Int](ImplicitlyCopyable):
     """One alignment covering a column. Borrowed until the next advance."""
 
-    var _slot: Pointer[_Active, Self.o]
+    var _slot: Pointer[_Active[Self.e], Self.o]
     var _position: Int
 
-    def record(self) -> ref[Self.o] AlignmentRecord:
+    def record(self) -> ref[Self.o] AlignmentRecord[Self.e]:
         """Borrow the entire encoded alignment."""
         return self._slot[].row
 
@@ -97,8 +97,10 @@ struct PileupEntry[o: ImmOrigin](ImplicitlyCopyable):
         if case .some(q) = self.query_position():
             if q < self._slot[].quality_length:
                 ref row = self.record()
-                var scores = row._layout.quality_view(Span(row._data))
-                return scores._byte_at(q)
+                comptime if Self.e == BAM:
+                    return row._data[row._layout.bounds.qual + q]
+                else:
+                    return row._layout.quality_view(Span(row._data))._byte_at(q)
         return None
 
     def is_deletion(self) -> Bool:
@@ -130,27 +132,29 @@ struct PileupEntry[o: ImmOrigin](ImplicitlyCopyable):
 
 
 @fieldwise_init
-struct PileupColumn[o: ImmOrigin, a: ImmOrigin](ImplicitlyCopyable, Sized):
+struct PileupColumn[o: ImmOrigin, a: ImmOrigin, e: Int](
+    ImplicitlyCopyable, Sized
+):
     """Entries in file order at one zero-based reference coordinate."""
 
     var reference_id: Int
     var position: Int
-    var _slots: Span[_Active, Self.o]
+    var _slots: Span[_Active[Self.e], Self.o]
     var _active: Span[Int, Self.a]
 
     def __len__(self) -> Int:
         """Count all covering alignments, including D and N."""
         return len(self._active)
 
-    def __iter__(self) -> _Entries[Self.o, Self.a]:
+    def __iter__(self) -> _Entries[Self.o, Self.a, Self.e]:
         """Visit the entries while the column is valid."""
         return _Entries(self, 0)
 
 
 @fieldwise_init
-struct _Entries[o: ImmOrigin, a: ImmOrigin](Iterator):
-    comptime Element = PileupEntry[Self.o]
-    var column: PileupColumn[Self.o, Self.a]
+struct _Entries[o: ImmOrigin, a: ImmOrigin, e: Int](Iterator):
+    comptime Element = PileupEntry[Self.o, Self.e]
+    var column: PileupColumn[Self.o, Self.a, Self.e]
     var index: Int
 
     def __next__(mut self) raises StopIteration -> Self.Element:
@@ -163,21 +167,23 @@ struct _Entries[o: ImmOrigin, a: ImmOrigin](Iterator):
         )
 
 
-struct _Sweep(Movable):
+struct _Sweep[e: Int](Movable):
     # The active index vector preserves input order across slot reuse.
-    var slots: List[_Active]
+    var slots: List[_Active[Self.e]]
     var active: List[Int]
     var free: List[Int]
 
     def __init__(out self):
-        self.slots = List[_Active]()
+        self.slots = List[_Active[Self.e]]()
         self.active = List[Int]()
         self.free = List[Int]()
 
-    def add(mut self, mut row: AlignmentRecord, start: Int, end: Int) raises:
+    def add(
+        mut self, mut row: AlignmentRecord[Self.e], start: Int, end: Int
+    ) raises:
         if not len(self.free):
             self.free.append(len(self.slots))
-            self.slots.append(_Active())
+            self.slots.append(_Active[Self.e]())
         var i = self.free.pop()
         self.slots[i].reset(row, start, end)
         self.active.append(i)
@@ -200,9 +206,10 @@ struct Pileup[R: _AlignmentReader](Movable):
     """Stream covered reference columns with one lookahead and reusable slots.
     """
 
+    comptime e = Self.R.encoding
     var _src: Self.R
-    var _sweep: _Sweep
-    var _pending: AlignmentRecord
+    var _sweep: _Sweep[Self.e]
+    var _pending: AlignmentRecord[Self.e]
     var _pending_id: Int
     var _pending_start: Int
     var _pending_end: Int
@@ -213,8 +220,8 @@ struct Pileup[R: _AlignmentReader](Movable):
 
     def __init__(out self, var src: Self.R):
         self._src = src^
-        self._sweep = _Sweep()
-        self._pending = AlignmentRecord()
+        self._sweep = _Sweep[Self.e]()
+        self._pending = AlignmentRecord[Self.e]()
         self._pending_id = -1
         self._pending_start = -1
         self._pending_end = 0  # No lookahead yet. EOF is -1.
@@ -282,6 +289,7 @@ struct Pileup[R: _AlignmentReader](Movable):
         PileupColumn[
             type_of(Span(self._sweep.slots)).origin,
             type_of(Span(self._sweep.active)).origin,
+            Self.e,
         ]
     ]:
         """Borrow a column. EOF returns None. Read and sorting errors propagate.

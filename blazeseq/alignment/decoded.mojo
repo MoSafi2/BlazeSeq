@@ -7,6 +7,7 @@ from .fields import (
     CigarOp,
     CigarIterator,
     CigarOperations,
+    _CheckedOps,
     _CigarStats,
     SAM,
 )
@@ -15,8 +16,13 @@ from .decoded_tags import DecodedTag, DecodedTags, _TagStore
 
 
 @fieldwise_init
-struct _Ops[o: ImmOrigin](CigarIterator, Iterator):
+struct _Ops[o: ImmOrigin](CigarIterator, IterableOwned, Iterator):
     comptime Element = CigarOp
+    comptime IteratorOwnedType = Self
+
+    def __iter__(var self) -> Self:
+        return self^
+
     var ops: Span[CigarOp, Self.o]
     var index: Int
 
@@ -28,11 +34,22 @@ struct _Ops[o: ImmOrigin](CigarIterator, Iterator):
 
 
 @fieldwise_init
-struct DecodedCigar[o: ImmOrigin](CigarOperations, ImplicitlyCopyable):
+struct DecodedCigar[o: ImmOrigin](
+    CigarOperations, ImplicitlyCopyable, Writable
+):
     """Borrow materialized CIGAR operations in constant time."""
 
     comptime Iter = _Ops[Self.o]
     """Forward iterator over decoded operations."""
+
+    comptime Checked = Self
+    comptime Cursor = _CheckedOps[Self.Iter]
+
+    def checked(self) -> Self:
+        return self
+
+    def cursor(self) -> Self.Cursor:
+        return Self.Cursor(self.__iter__())
 
     var _ops: Span[CigarOp, Self.o]
     var _stats: _CigarStats
@@ -123,7 +140,7 @@ struct DecodedAlignment(Movable, _AlignmentScalars):
 
     def __init__[
         o: ImmOrigin, h: ImmOrigin, e: Int
-    ](out self, row: AlignmentView[o, h, e]) raises:
+    ](out self, row: AlignmentView[o, h, e, _]) raises:
         """Materialize an encoded alignment into independent storage."""
         self = Self()
         self.replace(row)
@@ -135,7 +152,7 @@ struct DecodedAlignment(Movable, _AlignmentScalars):
 
     def replace[
         o: ImmOrigin, h: ImmOrigin, e: Int
-    ](mut self, row: AlignmentView[o, h, e]) raises:
+    ](mut self, row: AlignmentView[o, h, e, _]) raises:
         """Validate before replacing any field of the previous alignment."""
         var layout = row._checked_layout()
         self._replace[e](row._data, row._references, layout)
@@ -214,7 +231,7 @@ struct DecodedAlignment(Movable, _AlignmentScalars):
     ]:
         """Borrow ASCII bases in stored orientation."""
         return AlignmentSequence[type_of(Span(self._bases)).origin, SAM](
-            Span(self._bases), len(self._bases), False
+            Span(self._bases), len(self._bases)
         )
 
     def quality[

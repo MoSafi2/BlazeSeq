@@ -7,9 +7,7 @@ comptime SAM = 0
 """Text alignment encoding."""
 comptime BAM = 1
 """Packed alignment encoding."""
-comptime OWNED = 2
-"""Encoding selected by an owned record at runtime."""
-comptime _CHECKED_BAM = 3
+comptime _CHECKED_BAM = 2
 """Internal BAM row with a validated logical layout ready for decoding."""
 
 
@@ -45,6 +43,98 @@ def _le32(data: Span[Byte, _], p: Int) -> Int:
     )
 
 
+enum AlignmentFieldErrorKind(Equatable, TrivialRegisterPassable):
+    """Reason a score or CIGAR operation could not be read."""
+
+    case mixed_missing
+    case invalid_score
+    case invalid_opcode
+    case query_length
+
+
+@fieldwise_init
+struct AlignmentFieldError(Writable):
+    """A field-relative error. Length mismatches point one past the last op."""
+
+    var kind: AlignmentFieldErrorKind
+    """Score, missing marker, opcode or length failure."""
+    var index: Int
+    """Zero-based score or operation index, or the operation count at EOF."""
+    var observed: Int
+    """Offending byte, opcode or consumed query length."""
+    var expected: Int
+    """Maximum permitted value, required marker or expected query length."""
+
+    def write_to[W: Writer](self, mut writer: W):
+        match self.kind:
+            case .mixed_missing:
+                writer.write(
+                    "Inconsistent missing BAM quality at index ", self.index
+                )
+            case .invalid_score:
+                writer.write(
+                    "Invalid BAM quality score ",
+                    self.observed,
+                    " at index ",
+                    self.index,
+                )
+            case .invalid_opcode:
+                writer.write(
+                    "Invalid BAM CIGAR opcode ",
+                    self.observed,
+                    " at index ",
+                    self.index,
+                )
+            case .query_length:
+                writer.write(
+                    "CIGAR and SEQ lengths differ (",
+                    self.observed,
+                    " vs ",
+                    self.expected,
+                    ")",
+                )
+
+
+trait ScoreIterator(Deinitable, Movable):
+    def __next__(mut self) raises StopIteration -> Byte:
+        ...
+
+
+trait ScoreCursor(Deinitable, Movable):
+    """Consume scores incrementally. Only clean exhaustion returns None."""
+
+    def next_score(mut self) raises AlignmentFieldError -> Optional[Byte]:
+        ...
+
+
+trait QualityScores(Deinitable, Sized):
+    """Numeric Phred scores with checked and incremental traversal."""
+
+    comptime Iter: ScoreIterator
+    comptime Cursor: ScoreCursor
+    comptime Checked: Writable & Sized & Deinitable
+
+    def __getitem__(self, i: Int) raises -> Byte:
+        ...
+
+    def __iter__(self) raises -> Self.Iter:
+        ...
+
+    def checked(self) raises -> Self.Checked:
+        """Check the entire field once and return a reusable borrow."""
+        ...
+
+    def cursor(self) -> Self.Cursor:
+        ...
+
+    def values(self) raises -> Self.Iter:
+        """Validate once for use with enumerate or zip."""
+        return self.__iter__()
+
+    def decode_into(self, mut dst: List[Byte]) raises:
+        ...
+
+
 trait AlignmentBytes(Deinitable, ImplicitlyCopyable, Sized, Writable):
     """Read an ASCII base or a numeric Phred score by index."""
 
@@ -75,8 +165,13 @@ trait AlignmentBases(AlignmentBytes):
 
 
 @fieldwise_init
-struct _ByteIter[Field: AlignmentBytes](Iterator):
+struct _ByteIter[Field: AlignmentBytes](IterableOwned, Iterator, ScoreIterator):
     comptime Element = Byte
+    comptime IteratorOwnedType = Self
+
+    def __iter__(var self) -> Self:
+        return self^
+
     var field: Self.Field
     var index: Int
 
@@ -85,6 +180,17 @@ struct _ByteIter[Field: AlignmentBytes](Iterator):
             raise StopIteration()
         self.index += 1
         return self.field._byte_at(self.index - 1)
+
+
+@fieldwise_init
+struct _CheckedScores[o: ImmOrigin](ScoreCursor):
+    var _it: _ByteIter[AlignmentQuality[Self.o]]
+
+    def next_score(mut self) raises AlignmentFieldError -> Optional[Byte]:
+        try:
+            return self._it.__next__()
+        except:
+            return None
 
 
 comptime _ALPHABET = "=ACMGRSVTWYHKDBN"
@@ -110,7 +216,6 @@ struct AlignmentSequence[o: ImmOrigin, encoding: Int](
 
     var _bytes: Span[Byte, Self.o]
     var _size: Int
-    var _packed: Bool
 
     def __len__(self) -> Int:
         """Return the number of available values."""
@@ -122,15 +227,8 @@ struct AlignmentSequence[o: ImmOrigin, encoding: Int](
             raise Error("Invalid base index")
         return self._byte_at(i)
 
-    @inline(.always)
-    def _is_packed(self) -> Bool:
-        comptime if Self.encoding == OWNED:
-            return self._packed
-        else:
-            return Self.encoding == BAM or Self.encoding == _CHECKED_BAM
-
     def _byte_at(self, i: Int) -> Byte:
-        if self._is_packed():
+        comptime if Self.encoding != SAM:
             var x = Int(self._bytes[i // 2])
             return StringSpan(_ALPHABET).as_bytes()[
                 (x >> ((1 - i % 2) * 4)) & 15
@@ -139,7 +237,7 @@ struct AlignmentSequence[o: ImmOrigin, encoding: Int](
 
     def decode_into(self, mut dst: List[Byte]):
         """Replace dst with ASCII bases, ignoring the odd BAM padding nibble."""
-        if not self._is_packed():
+        comptime if Self.encoding == SAM:
             dst.clear()
             dst.extend(self._bytes)
             return
@@ -158,11 +256,26 @@ struct AlignmentSequence[o: ImmOrigin, encoding: Int](
 
 
 @fieldwise_init
-struct AlignmentQuality[o: ImmOrigin](AlignmentBytes, ImplicitlyCopyable):
+struct AlignmentQuality[o: ImmOrigin](
+    AlignmentBytes, ImplicitlyCopyable, QualityScores
+):
     """Numeric Phred scores. String formatting uses Phred+33."""
 
     var _bytes: Span[Byte, Self.o]
     var _offset: Byte
+
+    comptime Checked = Self
+    comptime Iter = _ByteIter[Self]
+    comptime Cursor = _CheckedScores[Self.o]
+
+    def checked(self) -> Self:
+        return self
+
+    def __iter__(self) -> Self.Iter:
+        return Self.Iter(self, 0)
+
+    def cursor(self) -> Self.Cursor:
+        return Self.Cursor(self.__iter__())
 
     def __len__(self) -> Int:
         """Return the number of available values."""
@@ -330,59 +443,102 @@ trait CigarIterator(Deinitable, Movable):
         ...
 
 
-trait CigarOperations(Deinitable, Sized, Writable):
-    """Logical CIGAR operations available to generic alignment consumers."""
+trait CigarCursor(Deinitable, Movable):
+    """Incremental operation decoding with a final query-length check."""
 
-    comptime Iter: CigarIterator
-    """Forward iterator borrowing the alignment."""
-
-    def __iter__(self) -> Self.Iter:
-        """Visit logical operations in stored order.
-
-        Returns:
-            A forward iterator borrowing the alignment.
-        """
-        ...
-
-    def decode_into(self, mut dst: List[CigarOp]):
-        """Replace dst with logical operations, clearing it for a missing CIGAR.
-        """
-        dst.clear()
-        dst.reserve(len(self))
-        for op in self:
-            dst.append(op)
-
-    def query_length(self) -> Int:
-        """Count query bases consumed, including soft clips.
-
-        Returns:
-            The sum of M, I, S, = and X lengths.
-        """
-        ...
-
-    def reference_span(self) -> Int:
-        """Count reference bases consumed, including deletions and skips.
-
-        Returns:
-            The sum of M, D, N, = and X lengths.
-        """
+    def next_op(mut self) raises AlignmentFieldError -> Optional[CigarOp]:
         ...
 
 
 @fieldwise_init
-struct AlignmentCigar[o: ImmOrigin](CigarOperations, ImplicitlyCopyable):
-    """Borrow a logical CIGAR. Missing CIGARs are empty.
+struct _CheckedOps[I: CigarIterator](CigarCursor):
+    var _it: Self.I
 
-    Parameters:
-        o: Lifetime of the backing alignment.
-    """
+    def next_op(mut self) raises AlignmentFieldError -> Optional[CigarOp]:
+        try:
+            return self._it.__next__()
+        except:
+            # CigarIterator only raises StopIteration.
+            return None
+
+
+trait CigarOperations(Deinitable, Sized):
+    """Logical CIGAR operations available to generic alignment consumers."""
+
+    comptime Iter: CigarIterator
+    comptime Cursor: CigarCursor
+    comptime Checked: Writable & Sized & Deinitable
+
+    def __getitem__(self, i: Int) raises -> CigarOp:
+        """Access a logical operation. Text SAM requires a scan."""
+        ...
+
+    def __iter__(self) raises -> Self.Iter:
+        """Validate before yielding any operation."""
+        ...
+
+    def checked(self) raises -> Self.Checked:
+        """Validate once and retain the operation statistics."""
+        ...
+
+    def cursor(self) -> Self.Cursor:
+        """Check each operation as it is consumed."""
+        ...
+
+    def values(self) raises -> Self.Iter:
+        """Validate once for use with enumerate or zip."""
+        return self.__iter__()
+
+    def decode_into(self, mut dst: List[CigarOp]) raises:
+        """Replace dst only after validating the entire CIGAR."""
+        ...
+
+    def query_length(self) raises -> Int:
+        """Count query bases consumed, including soft clips."""
+        ...
+
+    def reference_span(self) raises -> Int:
+        """Count reference bases consumed, including skips."""
+        ...
+
+
+@fieldwise_init
+struct AlignmentCigar[o: ImmOrigin](
+    CigarOperations, ImplicitlyCopyable, Writable
+):
+    """Borrow a validated logical CIGAR. Missing CIGARs are empty."""
 
     comptime Iter = _CigarIter[Self.o]
-    """Typed iterator over the native representation."""
+    comptime Checked = Self
+    comptime Cursor = _CheckedOps[Self.Iter]
 
     var _bytes: Span[Byte, Self.o]
     var _packed: Bool
     var _stats: _CigarStats
+
+    def checked(self) -> Self:
+        return self
+
+    def cursor(self) -> Self.Cursor:
+        return Self.Cursor(self.__iter__())
+
+    def __getitem__(self, i: Int) raises -> CigarOp:
+        """Index packed words directly or walk the variable-width SAM text."""
+        if i < 0 or i >= len(self):
+            raise Error("Invalid CIGAR index")
+        if self._packed:
+            var word = _le32(self._bytes, i * 4)
+            return CigarOp(word >> 4, CigarKind._bam(word & 15))
+        var it = self.__iter__()
+        for _ in range(i):
+            _ = it.__next__()
+        return it.__next__()
+
+    def decode_into(self, mut dst: List[CigarOp]):
+        dst.clear()
+        dst.reserve(len(self))
+        for op in self:
+            dst.append(op)
 
     def __len__(self) -> Int:
         """Return the number of logical operations.
@@ -433,8 +589,13 @@ struct AlignmentCigar[o: ImmOrigin](CigarOperations, ImplicitlyCopyable):
 
 
 @fieldwise_init
-struct _CigarIter[o: ImmOrigin](CigarIterator, Iterator):
+struct _CigarIter[o: ImmOrigin](CigarIterator, IterableOwned, Iterator):
     comptime Element = CigarOp
+    comptime IteratorOwnedType = Self
+
+    def __iter__(var self) -> Self:
+        return self^
+
     var data: Span[Byte, Self.o]
     var packed: Bool
     var offset: Int

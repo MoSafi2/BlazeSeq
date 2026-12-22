@@ -346,7 +346,7 @@ def parse_base_modifications[
     if not missing and not _valid_sequence(sequence):
         raise ModificationError(.invalid_sequence, None, None)
     var bases = AlignmentSequence[o, SAM](
-        sequence, 0 if missing else len(sequence), False
+        sequence, 0 if missing else len(sequence)
     )
     return parse_base_modifications(mm, bases, reverse=reverse)
 

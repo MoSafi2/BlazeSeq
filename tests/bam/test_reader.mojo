@@ -1,4 +1,5 @@
 from compare import compare
+from blazeseq.alignment import BAM
 from blazeseq import (
     SamReader,
     BamReader,
@@ -32,7 +33,7 @@ def test_backend_selection() raises:
         var f = open(ROOT + "truncated.bam", "r")
         var source = BamReader(MemoryReader(f.read_bytes()), backend=mode)
         assert_true(source.backend() == mode)
-        var record = AlignmentRecord()
+        var record = AlignmentRecord[BAM]()
         assert_true(source.read_into(record))
         assert_true(source.read_into(record))
         with assert_raises():
@@ -44,7 +45,7 @@ def test_backend_selection() raises:
             _ = BamReader(ROOT + "conflict.bam", backend=mode)
 
 
-def retained() raises -> AlignmentRecord:
+def retained() raises -> AlignmentRecord[BAM]:
     var r = BamReader(ROOT + "reads.bam")
     var record = r.next_record()
     return record.take()
@@ -54,8 +55,8 @@ def test_owner() raises:
     var record = retained()
     var row = record.view()
     assert_equal(String(row.sequence()), "ACGTN")
-    assert_equal(String(row.quality()), "!+5?I")
-    assert_equal(String(row.cigar()), "1S2M1I1M")
+    assert_equal(String(row.quality().checked()), "!+5?I")
+    assert_equal(String(row.cigar().checked()), "1S2M1I1M")
     assert_equal(String(row.reference_name()), "chr1")
     assert_equal(String(row.mate_reference_name()), "chr2")
     assert_equal(row.reference_id().value(), 0)
@@ -63,9 +64,10 @@ def test_owner() raises:
     assert_true(row.is_bam())
     assert_true(len(row.raw_tags()) > 0)
     var r = SamReader(ROOT + "reads.sam")
-    assert_true(r.read_into(record))
-    assert_true(not record.is_bam())
-    assert_equal(String(record.sequence()), "ACGTN")
+    var sam_record = r.Record()
+    assert_true(r.read_into(sam_record))
+    assert_true(not sam_record.is_bam())
+    assert_equal(String(sam_record.sequence()), "ACGTN")
 
 
 def test_iteration() raises:
@@ -85,7 +87,7 @@ def test_errors() raises:
     with assert_raises(contains="Conflicting"):
         _ = BamReader(ROOT + "conflict.bam")
     var r = BamReader(ROOT + "truncated.bam")
-    var record = AlignmentRecord()
+    var record = AlignmentRecord[BAM]()
     assert_true(r.read_into(record))
     assert_true(r.read_into(record))
     try:
@@ -108,7 +110,7 @@ def check_alternating(cigar: String, count: Int) raises:
 def test_samtools_limits_and_retention() raises:
     var r = BamReader(ROOT + "edges.bam", capacity=1)
     var first = r.next_view().value().to_record()
-    var second = AlignmentRecord()
+    var second = AlignmentRecord[BAM]()
     assert_true(r.read_into(second))
     assert_true(not r.read_into(second))
     # The first owner must survive growth for the second record and EOF.
@@ -127,9 +129,9 @@ def test_samtools_limits_and_retention() raises:
     assert_equal(row.mate_position().value(), 99999)
     assert_equal(row.mapping_quality().value(), Byte(254))
     assert_equal(row.template_length(), -2147483648)
-    assert_equal(String(row.cigar()), "1H2S3M1I2D3N1P4=6X1H")
+    assert_equal(String(row.cigar().checked()), "1H2S3M1I2D3N1P4=6X1H")
     assert_equal(String(row.sequence()), "=ACMGRSVTWYHKDBN")
-    assert_equal(String(row.quality()), "!~~~~~~~~~~~~~~!")
+    assert_equal(String(row.quality().checked()), "!~~~~~~~~~~~~~~!")
     assert_equal(len(row.raw_tags()), 28)
     var inline_row = second.view()
     assert_true(inline_row.flags().is_secondary())
@@ -140,14 +142,14 @@ def test_samtools_limits_and_retention() raises:
     assert_equal(inline_row.sequence()[65534], Byte(67))
     assert_equal(len(inline_row.quality()), 0)
     assert_equal(len(inline_row.raw_tags()), 0)
-    check_alternating(String(inline_row.cigar()), 65535)
+    check_alternating(String(inline_row.cigar().checked()), 65535)
 
 
 def test_long_cigar() raises:
     var r = BamReader(ROOT + "long.bam", capacity=32)
     var row = r.next_view().value()
     assert_equal(row.sequence_length(), 65536)
-    check_alternating(String(row.cigar()), 65536)
+    check_alternating(String(row.cigar().checked()), 65536)
     assert_true(not r.next_view())
     var limited = BamReader(ROOT + "long.bam", capacity=32, max_capacity=65536)
     try:
@@ -179,7 +181,7 @@ def test_alignment_iterators() raises:
     assert_equal(count, 3)
     var a = BamReader(ROOT + "reads.bam", capacity=1)
     var b = SamReader(ROOT + "reads.sam", capacity=1)
-    var saved = List[AlignmentRecord]()
+    var saved = List[AlignmentRecord[BAM]]()
     for rec in a.records():
         saved.append(rec^)
     count = 0

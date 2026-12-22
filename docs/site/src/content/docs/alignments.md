@@ -19,8 +19,9 @@ def main() raises:
 Positions are zero-based. Unavailable positions and MAPQ return `None`. Sequence indexing returns ASCII bytes and quality indexing returns numeric Phred scores. Missing sequence and quality fields have length zero. `raw_tags()` exposes the original SAM or BAM auxiliary bytes.
 
 An encoded BAM read checks the record length and field boundaries through QUAL.
-Names, reference IDs, positions, CIGARs, qualities and tags can raise when
-accessed. You can filter on flags, MAPQ and sequence length before paying for
+BAM checks names, reference IDs, positions and tags when accessed.
+Indexing a quality score or CIGAR operation checks that element. Ordinary
+iteration checks the entire field before yielding anything. You can filter on flags, MAPQ and sequence length before paying for
 those checks. Copying into an `AlignmentRecord` preserves deferred checks.
 To validate every field, call `row.validate()` on each encoded row or read
 directly into a `DecodedAlignment`.
@@ -30,7 +31,7 @@ Use the loop above to propagate parse failures. The convenience `views()` and `r
 ## Reuse a decoded alignment
 
 Use `DecodedAlignment` when you need repeated access to decoded fields. Both
-readers and indexed BAM queries support the same three operations.
+readers and their indexed queries support the same three operations.
 
 | Operation | Ownership | EOF and errors |
 | --- | --- | --- |
@@ -66,7 +67,8 @@ destination type according to how you want to store its fields.
 | Decoded | `DecodedAlignment(source)` | `decoded.replace(source)` |
 
 For a scan, pass the desired owner directly to `reader.read_into(row)`.
-This replaces the previous `read_decoded_into(row)` call for decoded owners.
+Encoded owners retain their source format. A decoded owner can be filled
+from either reader.
 Decoding directly from the reader avoids making an intermediate encoded copy.
 
 Borrowed fields expire when the owner is replaced. `row.cigar()[i]` returns
@@ -174,6 +176,68 @@ Each libdeflate or zlib call decodes one member on one thread. With multiple wor
 
 Budget about 512 KiB per worker for the compressed and decoded batch buffers, plus codec state and the normal reader buffers. Start with one worker for small indexed regions and pipes where waiting for more input can delay the first result. Ordinary gzip-compressed SAM uses the streaming gzip reader.
 
+## Choose how to read scores and operations
+
+These examples work with either reader and with retained records. A score
+is a numeric Phred byte. A CIGAR operation has a length and a kind.
+
+| Call | What it checks on encoded BAM |
+| --- | --- |
+| `row.phred(i)` or `row.quality()[i]` | Index, missing marker and selected score |
+| `row.cigar()[i]` | Logical operation index and selected opcode |
+| `for q in row.quality()` or `for op in row.cigar()` | Entire selected field before entering the loop body |
+| `field.checked()` | Entire field once, returning a reusable, printable borrow |
+| `field.decode_into(dst)` | Entire field before replacing the destination |
+| `field.cursor()` | Individual values as you request them, plus final consistency at exhaustion |
+
+`len(scores)` uses the first BAM byte to identify missing quality. It does
+not verify the rest of the missing run. Use `scores.checked()` or finish
+the cursor to verify every byte. SAM checks mandatory fields during parsing.
+Decoded alignments already contain validated values.
+
+For repeated passes, keep the checked borrow. Use `field.values()` with
+`enumerate` or `zip`. Both plain loops and `values()` can raise during
+setup. The loop body receives ordinary values.
+
+```mojo
+from blazeseq import BamReader
+
+def main() raises:
+    var reader = BamReader("reads.bam")
+    while case .some(row) = reader.next_view():
+        var scores = row.quality().checked()
+        for i, q in enumerate(scores.values()):
+            if q < 10:
+                print(row.qname(), i, q)
+        print(scores, row.cigar().checked())
+```
+
+For one pass with field-relative errors, use a cursor. Only clean
+exhaustion returns `None`. A malformed suffix can follow a valid prefix.
+An early `break` leaves the suffix unchecked. For CIGAR, the final call to
+`next_op()` compares the total query length with SEQ when both are present.
+
+```mojo
+from blazeseq import Alignment
+
+def score_sum[A: Alignment](ref row: A) raises -> Int:
+    var scores = row.quality().cursor()
+    var total = 0
+    try:
+        while case .some(q) = scores.next_score():
+            total += Int(q)
+    except err:
+        print("Bad quality at index", err.index, "value", err.observed)
+        raise err
+    return total
+```
+
+`next_score()` and `next_op()` raise `AlignmentFieldError`. Match
+`err.kind` on `.invalid_score`, `.mixed_missing`, `.invalid_opcode`
+or `.query_length`. Indices start at zero. A length mismatch reports
+the operation count, observed query length and expected sequence length.
+A malformed BAM long-CIGAR tag can raise earlier, when resolving `row.cigar()`.
+
 ## Work with CIGARs and coordinates
 
 Iterate over `row.cigar()` to decode one `CigarOp` at a time. The iterator borrows the alignment, while each operation is a value you can keep. The same calls work on SAM, BAM, retained record views and generic `Alignment` arguments.
@@ -205,13 +269,16 @@ Use `op.kind.code` for the ASCII symbol. To walk coordinates, advance each curso
 | = | `EQUAL` | Yes | Yes |
 | X | `MISMATCH` | Yes | Yes |
 
-On an encoded BAM row, `row.cigar()` resolves a long CIGAR from `CG` when
-needed, checks the operations and computes both spans. Save the result to
-avoid repeating that work. For `var ops = row.cigar()`, the calls
-`len(ops)`, `ops.query_length()` and `ops.reference_span()` are constant time
-and return zero for a missing CIGAR. SAM and decoded alignments already
-store these statistics. Use `row.sequence_length()` to count bases actually
-stored in SEQ, which can be absent even when the CIGAR consumes query bases.
+On an encoded BAM row, `row.cigar()` resolves a long CIGAR from `CG`
+when needed. This can require a scan of the auxiliary section. Once located,
+packed CIGAR indexing and `len(ops)` take constant time. Text SAM indexing
+walks variable-width operations, so use iteration for sequential access.
+
+`var ops = row.cigar().checked()` computes and saves both spans on BAM.
+`ops.query_length()` and `ops.reference_span()` then take constant time.
+Calling either method directly on a lazy BAM field scans its operations.
+SAM and decoded alignments already store both spans. Use
+`row.sequence_length()` for bases actually stored in SEQ.
 
 Both end coordinates are zero-based and exclusive. For example, SAM POS 11 with `2S3M4N2M` starts at 10, consumes 7 query bases, spans 9 reference bases and ends at 19.
 
@@ -533,7 +600,7 @@ Without a dictionary, SAM names are available but their IDs are absent. Pass `re
 
 Use `row.reference_id()` and `row.mate_reference_id()` for zero-based IDs for `reader.header().reference(id)`. Owned records retain these indices and the resolved names. The header maps read group and program IDs to zero-based record positions through `read_groups` and `programs`.
 
-On an encoded row, `tags()` and `tag()` check the whole auxiliary section and reject duplicate tags. A malformed tag can raise even when the requested tag appears earlier. Reuse the collection returned by `tags()` for multiple lookups. Likewise, use `var scores = row.quality()` once before looping over scores. An accessor error leaves the reader usable. A failed decoded read stops the reader and preserves the previous destination.
+On an encoded row, `tags()` and `tag()` check the whole auxiliary section and reject duplicate tags. A malformed tag can raise even when the requested tag appears earlier. Reuse the collection returned by `tags()` for multiple lookups. For repeated passes, retain `row.quality().checked()` or `row.cigar().checked()`. An accessor error leaves the reader usable. A failed decoded read stops the reader and preserves the previous destination.
 
 Full validation checks auxiliary field boundaries and rejects duplicate tags. SAM checks integer and array ranges, decimal floats, character tags and hex bytes. BAM checks binary payload lengths, character tags and hex bytes. A matching BAM CIGAR placeholder with a valid `CG:B,I` array exposes the decoded operations through `cigar()`. The original bytes remain in `raw_tags()`.
 
@@ -557,19 +624,26 @@ Use `reader.views().enumerate(start=1)` for numbered borrowed rows. Use `enumera
 ## Reuse a record
 
 ```mojo
-from blazeseq import AlignmentRecord, SamReader
+from blazeseq import SamReader
 
 def main() raises:
     var reader = SamReader("reads.sam.gz")
-    var record = AlignmentRecord()
+    var record = reader.Record()
     while reader.read_into(record):
         print(record.qname(), record.sequence_length())
 ```
 
-A new `AlignmentRecord()` represents an unmapped read with missing fields.
-It retains encoded bytes and decodes fields on demand. A function accepting
-`row: AlignmentView[o, h, e]` can borrow the record implicitly without copying
-its bytes. For a `ref` view parameter, bind `var row = record.view()` first.
+`reader.Record()` creates an unmapped encoded owner with missing fields.
+It selects `AlignmentRecord[SAM]` or `AlignmentRecord[BAM]` at compile time.
+Import `SAM` and `BAM` from `blazeseq.alignment` for explicit annotations.
+`AlignmentRecord(row)` infers the encoding. Passing an owner to a reader
+of the other format is a compile-time error.
+
+A BAM owner copies its record bytes and referenced names into one buffer.
+It remains usable after the reader or header is gone. A function accepting
+`row: AlignmentView[o, h, e, _]` can borrow a record implicitly. For a
+`ref` view parameter, bind `var row = record.view()` first. Most generic
+consumers can accept `ref row: A` with `A: Alignment` directly.
 
 A successful read replaces the previous alignment. At clean EOF, `read_into` returns false. A malformed record raises `ParseError` and stops the reader. Both outcomes preserve the last successful record. Finish using borrowed fields and views before replacing the record.
 

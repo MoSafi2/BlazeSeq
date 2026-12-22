@@ -46,7 +46,7 @@ def check_ops[A: Alignment](ref row: A) raises:
         i += 1
     assert_equal(i, len(cigar))
     assert_equal(text, "1H2S3M1I2D3N1P4=6X1H")
-    assert_equal(String(cigar), text)
+    assert_equal(String(cigar.checked()), text)
     assert_equal(row.query_length(), 16)
     assert_equal(row.reference_span(), 18)
     assert_equal(row.alignment_end().value(), 18)

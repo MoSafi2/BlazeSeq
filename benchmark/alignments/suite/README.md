@@ -140,7 +140,7 @@ round precedes shuffled timed rounds. Output defaults to
 `.pixi/alignment-suite/profile.json`.
 
 The `scan` workload counts encoded views. The `checked` workload calls
-`validate()` on every view. See the [post-inflation comparison](bam-after-inflation.md)
+`validate()` on every view. See the [post-inflation comparison](field-access.md)
 for separate scan, retained record and full decoding measurements. The separate
 `frame` pass reads only record boundaries. Field workloads use the
 ordinary encoded view. `walk` checks and visits tags, while `tags` also

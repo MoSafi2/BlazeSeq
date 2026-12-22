@@ -1,6 +1,7 @@
 """Ownership, reuse and logical field parity for DecodedAlignment."""
 
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
+from blazeseq.alignment import BAM
 from blazeseq import (
     AlignmentRecord,
     AlignmentView,
@@ -97,7 +98,7 @@ def check_conversions[
             row.reference_name().byte_length()
             + row.mate_reference_name().byte_length()
         )
-    var dst = AlignmentRecord()
+    var dst = type_of(retained)()
     for _ in range(5):
         assert_equal(len(retained._data), expected)
         assert_equal(len(retained.view()._data), len(row._data))
@@ -107,7 +108,7 @@ def check_conversions[
         retained = copied^
     var decoded = DecodedAlignment(retained)
     dst.replace(row)
-    retained.replace(AlignmentRecord())
+    retained.replace(type_of(retained)())
     check_pair(decoded)
     check_pair(DecodedAlignment(dst))
     check_missing(DecodedAlignment(retained))
@@ -216,7 +217,7 @@ def test_indexed() raises:
         break
     assert_equal(String(views.next_view().value().qname()), "two")
     var hits = r.query(idx, "chr1", 0, 5)
-    var encoded = AlignmentRecord()
+    var encoded = AlignmentRecord[BAM]()
     assert_true(hits.read_into(encoded))
     assert_equal(String(encoded.qname()), "one")
     for hit in hits.records():

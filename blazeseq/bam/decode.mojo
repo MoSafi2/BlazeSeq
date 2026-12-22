@@ -109,6 +109,31 @@ def _valid_scores[missing: Bool](scores: Span[Byte, _]) -> Bool:
     return True
 
 
+@inline(.always)
+def _score_count(scores: Span[Byte, _]) raises -> Int:
+    if len(scores) and scores[0] == 255:
+        if not _valid_scores[True](scores):
+            raise Error("Inconsistent missing BAM quality")
+        return 0
+    if not _valid_scores[False](scores):
+        raise Error("Invalid BAM quality score")
+    return len(scores)
+
+
+@inline(.always)
+def _cigar_stats(data: Span[Byte, _], n: Int) raises -> _CigarStats:
+    var stats = _CigarStats(0, 0, 0)
+    for p in range(0, len(data), 4):
+        var op = _le32(data, p)
+        var code = op & 15
+        if code > 8:
+            raise Error("Invalid BAM CIGAR opcode")
+        stats.add(CigarKind._bam(code), op >> 4)
+    if n and stats.count and stats.query != n:
+        raise Error("CIGAR and SEQ lengths differ")
+    return stats
+
+
 @fieldwise_init
 struct _BamBounds(ImplicitlyCopyable):
     """Physical field starts in a body checked through QUAL."""
@@ -144,17 +169,6 @@ struct _BamBounds(ImplicitlyCopyable):
         return _Slice(32, self.cigar - 1)
 
     @inline(.always)
-    def scores(self, d: Span[Byte, _]) raises -> _Slice:
-        var scores = d[self.qual : self.aux]
-        if len(scores) and scores[0] == 255:
-            if not _valid_scores[True](scores):
-                raise Error("Inconsistent missing BAM quality")
-            return _Slice(self.qual, self.qual)
-        if not _valid_scores[False](scores):
-            raise Error("Invalid BAM quality score")
-        return _Slice(self.qual, self.aux)
-
-    @inline(.always)
     def _placeholder(self, d: Span[Byte, _]) -> Bool:
         return (
             self.seq - self.cigar == 8
@@ -170,20 +184,6 @@ struct _BamBounds(ImplicitlyCopyable):
             if full or placeholder:
                 return _check_aux(d, self.aux, cigar, placeholder)
         return cigar
-
-    @inline(.always)
-    def stats(self, d: Span[Byte, _], cigar: _Slice) raises -> _CigarStats:
-        var stats = _CigarStats(0, 0, 0)
-        for p in range(cigar.start, cigar.end, 4):
-            var op = _le32(d, p)
-            var code = op & 15
-            if code > 8:
-                raise Error("Invalid BAM CIGAR opcode")
-            stats.add(CigarKind._bam(code), op >> 4)
-        var n = self.aux - self.qual
-        if n and stats.count and stats.query != n:
-            raise Error("CIGAR and SEQ lengths differ")
-        return stats
 
     @inline(.always)
     def core(self, d: Span[Byte, _]) -> _Core:
@@ -208,8 +208,10 @@ struct _BamBounds(ImplicitlyCopyable):
         _check_position(Int(core.mate_pos))
         var name = self.name(d)
         var cigar = self.logical_cigar[True](d)
-        var stats = self.stats(d, cigar)
-        var scores = self.scores(d)
+        var stats = _cigar_stats(cigar.get(d), self.aux - self.qual)
+        var scores = _Slice(
+            self.qual, self.qual + _score_count(d[self.qual : self.aux])
+        )
         core.storage = .bam
         return _Layout(
             name,

@@ -49,9 +49,13 @@ def compare(
                 s.mapping_quality().or_else(255),
             )
             assert_equal(b.template_length(), s.template_length())
-            assert_equal(String(b.cigar()), String(s.cigar()))
+            assert_equal(
+                String(b.cigar().checked()), String(s.cigar().checked())
+            )
             assert_equal(String(b.sequence()), String(s.sequence()))
-            assert_equal(String(b.quality()), String(s.quality()))
+            assert_equal(
+                String(b.quality().checked()), String(s.quality().checked())
+            )
             assert_equal(b.sequence_length(), s.sequence_length())
             for i in range(b.sequence_length()):
                 assert_equal(b.sequence()[i], s.sequence()[i])

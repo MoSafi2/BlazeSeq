@@ -1,5 +1,6 @@
 """BAI and CSI interoperability for BGZF SAM with records spanning 23-byte members."""
 
+from blazeseq.alignment import SAM
 from blazeseq import (
     SamReader,
     Index,
@@ -69,7 +70,7 @@ def _check(index: Index, workers: Int, expected: IndexFormat = .csi) raises:
         Region("chr1", 0, 5),
     ]
     var union_hits = sam.query_many(index, windows)
-    var record = AlignmentRecord()
+    var record = AlignmentRecord[SAM]()
     var decoded = DecodedAlignment()
     assert_true(union_hits.read_into(record))
     assert_true(union_hits.read_into(decoded))

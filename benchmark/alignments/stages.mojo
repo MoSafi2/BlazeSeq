@@ -1,6 +1,6 @@
 """Isolate BAM reader costs on pre-inflated BAM. Run via alignment-profile."""
 
-from blazeseq import BamReader, DecodedAlignment, AlignmentRecord, FileReader
+from blazeseq import BamReader, DecodedAlignment, FileReader
 from blazeseq.alignment.fields import CigarOp
 from blazeseq.alignment.decoded_tags import _TagStore
 from std.pathlib import Path
@@ -27,7 +27,7 @@ def main() raises:
             total += len(row._data)
             count += 1
     elif mode == "encoded":
-        var record = AlignmentRecord()
+        var record = reader.Record()
         while reader.read_into(record):
             total += record.sequence_length()
             count += 1

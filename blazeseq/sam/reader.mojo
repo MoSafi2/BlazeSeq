@@ -2,6 +2,7 @@
 
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
 from blazeseq.alignment.decoded import DecodedAlignment
+from blazeseq.alignment.fields import SAM
 from blazeseq.alignment.reader import _AlignmentReader, _IndexSource
 from blazeseq.alignment.cursor import _QuerySource, _Query
 from blazeseq.alignment.query import _PlanStorage, AlignmentQueryPlan
@@ -35,6 +36,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
     Decoded reads always validate the complete record.
     """
 
+    comptime encoding = SAM
     comptime Position = VirtualOffset
     comptime _Row[o: MutOrigin, decoded: Bool] = AlignmentView[
         type_of(Span[Self, o]()[0]._lines.buffer.view()).origin
@@ -201,7 +203,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         return True
 
     def read_into(
-        mut self, mut record: AlignmentRecord
+        mut self, mut record: AlignmentRecord[Self.encoding]
     ) raises ParseError -> Bool:
         """Preserve the previous record on EOF or error."""
         guard case .some(row) = self.next_view() else:

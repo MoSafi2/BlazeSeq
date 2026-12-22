@@ -1,6 +1,7 @@
 """Exercise the public reader with independently framed, byte-exact BAM data."""
 
 from blazeseq.CONSTS import simd_width
+from blazeseq.alignment import BAM
 from blazeseq import AlignmentRecord, BamReader, MemoryReader, BgzfReader
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
@@ -189,7 +190,7 @@ def test_record_truncation_and_failure_state() raises:
         var data = first.copy()
         data.extend(second[:i])
         var r = BamReader(MemoryReader(member(data)), capacity=3)
-        var record = AlignmentRecord()
+        var record = AlignmentRecord[BAM]()
         assert_true(r.read_into(record))
         try:
             _ = r.read_into(record)
@@ -224,13 +225,13 @@ def test_every_member_split() raises:
         stream.extend(member(List[Byte]()))
         stream.extend(member(List(data[i:])))
         var r = BamReader(MemoryReader(stream^), capacity=3)
-        var rec = AlignmentRecord()
+        var rec = AlignmentRecord[BAM]()
         assert_true(r.read_into(rec))
         var second = r.next_view().value()
         assert_equal(String(second.reference_name()), "r")
         assert_equal(String(second.sequence()), "AC")
-        assert_equal(String(second.quality()), "!~")
-        assert_equal(String(second.cigar()), "2M")
+        assert_equal(String(second.quality().checked()), "!~")
+        assert_equal(String(second.cigar().checked()), "2M")
         assert_equal(second.raw_tags()[3], Byte(1))
         assert_true(not r.read_into(rec))
         assert_true(not r.next_view())
@@ -242,7 +243,7 @@ def test_every_member_split() raises:
         assert_equal(String(row.qname()), "")
         assert_equal(String(row.reference_name()), "")
         assert_equal(String(row.mate_reference_name()), "")
-        assert_equal(String(row.cigar()), "")
+        assert_equal(String(row.cigar().checked()), "")
         assert_equal(row.sequence_length(), 0)
         with assert_raises(contains="Missing quality"):
             _ = row.phred(0)
@@ -256,7 +257,7 @@ def test_corrupt_member_after_record() raises:
     bad[len(bad) - 8] ^= 1
     stream.extend(bad^)
     var r = BamReader(MemoryReader(stream^))
-    var rec = AlignmentRecord()
+    var rec = AlignmentRecord[BAM]()
     assert_true(r.read_into(rec))
     with assert_raises(contains="BGZF at compressed byte"):
         _ = r.read_into(rec)
@@ -301,7 +302,7 @@ def test_packed_sequence_and_quality() raises:
     var r = reader(data)
     var row = r.next_view().value()
     assert_equal(String(row.sequence()), "=AC")
-    assert_equal(String(row.quality()), '!"~')
+    assert_equal(String(row.quality().checked()), '!"~')
     assert_equal(row.phred(2), Byte(93))
     for i in [-1, 3]:
         with assert_raises(contains="base index"):
@@ -329,7 +330,7 @@ def test_cigar_validation() raises:
     data[12] = 1
     put(data, 2 << 4)
     var absent = reader(data)
-    assert_equal(String(absent.next_view().value().cigar()), "2M")
+    assert_equal(String(absent.next_view().value().cigar().checked()), "2M")
     data[16] = 1
     data.append(0x10)
     data.append(30)
@@ -453,7 +454,7 @@ def test_short_cg() raises:
     put(data, 18)
     var r = reader(data)
     var row = r.next_view().value()
-    assert_equal(String(row.cigar()), "1M1I1D")
+    assert_equal(String(row.cigar().checked()), "1M1I1D")
     assert_equal(len(row.raw_tags()), 20)
     data[len(data) - 4] = 31
     reject(data, "opcode")

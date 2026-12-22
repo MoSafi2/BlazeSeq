@@ -11,6 +11,10 @@ from .decoded import DecodedAlignment
 trait _AlignmentReader(Deinitable, Movable):
     """Common checked and convenience APIs for readers and indexed queries."""
 
+    comptime encoding: Int
+    comptime Record = AlignmentRecord[Self.encoding]
+    """Format-specific owner accepted by read_into()."""
+
     def _pileup_target(self, tid: Int, pos: Int, mut window: Int) -> Int:
         return pos
 
@@ -41,14 +45,16 @@ trait _AlignmentReader(Deinitable, Movable):
         ...
 
     def read_into(
-        mut self, mut record: AlignmentRecord
+        mut self, mut record: AlignmentRecord[Self.encoding]
     ) raises ParseError -> Bool:
         """Replace the encoded owner on success only."""
         ...
 
-    def next_record(mut self) raises ParseError -> Optional[AlignmentRecord]:
+    def next_record(
+        mut self,
+    ) raises ParseError -> Optional[AlignmentRecord[Self.encoding]]:
         """Read an independent encoded owner, returning None at clean EOF."""
-        var record = AlignmentRecord()
+        var record = AlignmentRecord[Self.encoding]()
         if self.read_into(record):
             return record^
         return None
@@ -79,7 +85,9 @@ trait _AlignmentReader(Deinitable, Movable):
 struct _OwnedRecords[R: _AlignmentReader, o: MutOrigin, decoded: Bool](
     IterableOwned, Iterator
 ):
-    comptime Element = DecodedAlignment if Self.decoded else AlignmentRecord
+    comptime Element = DecodedAlignment if Self.decoded else AlignmentRecord[
+        Self.R.encoding
+    ]
     comptime IteratorOwnedType = Self
     var src: Pointer[Self.R, Self.o]
 
@@ -100,7 +108,7 @@ struct _OwnedRecords[R: _AlignmentReader, o: MutOrigin, decoded: Bool](
 
 
 trait _QueryRow(Alignment, Deinitable, ImplicitlyCopyable):
-    def _store(self, mut record: AlignmentRecord):
+    def _store[e: Int](self, mut record: AlignmentRecord[e]):
         ...
 
     def _store_checked(self, mut record: DecodedAlignment):

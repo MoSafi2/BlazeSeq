@@ -23,7 +23,14 @@ from .header import (
 )
 from .tags import AlignmentTags, AlignmentTag, AlignmentArray
 from .fields import (
+    BAM,
+    SAM,
     AlignmentBases,
+    AlignmentFieldError,
+    AlignmentFieldErrorKind,
+    QualityScores,
+    ScoreCursor,
+    CigarCursor,
     CigarKind,
     CigarOp,
     AlignmentCigar,

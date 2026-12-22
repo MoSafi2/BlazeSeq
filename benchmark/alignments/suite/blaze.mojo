@@ -43,7 +43,7 @@ def emit[A: Alignment](ref row: A) raises:
         "\t",
         Int(row.mapping_quality().or_else(255)),
         "\t",
-        field(String(row.cigar())),
+        field(String(row.cigar().checked())),
         "\t",
         field(String(row.mate_reference_name())),
         "\t",
@@ -53,7 +53,7 @@ def emit[A: Alignment](ref row: A) raises:
         "\t",
         field(String(row.sequence())),
         "\t",
-        field(String(row.quality())),
+        field(String(row.quality().checked())),
     )
     for tag in row.tags():
         var k = String(tag.kind())
@@ -108,7 +108,7 @@ def owners[R: _AlignmentReader](mut reader: R, mode: String) raises:
                     + len(row.tags())
                 )
     elif mode == "encoded" or mode == "validate-encoded":
-        var record = AlignmentRecord()
+        var record = AlignmentRecord[R.encoding]()
         var validate = mode == "validate-encoded"
         while reader.read_into(record):
             if validate:
@@ -116,7 +116,7 @@ def owners[R: _AlignmentReader](mut reader: R, mode: String) raises:
             count += 1
             total += record.sequence_length()
     elif mode == "dump-owned":
-        var record = AlignmentRecord()
+        var record = AlignmentRecord[R.encoding]()
         while reader.read_into(record):
             emit(record)
     elif mode == "dump-record":
@@ -217,8 +217,8 @@ def scan(var reader: BamReader, mode: String) raises:
             _ = row.mate_reference_id()
             _ = row.position()
             _ = row.mate_position()
-            _ = row.cigar()
-            _ = row.quality()
+            _ = row.cigar().checked()
+            _ = row.quality().checked()
             _ = row.tags()
             checked += 1
         print(checked, 0)

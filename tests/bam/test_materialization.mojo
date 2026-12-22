@@ -45,7 +45,7 @@ def test_all_packed_pairs_and_odd_padding() raises:
         _check(record, dst)
         decoded.replace(record)
         assert_equal(String(decoded.sequence()), String(row.sequence()))
-        assert_equal(String(decoded.quality()), String(row.quality()))
+        assert_equal(String(decoded.quality()), String(row.quality().checked()))
         _check(decoded, dst)
 
 
@@ -68,14 +68,16 @@ def test_sam_vector_edges() raises:
         _check(record, dst)
         decoded.replace(record)
         assert_equal(String(decoded.tag("ZZ").value().as_string()), "a b")
-        assert_equal(String(decoded.quality()), String(row.quality()))
+        assert_equal(String(decoded.quality()), String(row.quality().checked()))
         for i in [seq, seq + n - 1, seq + n + 1, seq + 2 * n]:
             var bad = List(text.as_bytes())
             bad[i] = 63 if i < seq + n else 127
             var invalid = SamReader(MemoryReader(bad^))
             with assert_raises():
                 _ = invalid.read_into(decoded)
-            assert_equal(String(decoded.quality()), String(row.quality()))
+            assert_equal(
+                String(decoded.quality()), String(row.quality().checked())
+            )
 
 
 def test_retained_reference_slices() raises:
