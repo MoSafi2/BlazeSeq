@@ -5,7 +5,6 @@ from .fields import (
     AlignmentSequence,
     AlignmentQuality,
     CigarOp,
-    CigarIterator,
     CigarOperations,
     _CheckedOps,
     _CigarStats,
@@ -17,7 +16,7 @@ from .decoded_tags import DecodedTag, DecodedTags, _TagStore
 
 
 @fieldwise_init
-struct _Ops[o: ImmOrigin](CigarIterator, IterableOwned, Iterator):
+struct _Ops[o: ImmOrigin](_CheckedOps, IterableOwned, Iterator):
     comptime Element = CigarOp
     comptime IteratorOwnedType = Self
 
@@ -44,13 +43,13 @@ struct DecodedCigar[o: ImmOrigin](
     """Forward iterator over decoded operations."""
 
     comptime Checked = Self
-    comptime Cursor = _CheckedOps[Self.Iter]
+    comptime Cursor = Self.Iter
 
     def checked(self) -> Self:
         return self
 
     def cursor(self) -> Self.Cursor:
-        return Self.Cursor(self.__iter__())
+        return self.__iter__()
 
     var _ops: Span[CigarOp, Self.o]
     var _stats: _CigarStats

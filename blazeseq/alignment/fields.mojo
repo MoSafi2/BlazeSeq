@@ -170,7 +170,12 @@ trait AlignmentBases(AlignmentBytes):
 
 
 @fieldwise_init
-struct _ByteIter[Field: AlignmentBytes](IterableOwned, Iterator, ScoreIterator):
+struct _ByteIter[Field: AlignmentBytes](
+    IterableOwned,
+    Iterator,
+    ScoreCursor where conforms_to(Field, QualityScores),
+    ScoreIterator,
+):
     comptime Element = Byte
     comptime IteratorOwnedType = Self
 
@@ -186,14 +191,13 @@ struct _ByteIter[Field: AlignmentBytes](IterableOwned, Iterator, ScoreIterator):
         self.index += 1
         return self.field._byte_at(self.index - 1)
 
-
-@fieldwise_init
-struct _CheckedScores[o: ImmOrigin, phred33: Bool](ScoreCursor):
-    var _it: _ByteIter[AlignmentQuality[Self.o, Self.phred33]]
-
-    def next_score(mut self) raises AlignmentFieldError -> Optional[Byte]:
+    def next_score(
+        mut self,
+    ) raises AlignmentFieldError -> Optional[Byte] where conforms_to(
+        Self.Field, QualityScores
+    ):
         try:
-            return self._it.__next__()
+            return self.__next__()
         except:
             return None
 
@@ -277,7 +281,7 @@ struct AlignmentQuality[o: ImmOrigin, phred33: Bool](
 
     comptime Checked = Self
     comptime Iter = _ByteIter[Self]
-    comptime Cursor = _CheckedScores[Self.o, Self.phred33]
+    comptime Cursor = Self.Iter
 
     def checked(self) -> Self:
         return self
@@ -286,7 +290,7 @@ struct AlignmentQuality[o: ImmOrigin, phred33: Bool](
         return Self.Iter(self, 0)
 
     def cursor(self) -> Self.Cursor:
-        return Self.Cursor(self.__iter__())
+        return self.__iter__()
 
     def __len__(self) -> Int:
         """Return the number of available values."""
@@ -461,15 +465,13 @@ trait CigarCursor(Deinitable, Movable):
         ...
 
 
-@fieldwise_init
-struct _CheckedOps[I: CigarIterator](CigarCursor):
-    var _it: Self.I
+trait _CheckedOps(CigarCursor, CigarIterator):
+    """A validated iterator can only fail at exhaustion."""
 
     def next_op(mut self) raises AlignmentFieldError -> Optional[CigarOp]:
         try:
-            return self._it.__next__()
+            return self.__next__()
         except:
-            # CigarIterator only raises StopIteration.
             return None
 
 
@@ -521,7 +523,7 @@ struct AlignmentCigar[o: ImmOrigin, packed: Bool](
 
     comptime Iter = _CigarIter[Self.o, Self.packed]
     comptime Checked = Self
-    comptime Cursor = _CheckedOps[Self.Iter]
+    comptime Cursor = Self.Iter
 
     var _bytes: Span[Byte, Self.o]
     var _stats: _CigarStats
@@ -530,7 +532,7 @@ struct AlignmentCigar[o: ImmOrigin, packed: Bool](
         return self
 
     def cursor(self) -> Self.Cursor:
-        return Self.Cursor(self.__iter__())
+        return self.__iter__()
 
     def __getitem__(self, i: Int) raises -> CigarOp:
         """Index packed words directly or walk the variable-width SAM text."""
@@ -600,7 +602,7 @@ struct AlignmentCigar[o: ImmOrigin, packed: Bool](
 
 @fieldwise_init
 struct _CigarIter[o: ImmOrigin, packed: Bool](
-    CigarIterator, IterableOwned, Iterator
+    IterableOwned, Iterator, _CheckedOps
 ):
     comptime Element = CigarOp
     comptime IteratorOwnedType = Self
