@@ -1,0 +1,236 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="856" viewBox="0 0 1060 856" font-family="DejaVu Sans,sans-serif" fill="#192933">
+<rect width="100%" height="100%" fill="white"/>
+<text x="20" y="31" text-anchor="start" font-size="22" font-weight="700">Sequential BAM · full-file elapsed time</text>
+<text x="20" y="57" text-anchor="start" font-size="14" font-weight="400">Median seconds across three runs. Shorter is faster. Gray ticks show the same BlazeSeq path before the bounds change.</text>
+<text x="20" y="92" text-anchor="start" font-size="18" font-weight="700">4 physical cores</text>
+<text x="20" y="117" text-anchor="start" font-size="14" font-weight="700">ATAC flags</text>
+<text x="20" y="138" text-anchor="start" font-size="12" font-weight="400">Views</text>
+<rect x="109" y="129" width="108.2" height="10" fill="#125f99"/>
+<path d="M217.0 126v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="498" y="138" text-anchor="end" font-size="12" font-weight="400">1.007</text>
+<text x="20" y="156" text-anchor="start" font-size="12" font-weight="400">Batches</text>
+<rect x="109" y="147" width="108.8" height="10" fill="#125f99"/>
+<path d="M217.4 144v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="498" y="156" text-anchor="end" font-size="12" font-weight="400">1.012</text>
+<text x="20" y="174" text-anchor="start" font-size="12" font-weight="400">Producer B</text>
+<rect x="109" y="165" width="161.8" height="10" fill="#125f99"/>
+<path d="M271.0 162v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="498" y="174" text-anchor="end" font-size="12" font-weight="400">1.506</text>
+<text x="20" y="192" text-anchor="start" font-size="12" font-weight="400">HTSlib</text>
+<rect x="109" y="183" width="133.8" height="10" fill="#a4530d"/>
+<text x="498" y="192" text-anchor="end" font-size="12" font-weight="400">1.245</text>
+<text x="20" y="210" text-anchor="start" font-size="12" font-weight="400">noodles</text>
+<rect x="109" y="201" width="114.1" height="10" fill="#15765c"/>
+<text x="498" y="210" text-anchor="end" font-size="12" font-weight="400">1.062</text>
+<text x="20" y="239" text-anchor="start" font-size="14" font-weight="700">ATAC fragments</text>
+<text x="20" y="260" text-anchor="start" font-size="12" font-weight="400">Views</text>
+<rect x="109" y="251" width="110.5" height="10" fill="#125f99"/>
+<path d="M217.4 248v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="498" y="260" text-anchor="end" font-size="12" font-weight="400">1.029</text>
+<text x="20" y="278" text-anchor="start" font-size="12" font-weight="400">Batches</text>
+<rect x="109" y="269" width="108.3" height="10" fill="#125f99"/>
+<path d="M217.5 266v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="498" y="278" text-anchor="end" font-size="12" font-weight="400">1.008</text>
+<text x="20" y="296" text-anchor="start" font-size="12" font-weight="400">Producer B</text>
+<rect x="109" y="287" width="162.6" height="10" fill="#125f99"/>
+<path d="M271.3 284v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="498" y="296" text-anchor="end" font-size="12" font-weight="400">1.513</text>
+<text x="20" y="314" text-anchor="start" font-size="12" font-weight="400">HTSlib</text>
+<rect x="109" y="305" width="135.8" height="10" fill="#a4530d"/>
+<text x="498" y="314" text-anchor="end" font-size="12" font-weight="400">1.264</text>
+<text x="20" y="332" text-anchor="start" font-size="12" font-weight="400">noodles</text>
+<rect x="109" y="323" width="114.6" height="10" fill="#15765c"/>
+<text x="498" y="332" text-anchor="end" font-size="12" font-weight="400">1.067</text>
+<text x="20" y="361" text-anchor="start" font-size="14" font-weight="700">RNA MAPQ</text>
+<text x="20" y="382" text-anchor="start" font-size="12" font-weight="400">Views</text>
+<rect x="109" y="373" width="211.7" height="10" fill="#125f99"/>
+<path d="M321.3 370v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="498" y="382" text-anchor="end" font-size="12" font-weight="400">1.970</text>
+<text x="20" y="400" text-anchor="start" font-size="12" font-weight="400">Batches</text>
+<rect x="109" y="391" width="211.4" height="10" fill="#125f99"/>
+<path d="M320.2 388v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="498" y="400" text-anchor="end" font-size="12" font-weight="400">1.968</text>
+<text x="20" y="418" text-anchor="start" font-size="12" font-weight="400">Producer B</text>
+<rect x="109" y="409" width="316.1" height="10" fill="#125f99"/>
+<path d="M425.8 406v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="498" y="418" text-anchor="end" font-size="12" font-weight="400">2.941</text>
+<text x="20" y="436" text-anchor="start" font-size="12" font-weight="400">HTSlib</text>
+<rect x="109" y="427" width="285.7" height="10" fill="#a4530d"/>
+<text x="498" y="436" text-anchor="end" font-size="12" font-weight="400">2.659</text>
+<text x="20" y="454" text-anchor="start" font-size="12" font-weight="400">noodles</text>
+<rect x="109" y="445" width="228.7" height="10" fill="#15765c"/>
+<text x="498" y="454" text-anchor="end" font-size="12" font-weight="400">2.128</text>
+<text x="20" y="483" text-anchor="start" font-size="14" font-weight="700">RNA junctions</text>
+<text x="20" y="504" text-anchor="start" font-size="12" font-weight="400">Views</text>
+<rect x="109" y="495" width="218.5" height="10" fill="#125f99"/>
+<path d="M338.3 492v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="498" y="504" text-anchor="end" font-size="12" font-weight="400">2.033</text>
+<text x="20" y="522" text-anchor="start" font-size="12" font-weight="400">Batches</text>
+<rect x="109" y="513" width="225.2" height="10" fill="#125f99"/>
+<path d="M351.5 510v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="498" y="522" text-anchor="end" font-size="12" font-weight="400">2.095</text>
+<text x="20" y="540" text-anchor="start" font-size="12" font-weight="400">Producer B</text>
+<rect x="109" y="531" width="323.6" height="10" fill="#125f99"/>
+<path d="M433.0 528v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="498" y="540" text-anchor="end" font-size="12" font-weight="400">3.011</text>
+<text x="20" y="558" text-anchor="start" font-size="12" font-weight="400">HTSlib</text>
+<rect x="109" y="549" width="306.3" height="10" fill="#a4530d"/>
+<text x="498" y="558" text-anchor="end" font-size="12" font-weight="400">2.850</text>
+<text x="20" y="576" text-anchor="start" font-size="12" font-weight="400">noodles</text>
+<rect x="109" y="567" width="235.1" height="10" fill="#15765c"/>
+<text x="498" y="576" text-anchor="end" font-size="12" font-weight="400">2.187</text>
+<text x="20" y="605" text-anchor="start" font-size="14" font-weight="700">ONT HP1</text>
+<text x="20" y="626" text-anchor="start" font-size="12" font-weight="400">Views</text>
+<rect x="109" y="617" width="194.1" height="10" fill="#125f99"/>
+<path d="M303.1 614v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="498" y="626" text-anchor="end" font-size="12" font-weight="400">1.806</text>
+<text x="20" y="644" text-anchor="start" font-size="12" font-weight="400">Batches</text>
+<rect x="109" y="635" width="194.2" height="10" fill="#125f99"/>
+<path d="M302.1 632v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="498" y="644" text-anchor="end" font-size="12" font-weight="400">1.807</text>
+<text x="20" y="662" text-anchor="start" font-size="12" font-weight="400">Producer B</text>
+<rect x="109" y="653" width="288.9" height="10" fill="#125f99"/>
+<path d="M397.1 650v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="498" y="662" text-anchor="end" font-size="12" font-weight="400">2.688</text>
+<text x="20" y="680" text-anchor="start" font-size="12" font-weight="400">HTSlib</text>
+<rect x="109" y="671" width="216.4" height="10" fill="#a4530d"/>
+<text x="498" y="680" text-anchor="end" font-size="12" font-weight="400">2.013</text>
+<text x="20" y="698" text-anchor="start" font-size="12" font-weight="400">noodles</text>
+<rect x="109" y="689" width="194.2" height="10" fill="#15765c"/>
+<text x="498" y="698" text-anchor="end" font-size="12" font-weight="400">1.807</text>
+<text x="20" y="727" text-anchor="start" font-size="14" font-weight="700">ONT yield</text>
+<text x="20" y="748" text-anchor="start" font-size="12" font-weight="400">Views</text>
+<rect x="109" y="739" width="193.0" height="10" fill="#125f99"/>
+<path d="M302.6 736v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="498" y="748" text-anchor="end" font-size="12" font-weight="400">1.796</text>
+<text x="20" y="766" text-anchor="start" font-size="12" font-weight="400">Batches</text>
+<rect x="109" y="757" width="193.1" height="10" fill="#125f99"/>
+<path d="M302.7 754v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="498" y="766" text-anchor="end" font-size="12" font-weight="400">1.797</text>
+<text x="20" y="784" text-anchor="start" font-size="12" font-weight="400">Producer B</text>
+<rect x="109" y="775" width="288.1" height="10" fill="#125f99"/>
+<path d="M396.9 772v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="498" y="784" text-anchor="end" font-size="12" font-weight="400">2.681</text>
+<text x="20" y="802" text-anchor="start" font-size="12" font-weight="400">HTSlib</text>
+<rect x="109" y="793" width="214.9" height="10" fill="#a4530d"/>
+<text x="498" y="802" text-anchor="end" font-size="12" font-weight="400">2.000</text>
+<text x="20" y="820" text-anchor="start" font-size="12" font-weight="400">noodles</text>
+<rect x="109" y="811" width="196.6" height="10" fill="#15765c"/>
+<text x="498" y="820" text-anchor="end" font-size="12" font-weight="400">1.829</text>
+<text x="540" y="92" text-anchor="start" font-size="18" font-weight="700">8 physical cores</text>
+<text x="540" y="117" text-anchor="start" font-size="14" font-weight="700">ATAC flags</text>
+<text x="540" y="138" text-anchor="start" font-size="12" font-weight="400">Views</text>
+<rect x="629" y="129" width="94.7" height="10" fill="#125f99"/>
+<path d="M743.6 126v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="1018" y="138" text-anchor="end" font-size="12" font-weight="400">0.631</text>
+<text x="540" y="156" text-anchor="start" font-size="12" font-weight="400">Batches</text>
+<rect x="629" y="147" width="116.5" height="10" fill="#125f99"/>
+<path d="M759.6 144v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="1018" y="156" text-anchor="end" font-size="12" font-weight="400">0.776</text>
+<text x="540" y="174" text-anchor="start" font-size="12" font-weight="400">Producer B</text>
+<rect x="629" y="165" width="77.0" height="10" fill="#125f99"/>
+<path d="M721.9 162v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="1018" y="174" text-anchor="end" font-size="12" font-weight="400">0.513</text>
+<text x="540" y="192" text-anchor="start" font-size="12" font-weight="400">HTSlib</text>
+<rect x="629" y="183" width="97.7" height="10" fill="#a4530d"/>
+<text x="1018" y="192" text-anchor="end" font-size="12" font-weight="400">0.651</text>
+<text x="540" y="210" text-anchor="start" font-size="12" font-weight="400">noodles</text>
+<rect x="629" y="201" width="73.6" height="10" fill="#15765c"/>
+<text x="1018" y="210" text-anchor="end" font-size="12" font-weight="400">0.491</text>
+<text x="540" y="239" text-anchor="start" font-size="14" font-weight="700">ATAC fragments</text>
+<text x="540" y="260" text-anchor="start" font-size="12" font-weight="400">Views</text>
+<rect x="629" y="251" width="83.6" height="10" fill="#125f99"/>
+<path d="M729.5 248v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="1018" y="260" text-anchor="end" font-size="12" font-weight="400">0.557</text>
+<text x="540" y="278" text-anchor="start" font-size="12" font-weight="400">Batches</text>
+<rect x="629" y="269" width="103.5" height="10" fill="#125f99"/>
+<path d="M743.9 266v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="1018" y="278" text-anchor="end" font-size="12" font-weight="400">0.690</text>
+<text x="540" y="296" text-anchor="start" font-size="12" font-weight="400">Producer B</text>
+<rect x="629" y="287" width="80.2" height="10" fill="#125f99"/>
+<path d="M708.3 284v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="1018" y="296" text-anchor="end" font-size="12" font-weight="400">0.534</text>
+<text x="540" y="314" text-anchor="start" font-size="12" font-weight="400">HTSlib</text>
+<rect x="629" y="305" width="100.1" height="10" fill="#a4530d"/>
+<text x="1018" y="314" text-anchor="end" font-size="12" font-weight="400">0.667</text>
+<text x="540" y="332" text-anchor="start" font-size="12" font-weight="400">noodles</text>
+<rect x="629" y="323" width="79.2" height="10" fill="#15765c"/>
+<text x="1018" y="332" text-anchor="end" font-size="12" font-weight="400">0.528</text>
+<text x="540" y="361" text-anchor="start" font-size="14" font-weight="700">RNA MAPQ</text>
+<text x="540" y="382" text-anchor="start" font-size="12" font-weight="400">Views</text>
+<rect x="629" y="373" width="169.9" height="10" fill="#125f99"/>
+<path d="M828.6 370v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="1018" y="382" text-anchor="end" font-size="12" font-weight="400">1.132</text>
+<text x="540" y="400" text-anchor="start" font-size="12" font-weight="400">Batches</text>
+<rect x="629" y="391" width="217.5" height="10" fill="#125f99"/>
+<path d="M867.8 388v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="1018" y="400" text-anchor="end" font-size="12" font-weight="400">1.450</text>
+<text x="540" y="418" text-anchor="start" font-size="12" font-weight="400">Producer B</text>
+<rect x="629" y="409" width="155.7" height="10" fill="#125f99"/>
+<path d="M794.8 406v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="1018" y="418" text-anchor="end" font-size="12" font-weight="400">1.038</text>
+<text x="540" y="436" text-anchor="start" font-size="12" font-weight="400">HTSlib</text>
+<rect x="629" y="427" width="207.7" height="10" fill="#a4530d"/>
+<text x="1018" y="436" text-anchor="end" font-size="12" font-weight="400">1.384</text>
+<text x="540" y="454" text-anchor="start" font-size="12" font-weight="400">noodles</text>
+<rect x="629" y="445" width="159.3" height="10" fill="#15765c"/>
+<text x="1018" y="454" text-anchor="end" font-size="12" font-weight="400">1.062</text>
+<text x="540" y="483" text-anchor="start" font-size="14" font-weight="700">RNA junctions</text>
+<text x="540" y="504" text-anchor="start" font-size="12" font-weight="400">Views</text>
+<rect x="629" y="495" width="232.8" height="10" fill="#125f99"/>
+<path d="M909.5 492v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="1018" y="504" text-anchor="end" font-size="12" font-weight="400">1.551</text>
+<text x="540" y="522" text-anchor="start" font-size="12" font-weight="400">Batches</text>
+<rect x="629" y="513" width="285.0" height="10" fill="#125f99"/>
+<path d="M953.0 510v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="1018" y="522" text-anchor="end" font-size="12" font-weight="400">1.899</text>
+<text x="540" y="540" text-anchor="start" font-size="12" font-weight="400">Producer B</text>
+<rect x="629" y="531" width="183.4" height="10" fill="#125f99"/>
+<path d="M874.0 528v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="1018" y="540" text-anchor="end" font-size="12" font-weight="400">1.223</text>
+<text x="540" y="558" text-anchor="start" font-size="12" font-weight="400">HTSlib</text>
+<rect x="629" y="549" width="220.8" height="10" fill="#a4530d"/>
+<text x="1018" y="558" text-anchor="end" font-size="12" font-weight="400">1.471</text>
+<text x="540" y="576" text-anchor="start" font-size="12" font-weight="400">noodles</text>
+<rect x="629" y="567" width="187.6" height="10" fill="#15765c"/>
+<text x="1018" y="576" text-anchor="end" font-size="12" font-weight="400">1.251</text>
+<text x="540" y="605" text-anchor="start" font-size="14" font-weight="700">ONT HP1</text>
+<text x="540" y="626" text-anchor="start" font-size="12" font-weight="400">Views</text>
+<rect x="629" y="617" width="118.2" height="10" fill="#125f99"/>
+<path d="M747.4 614v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="1018" y="626" text-anchor="end" font-size="12" font-weight="400">0.788</text>
+<text x="540" y="644" text-anchor="start" font-size="12" font-weight="400">Batches</text>
+<rect x="629" y="635" width="118.3" height="10" fill="#125f99"/>
+<path d="M749.8 632v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="1018" y="644" text-anchor="end" font-size="12" font-weight="400">0.788</text>
+<text x="540" y="662" text-anchor="start" font-size="12" font-weight="400">Producer B</text>
+<rect x="629" y="653" width="138.9" height="10" fill="#125f99"/>
+<path d="M765.8 650v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="1018" y="662" text-anchor="end" font-size="12" font-weight="400">0.926</text>
+<text x="540" y="680" text-anchor="start" font-size="12" font-weight="400">HTSlib</text>
+<rect x="629" y="671" width="150.6" height="10" fill="#a4530d"/>
+<text x="1018" y="680" text-anchor="end" font-size="12" font-weight="400">1.004</text>
+<text x="540" y="698" text-anchor="start" font-size="12" font-weight="400">noodles</text>
+<rect x="629" y="689" width="133.5" height="10" fill="#15765c"/>
+<text x="1018" y="698" text-anchor="end" font-size="12" font-weight="400">0.890</text>
+<text x="540" y="727" text-anchor="start" font-size="14" font-weight="700">ONT yield</text>
+<text x="540" y="748" text-anchor="start" font-size="12" font-weight="400">Views</text>
+<rect x="629" y="739" width="117.3" height="10" fill="#125f99"/>
+<path d="M746.3 736v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="1018" y="748" text-anchor="end" font-size="12" font-weight="400">0.782</text>
+<text x="540" y="766" text-anchor="start" font-size="12" font-weight="400">Batches</text>
+<rect x="629" y="757" width="116.6" height="10" fill="#125f99"/>
+<path d="M745.7 754v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="1018" y="766" text-anchor="end" font-size="12" font-weight="400">0.777</text>
+<text x="540" y="784" text-anchor="start" font-size="12" font-weight="400">Producer B</text>
+<rect x="629" y="775" width="136.1" height="10" fill="#125f99"/>
+<path d="M765.0 772v16" stroke="#42474d" stroke-width="2.5"/>
+<text x="1018" y="784" text-anchor="end" font-size="12" font-weight="400">0.907</text>
+<text x="540" y="802" text-anchor="start" font-size="12" font-weight="400">HTSlib</text>
+<rect x="629" y="793" width="150.7" height="10" fill="#a4530d"/>
+<text x="1018" y="802" text-anchor="end" font-size="12" font-weight="400">1.004</text>
+<text x="540" y="820" text-anchor="start" font-size="12" font-weight="400">noodles</text>
+<rect x="629" y="811" width="131.3" height="10" fill="#15765c"/>
+<text x="1018" y="820" text-anchor="end" font-size="12" font-weight="400">0.875</text>
+<text x="20" y="842" text-anchor="start" font-size="13" font-weight="400">Each column uses its own time scale. Producer B reserves a core for the producer. All paths aggregate on the caller.</text>
+</svg>

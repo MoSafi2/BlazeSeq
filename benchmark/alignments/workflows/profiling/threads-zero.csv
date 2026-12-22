@@ -1,0 +1,7 @@
+workflow,reader,elapsed_s,caller_s,workers_s,worker_count,caller_running_samples,caller_sleeping_samples
+mapq,scalar,4.0907,1.2939,6.0978,4,405,867
+mapq,batch,2.0013,1.5787,5.8866,7,490,119
+flags,scalar,2.1875,0.737,3.058,4,230,451
+flags,batch,1.0106,0.8474,2.9919,7,267,41
+hp1,scalar,2.5811,0.4554,5.3594,4,138,664
+hp1,batch,1.807,0.5189,5.3716,7,164,387

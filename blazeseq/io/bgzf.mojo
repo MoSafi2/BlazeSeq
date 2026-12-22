@@ -1,8 +1,16 @@
 """Sequential BGZF decompression with independent, verified gzip members."""
 
 from std.memory import OwnedPointer
-from std.ffi import external_call
-from ._pool import _Pool, _Task, _check, _Handle, _lock, _unlock, _submit, _wait
+from ._pool import (
+    _Pool,
+    _Task,
+    _Handle,
+    _field_slots,
+    _input_available,
+    _retire_input,
+    _submit,
+    _wait,
+)
 from blazeseq.io.buffered import BufferedReader
 from .bgzf_backend import BgzfBackend, _Decoder
 from blazeseq.io.readers import (
@@ -10,11 +18,14 @@ from blazeseq.io.readers import (
     Reader,
     Tellable,
     Seekable,
+    _can_prefetch,
     _can_seek,
     _can_tell,
 )
 
 comptime _LIMIT = 65536
+comptime _GROUP_BYTES = 2 * _LIMIT
+comptime _GROUP_MEMBERS = 64
 
 
 def _u16(data: Span[Byte, _], i: Int) -> Int:
@@ -76,29 +87,29 @@ struct VirtualOffset(Equatable, ImplicitlyCopyable):
         return self.packed == other.packed
 
 
+def _ensure[R: Reader](mut src: BufferedReader[R], n: Int) raises:
+    while len(src) < n:
+        if src.is_eof():
+            raise Error("Truncated BGZF member")
+        _ = src.compact_and_fill()
+
+
 def _frame[R: Reader](mut src: BufferedReader[R]) raises -> Tuple[Int, Int]:
     # Leave the frame buffered until the caller accepts it.
-    while len(src) < 12 and not src.is_eof():
+    if not len(src) and not src.is_eof():
         _ = src.compact_and_fill()
     if not len(src):
         return 0, 0
-    if len(src) < 12:
-        raise Error("Truncated BGZF member")
+    _ensure(src, 12)
     var prefix = src.peek(12)
     if prefix[0] != 31 or prefix[1] != 139 or prefix[2] != 8 or prefix[3] != 4:
         raise Error("Expected BGZF gzip header with FEXTRA")
     var end = 12 + _u16(prefix, 10)
     if end > _LIMIT - 10:
         raise Error("Oversized BGZF header")
-    while len(src) < end and not src.is_eof():
-        _ = src.compact_and_fill()
-    if len(src) < end:
-        raise Error("Truncated BGZF member")
+    _ensure(src, end)
     var size = _block_size(src.peek(end))
-    while len(src) < size and not src.is_eof():
-        _ = src.compact_and_fill()
-    if len(src) < size:
-        raise Error("Truncated BGZF member")
+    _ensure(src, size)
     var block = src.peek(size)
     var n = _u16(block, size - 4) + (_u16(block, size - 2) << 16)
     if n > _LIMIT:
@@ -117,7 +128,7 @@ struct _Group(_Task):
 
     def __init__(out self, backend: BgzfBackend) raises:
         self.decoder = _Decoder(backend)
-        self.data = List[Byte](capacity=2 * _LIMIT)
+        self.data = List[Byte](capacity=_GROUP_BYTES)
         self.frames = List[Tuple[Int, Int]]()
         self.blocks = List[List[Byte]]()
         self.valid = 0
@@ -133,12 +144,15 @@ struct _Group(_Task):
         # Bound output as well as compressed bytes for highly compressible
         # input. The first frame beyond the budget stays in the source.
         try:
-            while len(self.frames) < 64:
+            while (
+                len(self.frames) < _GROUP_MEMBERS
+                and len(self.data) < _GROUP_BYTES
+            ):
                 var size, n = _frame(src)
                 if not size:
                     self.terminal = True
                     break
-                if len(self.data) + size > 2 * _LIMIT:
+                if len(self.data) + size > _GROUP_BYTES:
                     break
                 self.frames.append((size, n))
                 self.data.extend(src.take(size))
@@ -176,7 +190,7 @@ struct _Stream[R: Reader](Movable):
     var pool: _Handle
 
     def __init__(out self, var source: Self.R, pool: _Handle) raises:
-        self.input = BufferedReader(source^, 2 * _LIMIT)
+        self.input = BufferedReader(source^, _GROUP_BYTES)
         self.groups = List[_Group]()
         self.pool = pool
 
@@ -185,18 +199,7 @@ def _feed[R: Reader](stream: Pointer[_Stream[R], MutUntrackedOrigin]) -> Int:
     var p = stream[].pool
     var width = len(stream[].groups)
     var i = 0
-    while True:
-        _lock(p)
-        while p[].admitted == width and not p[].stop:
-            _check(
-                external_call["pthread_cond_wait", Int32](
-                    Pointer(to=p[].completion), Pointer(to=p[].mutex)
-                )
-            )
-        var stop = p[].stop
-        _unlock(p)
-        if stop:
-            return 0
+    while _input_available(p, width):
         ref group = stream[].groups.unsafe_ptr().unsafe_offset(i)[]
         group.fill(stream[].input)
         var terminal = group.terminal
@@ -204,6 +207,7 @@ def _feed[R: Reader](stream: Pointer[_Stream[R], MutUntrackedOrigin]) -> Int:
         if terminal:
             return 0
         i = (i + 1) % width
+    return 0
 
 
 trait _BgzfSource(Reader, Tellable):
@@ -217,9 +221,6 @@ trait _BgzfSource(Reader, Tellable):
         ...
 
     def _close(mut self):
-        ...
-
-    def _width(self) -> Int:
         ...
 
     def _batch_prefetch(self) -> Bool:
@@ -244,6 +245,10 @@ comptime _positioned[R: Reader] = conforms_to(R, _BgzfSource) and _can_tell[
 comptime _indexed[R: Reader] = _positioned[R] and _can_seek[R, VirtualOffset]
 
 
+def _group_count(workers: Int) -> Int:
+    return 2 * (workers - 1)
+
+
 struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
     """Feed a byte reader containing BGZF members. A short read is not EOF.
 
@@ -262,7 +267,6 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
     var _out: List[Byte]
     var _workers: Int
     var _pool: _Pool
-    var _thread: Optional[Int]
     var _group: Int
     var _frame_index: Int
     var _prefetch: Bool
@@ -296,21 +300,15 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
             raise Error("Expected 1 to 64 BGZF workers")
         self._workers = workers
         self._next_block = 0
-        from .readers import FileReader, MemoryReader
-
-        self._prefetch = Self.R == MemoryReader
-        comptime if Self.R == FileReader:
-            try:
-                _ = rebind[FileReader](source).tell()
-                self._prefetch = True
-            except:
-                # A pipe may block indefinitely on speculative reads.
-                self._prefetch = False
-        self._thread = None
+        self._prefetch = _can_prefetch(source)
         self._group = 0
         self._frame_index = 0
         self._decoder = _Decoder(backend)
-        self._pool = _Pool(4 * workers, 1)
+        # Group IDs precede the decoded field slots in the shared queue.
+        var capacity = 0
+        if self._prefetch and workers > 1:
+            capacity = _group_count(workers) + _field_slots(workers)
+        self._pool = _Pool(capacity, 1)
         self._stream = OwnedPointer(_Stream(source^, self._pool._ptr()))
         # One spare byte lets zlib finish the trailer even at maximum ISIZE.
         self._out = List[Byte](length=_LIMIT + 1, fill=0)
@@ -398,44 +396,19 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
     def _executor(mut self) -> _Handle:
         return self._pool._ptr()
 
-    def _width(self) -> Int:
-        return 2 * (self._workers - 1)
-
     def _batch_prefetch(self) -> Bool:
         return self._prefetch
 
     def _start(mut self) raises:
-        while len(self._stream[].groups) < self._width():
+        while len(self._stream[].groups) < _group_count(self._workers):
             self._stream[].groups.append(_Group(self.backend()))
-        self._pool = _Pool(4 * self._workers, self._workers)
-        self._stream[].pool = self._pool._ptr()
-        var t = 0
-        var ptr = Pointer(to=self._stream[]).unsafe_origin_cast[
-            MutUntrackedOrigin
-        ]()
-        if external_call["pthread_create", Int32](
-            Pointer(to=t), Int(0), _feed[Self.R], ptr
-        ):
-            self._pool.close()
-            raise Error("Cannot start BGZF feeder")
-        self._thread = t
+        self._pool.start(self._workers)
+        self._pool.start_feeder(
+            _feed[Self.R],
+            Pointer(to=self._stream[]).unsafe_origin_cast[MutUntrackedOrigin](),
+        )
 
     def _close(mut self):
-        if self._thread:
-            var p = self._pool._ptr()
-            _lock(p)
-            p[].stop = True
-            _check(
-                external_call["pthread_cond_broadcast", Int32](
-                    Pointer(to=p[].completion)
-                )
-            )
-            _unlock(p)
-            _check(
-                external_call["pthread_join", Int32](
-                    self._thread.take(), Int(0)
-                )
-            )
         self._pool.close()
 
     def __deinit__(deinit self):
@@ -444,7 +417,7 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
     def _advance(mut self) raises -> Bool:
         if self._workers == 1 or not self._prefetch:
             return self._serial()
-        if not self._thread:
+        if not self._pool.active():
             self._start()
         while True:
             if not self._frame_index:
@@ -461,17 +434,8 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
                 raise Error(group.error)
             if group.terminal:
                 return False
-            var p = self._pool._ptr()
-            _lock(p)
-            if p[].admitted == self._width():
-                _check(
-                    external_call["pthread_cond_broadcast", Int32](
-                        Pointer(to=p[].completion)
-                    )
-                )
-            p[].admitted -= 1
-            _unlock(p)
-            self._group = (self._group + 1) % self._width()
+            _retire_input(self._pool._ptr(), _group_count(self._workers))
+            self._group = (self._group + 1) % _group_count(self._workers)
             self._frame_index = 0
 
     def _batch_member(mut self) raises -> Optional[List[Byte]]:

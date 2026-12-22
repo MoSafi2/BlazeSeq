@@ -163,7 +163,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         )
 
     def workers(self) -> Int where conforms_to(Self.R, _BgzfSource):
-        """Return the configured BGZF decoder task limit."""
+        """Return the compute budget including the caller."""
         return self._buffer.source.workers()
 
     def backend(self) -> BgzfBackend where conforms_to(Self.R, _BgzfSource):

@@ -6,6 +6,10 @@ from std.memory import OwnedPointer
 from std.sys.info import CompilationTarget
 
 
+def _field_slots(workers: Int) -> Int:
+    return 1 if workers == 1 else 2 * workers
+
+
 trait _Task(Deinitable, Movable):
     def run(mut self):
         ...
@@ -115,6 +119,43 @@ def _unlock(p: _Handle):
     _check(external_call["pthread_mutex_unlock", Int32](Pointer(to=p[].mutex)))
 
 
+def _notify_completion(p: _Handle):
+    # The caller waits for a slot, the feeder for capacity. A signal
+    # could wake the wrong one, leaving the other blocked indefinitely.
+    _check(
+        external_call["pthread_cond_broadcast", Int32](
+            Pointer(to=p[].completion)
+        )
+    )
+
+
+def _await_change(p: _Handle):
+    _check(
+        external_call["pthread_cond_wait", Int32](
+            Pointer(to=p[].completion), Pointer(to=p[].mutex)
+        )
+    )
+
+
+def _input_available(p: _Handle, width: Int) -> Bool:
+    # Exactly one feeder. Only it can increase the admitted count.
+    _lock(p)
+    while p[].admitted == width and not p[].stop:
+        _await_change(p)
+    var running = not p[].stop
+    _unlock(p)
+    return running
+
+
+def _retire_input(p: _Handle, width: Int):
+    _lock(p)
+    debug_assert(0 < p[].admitted <= width, "Invalid input window")
+    if p[].admitted == width:
+        _notify_completion(p)
+    p[].admitted -= 1
+    _unlock(p)
+
+
 def _execute(p: _Handle, i: Int):
     # Claimed under the mutex. The list is never resized and a slot is
     # exclusively owned until jobs[i] is cleared under the same mutex.
@@ -123,11 +164,7 @@ def _execute(p: _Handle, i: Int):
     _lock(p)
     p[].jobs[i] = None
     if p[].waiting == i:
-        _check(
-            external_call["pthread_cond_broadcast", Int32](
-                Pointer(to=p[].completion)
-            )
-        )
+        _notify_completion(p)
     _unlock(p)
 
 
@@ -164,6 +201,11 @@ def _submit[T: _Task](p: _Handle, i: Int, mut task: T, input: Bool):
         .unsafe_origin_cast[MutUntrackedOrigin]()
     )
     _lock(p)
+    # Cancellation may have arrived while the feeder was reading.
+    if p[].stop:
+        _unlock(p)
+        return
+    debug_assert(not p[].jobs[i], "Slot still in use")
     p[].jobs[i] = _Work(addr, _invoke[T])
     if input:
         p[].admitted += 1
@@ -179,6 +221,7 @@ struct _Pool(Movable):
 
     var _state: OwnedPointer[_State]
     var _threads: List[Int]
+    var _feeder: Optional[Int]
 
     def __init__(out self, capacity: Int, workers: Int) raises:
         comptime assert (
@@ -186,8 +229,13 @@ struct _Pool(Movable):
         )
         self._state = OwnedPointer(_State(capacity))
         self._threads = List[Int]()
-        if workers == 1:
-            return
+        self._feeder = None
+        if workers > 1:
+            self.start(workers)
+
+    def start(mut self, workers: Int) raises:
+        # Keep the exported handle stable through seek and restart.
+        debug_assert(not self._state[].active, "Worker pool already active")
         var p = self._ptr()
         if external_call["pthread_mutex_init", Int32](
             Pointer(to=p[].mutex), Int(0)
@@ -226,6 +274,26 @@ struct _Pool(Movable):
                 raise Error("Cannot start reader worker")
             self._threads.append(t)
 
+    def active(self) -> Bool:
+        return self._state[].active
+
+    def start_feeder[
+        T: Movable
+    ](
+        mut self,
+        feed: def(Pointer[T, MutUntrackedOrigin]) thin -> Int,
+        context: Pointer[T, MutUntrackedOrigin],
+    ) raises:
+        # The owner keeps context at a fixed address until close joins us.
+        debug_assert(self.active() and not self._feeder, "Invalid feeder state")
+        var thread = 0
+        if external_call["pthread_create", Int32](
+            Pointer(to=thread), Int(0), feed, context
+        ):
+            self.close()
+            raise Error("Cannot start BGZF feeder")
+        self._feeder = thread
+
     def _ptr(mut self) -> _Handle:
         # Only this object exports the pointer, and joins before freeing it.
         return Pointer(to=self._state[]).unsafe_origin_cast[
@@ -238,10 +306,17 @@ struct _Pool(Movable):
         var p = self._ptr()
         _lock(p)
         p[].stop = True
+        _notify_completion(p)
         _check(
             external_call["pthread_cond_broadcast", Int32](Pointer(to=p[].work))
         )
         _unlock(p)
+        if self._feeder:
+            _check(
+                external_call["pthread_join", Int32](
+                    self._feeder.take(), Int(0)
+                )
+            )
         for t in self._threads:
             _check(external_call["pthread_join", Int32](t, Int(0)))
         _check(
@@ -255,7 +330,16 @@ struct _Pool(Movable):
         _check(
             external_call["pthread_mutex_destroy", Int32](Pointer(to=p[].mutex))
         )
+        # No worker can access a borrowed slot beyond this point.
+        self._threads.clear()
         p[].active = False
+        p[].stop = False
+        p[].admitted = 0
+        p[].input.count = 0
+        p[].fields.count = 0
+        p[].prefer_input = True
+        for i in range(len(p[].jobs)):
+            p[].jobs[i] = None
 
     def __deinit__(deinit self):
         self.close()
@@ -286,10 +370,6 @@ def _wait(p: _Handle, i: Int, *, input: Bool = False):
             _execute(p, i)
             return
         p[].waiting = i
-        _check(
-            external_call["pthread_cond_wait", Int32](
-                Pointer(to=p[].completion), Pointer(to=p[].mutex)
-            )
-        )
+        _await_change(p)
         p[].waiting = -1
     _unlock(p)

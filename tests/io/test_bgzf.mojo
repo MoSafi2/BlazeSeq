@@ -486,5 +486,29 @@ def test_grouped_error_after_wrap_and_seek() raises:
             _ = read_into_span(r, Span(buf), 3)
 
 
+def test_repeated_seek_with_outstanding_groups() raises:
+    # Each member gets a distinguishable compressed address. Restart
+    # while the old feeder may still be filling or waiting for capacity.
+    var data = List[Byte]()
+    for _ in range(512):
+        data.extend(abc())
+        data.extend(extra())
+    for workers in [2, 4, 8]:
+        var r = BgzfReader(MemoryReader(data.copy()), workers=workers)
+        var buf = List[Byte](length=3, fill=0)
+        for i in range(24):
+            var offset = 67 * ((i * 197) % 512)
+            if i % 2:
+                offset += 31
+            r.seek(VirtualOffset(offset, i % 3))
+            assert_equal(read_into_span(r, Span(buf), 3), UInt64(3 - i % 3))
+            assert_equal(buf[0], Byte(97 + i % 3))
+            assert_true(
+                r.tell() == VirtualOffset(offset + (36 if i % 2 else 31), 0)
+            )
+            assert_equal(read_into_span(r, Span(buf), 3), UInt64(3))
+            assert_true(r.tell() == VirtualOffset(offset + 67, 0))
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

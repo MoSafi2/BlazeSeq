@@ -356,5 +356,41 @@ def test_grouped_compressed_boundary_and_decoded_handoff() raises:
         assert_true(not s.missing_eof_marker())
 
 
+def test_pipe_returns_decoded_batch_before_eof() raises:
+    from std.ffi import external_call
+    from std.pathlib import Path
+    from std.sys.info import CompilationTarget
+    from blazeseq import FileReader
+
+    comptime if CompilationTarget.is_linux():
+        for compressed in [False, True]:
+            var fds = Array[Int32, 2](fill=-1)
+            assert_equal(
+                external_call["pipe", Int32](Pointer(to=fds)), Int32(0)
+            )
+            var data = _input(1)
+            if compressed:
+                data = member(data)
+            var written = external_call["write", Int](
+                fds[1], data.unsafe_ptr(), len(data)
+            )
+            assert_equal(written, len(data))
+            var source = FileReader(Path("/proc/self/fd/" + String(fds[0])))
+            _ = external_call["close", Int32](fds[0])
+            # Leave the writer open. Refuse speculative reads before
+            # invoking next_batch so a regression fails without hanging.
+            if compressed:
+                var s = BamReader(source^, workers=4).batches[decoded=True]()
+                assert_true(not s._prefetch)
+                assert_equal(len(s.next_batch().value()), 1)
+            else:
+                var s = BamReader(decoded=source^, workers=4).batches[
+                    decoded=True
+                ]()
+                assert_true(not s._prefetch)
+                assert_equal(len(s.next_batch().value()), 1)
+            _ = external_call["close", Int32](fds[1])
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

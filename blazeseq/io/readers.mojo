@@ -324,6 +324,19 @@ struct MemoryReader(Movable, Reader, Seekable):
         self.position = move.position
 
 
+def _can_prefetch[R: Reader](source: R) -> Bool:
+    # A FileReader may wrap a pipe. Never wait for speculative input from
+    # a source that cannot be repositioned or interrupted on early exit.
+    comptime if R == FileReader:
+        try:
+            _ = rebind[FileReader](source).tell()
+            return True
+        except:
+            return False
+    else:
+        return R == MemoryReader
+
+
 @doc_hidden
 @fieldwise_init
 struct ZLib(Movable):

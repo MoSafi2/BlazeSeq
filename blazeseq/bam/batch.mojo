@@ -6,14 +6,15 @@ from blazeseq.alignment.decoded import _DecodedPool, DecodedAlignmentView
 from blazeseq.alignment.fields import _le32
 from blazeseq.alignment.record import _Packed
 from blazeseq.errors import ParseError, _report_diagnostic
-from blazeseq.io import Reader, FileReader, MemoryReader
-from blazeseq.io.readers import read_into_span
-from blazeseq.io.bgzf import _BgzfSource
+from blazeseq.io import Reader
+from blazeseq.io.readers import _can_prefetch, read_into_span
+from blazeseq.io.bgzf import _BgzfSource, _group_count
 from blazeseq.io._pool import (
     _Pool,
     _Ring,
     _Task,
     _Handle,
+    _field_slots,
     _ready,
     _wait,
     _submit,
@@ -287,35 +288,29 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
     var _charged: Int
     var _prefetch: Bool
     var _frame_done: Bool
-    var _last_empty: Bool
 
     def __init__(out self, var src: BamReader[Self.R], limit: Int) raises:
         if limit < 1:
             raise Error("max_records must be positive")
         var workers = src._batch_workers
-        var width = 1 if workers == 1 else 2 * workers
+        var width = _field_slots(workers)
         self._plain = None
         self._jobs = List[_Job]()
         var base = 0
         comptime if conforms_to(Self.R, _BgzfSource):
             self._prefetch = src._buffer.source._batch_prefetch()
-            base = src._buffer.source._width()
+            base = _group_count(workers)
         else:
-            self._prefetch = Self.R == FileReader or Self.R == MemoryReader
+            self._prefetch = _can_prefetch(src._buffer.source)
             comptime if Self.decoded:
                 self._plain = _Pool(width, workers)
         self._ranges = _Ring(base, width, 0, 0)
         comptime if Self.decoded:
+            self._jobs.reserve(width)
             for _ in range(width):
                 self._jobs.append(_Job())
         self._charged = 0
         self._frame_done = False
-        comptime if conforms_to(Self.R, _BgzfSource):
-            self._last_empty = (
-                src._buffer.source.exhausted() and not src.missing_eof_marker()
-            )
-        else:
-            self._last_empty = False
         self._framer = _Framer(
             Int64(src._buffer.stream_position()), src._number, src._maximum
         )
@@ -335,7 +330,7 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
 
     def missing_eof_marker(self) -> Bool where conforms_to(Self.R, _BgzfSource):
         """Check the final member only after clean exhaustion."""
-        return self._done and not self._src._failed and not self._last_empty
+        return self._done and self._src.missing_eof_marker()
 
     def _executor(mut self) -> _Handle:
         comptime if conforms_to(Self.R, _BgzfSource):
@@ -361,10 +356,7 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
             # descriptor offset range. Bound the handoff like any raw read.
             return List(buffer.take(min(len(buffer), _RAW)))
         comptime if conforms_to(Self.R, _BgzfSource):
-            var member = buffer.source._batch_member()
-            if not member:
-                self._last_empty = not buffer.source.missing_eof_marker()
-            return member^
+            return buffer.source._batch_member()
         else:
             var data = List[Byte](length=_RAW, fill=0)
             var n = Int(read_into_span(buffer.source, Span(data), _RAW))

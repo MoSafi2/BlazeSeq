@@ -108,7 +108,7 @@ medians were already lower than the eight-core medians.
 
 ![Full decode speedup](../benchmark/alignments/suite/batch-scaling.svg)
 
-## Starting point
+## Reader implementation
 
 ### Scalar path and header startup
 
@@ -732,9 +732,10 @@ the last delivered body.
 
 **Seek and restart.** Stop admission, wake the feeder, join it and close
 the worker pool before repositioning the source. Reset the ring cursor
-and resolve a nonzero within-member offset inline. The next refill starts
-a new pool. Nothing from the old pool can publish into it. Consuming
-batches remain forward-only.
+and resolve a nonzero within-member offset inline. The next refill restarts
+the workers with the same queue storage. Shutdown clears all borrowed
+job references after joining the threads. Consuming batches remain
+forward-only.
 
 ```text
 group   free → filling → inflating → verified prefix → retired → free
@@ -769,8 +770,11 @@ application processing. No dedicated consumer is required.
 
 The batch setting counts the caller once, whether it frames, waits,
 helps or processes a result. Benchmark affinity limits the whole process,
-including runtime and peer-library threads. Generic forward-only
-sources admit input on demand. Seekable files and memory use a feeder.
+including runtime and peer-library threads. Forward-only
+sources admit input on demand. A file handle can refer to a pipe. Both
+compressed and already inflated input check seekability before reading
+ahead, so the first complete batch can return while the writer is open.
+Seekable BGZF files and memory use a feeder.
 
 | Runnable work | A | B | C |
 |---|---|---|---|

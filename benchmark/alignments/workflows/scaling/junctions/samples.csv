@@ -1,0 +1,155 @@
+tool,samples,percent,symbol
+blaze,2446,25.886,"scan::Input::read_into[blazeseq::io::readers::ByteSink & ::AnyType](scan::Input,$0),dst.T`2x1=[typevalue<#kgen.instref<blazeseq::io::readers::_Tail,o."
+blaze,2236,23.664,"scan::scan[::SIMD[DType.int, 1]](blazeseq::bam::reader::BamReader[scan::Input]),stage=5"
+blaze,1830,19.367,"blazeseq::bam::reader::BamReader::_next_view[LITMutOrigin,::Bool,::Origin[True, $1]](blazeseq::bam::reader::BamReader[$0]%),R=[typevalue<#kgen.instref"
+blaze,703,7.44,"blazeseq::bam::fields::_BamCigar::checked(blazeseq::bam::fields::_BamCigar[$0, $1])"
+blaze,480,5.08,"blazeseq::alignment::fields::_CigarIter::__next__(blazeseq::alignment::fields::_CigarIter[$0, $1, $2])_REMOVED_ARG,packed=true"
+blaze,377,3.99,"blazeseq::alignment::record::_EncodedAlignment::flags($0),_Self`=[typevalue<#kgen.instref<blazeseq::alignment::record::AlignmentView,o._mlir_origin`={"
+blaze,373,3.948,"blazeseq::alignment::record::AlignmentView::cigar[LITImmOrigin,::Origin[False, $6]](blazeseq::alignment::record::AlignmentView[$0, $1, $2, $3, $4, $5]"
+blaze,362,3.831,"blazeseq::alignment::record::_EncodedAlignment::position($0),_Self`=[typevalue<#kgen.instref<blazeseq::alignment::record::AlignmentView,o._mlir_origin"
+blaze,339,3.588,"blazeseq::alignment::record::AlignmentView::_id(blazeseq::alignment::record::AlignmentView[$0, $1, $2, $3, $4, $5],::Bool),encoding=1,retained=false"
+blaze,102,1.079,pthread_mutex_lock@@GLIBC_2.2.5
+blaze,33,0.349,pthread_cond_signal@@GLIBC_2.3.2
+blaze,26,0.275,pthread_mutex_unlock@@GLIBC_2.2.5
+blaze,25,0.265,"std::collections::dict::Dict::_maybe_compact_order(::Dict[$0, $1, $2]),K=[typevalue<#kgen.instref<std::builtin::tuple::Tuple,Ts.values`=[[typevalue<#k"
+blaze,22,0.233,gate_pop
+blaze,17,0.18,"std::simd::SIMD::write_to[::Writer & ::AnyType](::SIMD[$0, $1],$2),dtype=index,length=1,writer.T`2x=[typevalue<#kgen.instref<std::format::_utils::_Flu"
+blaze,14,0.148,"std::format::_utils::_FlushingWriteBuffer::write_string[LITImmOrigin,::Origin[False, $4]](::_FlushingWriteBuffer[$0, $1, $2, $3],::StringSpan[$4, $5])"
+blaze,9,0.095,__memmove_avx_unaligned_erms
+blaze,8,0.085,[unknown]
+blaze,7,0.074,"blazeseq::bam::reader::BamReader::_refill(blazeseq::bam::reader::BamReader[$0],::SIMD[DType.int, 1],::SIMD[DType.int, 1]),R=[typevalue<#kgen.instref<s"
+blaze,7,0.074,"std::io::io::print[KGENParamList[::Writable & ::AnyType],*::Writable & ::AnyType,LITImmOrigin,::Origin[False, $2],LITImmOrigin,::Origin[False, $4],LIT"
+blaze,6,0.063,"std::collections::_swisstable::SwissTable::resize(::SwissTable[$0, $1],::SIMD[DType.int, 1]),K=[typevalue<#kgen.instref<std::builtin::tuple::Tuple,Ts."
+blaze,5,0.053,__syscall_cancel_arch_start
+blaze,5,0.053,__syscall_cancel
+blaze,4,0.042,gate_push
+blaze,3,0.032,"std::collections::dict::Dict::_grow_slow(::Dict[$0, $1, $2]),K=[typevalue<#kgen.instref<std::builtin::tuple::Tuple,Ts.values`=[[typevalue<#kgen.instre"
+blaze,1,0.011,check_match
+blaze,1,0.011,strcmp
+blaze,1,0.011,_ZNKSt10filesystem7__cxx114path5_List13_Impl_deleterclEPNS2_5_ImplE
+blaze,1,0.011,__memset_avx2_unaligned_erms
+blaze,1,0.011,__tls_get_addr
+blaze,1,0.011,__log2_fma
+blaze,1,0.011,pthread_mutex_lock@plt
+blaze,1,0.011,__internal_syscall_cancel
+blaze,1,0.011,pthread_cond_wait@@GLIBC_2.3.2
+blaze,1,0.011,_ZN1M7AsyncRT15TCMallocGlobals9tc_deleteEPv
+cursor,2762,32.752,"cursor::scan[::SIMD[DType.int, 1]](blazeseq::bam::reader::BamReader[cursor::Input]),stage=5"
+cursor,2399,28.448,"cursor::Input::read_into[blazeseq::io::readers::ByteSink & ::AnyType](cursor::Input,$0),dst.T`2x1=[typevalue<#kgen.instref<blazeseq::io::readers::_Tai"
+cursor,1778,21.084,"blazeseq::bam::reader::BamReader::_next_view[LITMutOrigin,::Bool,::Origin[True, $1]](blazeseq::bam::reader::BamReader[$0]%),R=[typevalue<#kgen.instref"
+cursor,341,4.044,"blazeseq::alignment::record::_EncodedAlignment::flags($0),_Self`=[typevalue<#kgen.instref<blazeseq::alignment::record::AlignmentView,o._mlir_origin`={"
+cursor,302,3.581,"blazeseq::alignment::record::AlignmentView::_id(blazeseq::alignment::record::AlignmentView[$0, $1, $2, $3, $4, $5],::Bool),encoding=1,retained=false"
+cursor,276,3.273,"blazeseq::alignment::record::_EncodedAlignment::position($0),_Self`=[typevalue<#kgen.instref<blazeseq::alignment::record::AlignmentView,o._mlir_origin"
+cursor,264,3.131,"blazeseq::alignment::record::AlignmentView::cigar[LITImmOrigin,::Origin[False, $6]](blazeseq::alignment::record::AlignmentView[$0, $1, $2, $3, $4, $5]"
+cursor,117,1.387,pthread_mutex_lock@@GLIBC_2.2.5
+cursor,38,0.451,pthread_cond_signal@@GLIBC_2.3.2
+cursor,31,0.368,gate_pop
+cursor,22,0.261,pthread_mutex_unlock@@GLIBC_2.2.5
+cursor,16,0.19,"std::collections::dict::Dict::_maybe_compact_order(::Dict[$0, $1, $2]),K=[typevalue<#kgen.instref<std::builtin::tuple::Tuple,Ts.values`=[[typevalue<#k"
+cursor,15,0.178,"std::simd::SIMD::write_to[::Writer & ::AnyType](::SIMD[$0, $1],$2),dtype=index,length=1,writer.T`2x=[typevalue<#kgen.instref<std::format::_utils::_Flu"
+cursor,11,0.13,"std::format::_utils::_FlushingWriteBuffer::write_string[LITImmOrigin,::Origin[False, $4]](::_FlushingWriteBuffer[$0, $1, $2, $3],::StringSpan[$4, $5])"
+cursor,10,0.119,"blazeseq::bam::reader::BamReader::_refill(blazeseq::bam::reader::BamReader[$0],::SIMD[DType.int, 1],::SIMD[DType.int, 1]),R=[typevalue<#kgen.instref<c"
+cursor,9,0.107,[unknown]
+cursor,7,0.083,"std::collections::_swisstable::SwissTable::resize(::SwissTable[$0, $1],::SIMD[DType.int, 1]),K=[typevalue<#kgen.instref<std::builtin::tuple::Tuple,Ts."
+cursor,7,0.083,__syscall_cancel_arch_start
+cursor,6,0.071,__memmove_avx_unaligned_erms
+cursor,5,0.059,__syscall_cancel
+cursor,4,0.047,"std::io::io::print[KGENParamList[::Writable & ::AnyType],*::Writable & ::AnyType,LITImmOrigin,::Origin[False, $2],LITImmOrigin,::Origin[False, $4],LIT"
+cursor,3,0.036,__memset_avx2_unaligned_erms
+cursor,1,0.012,do_lookup_x
+cursor,1,0.012,_dl_lookup_symbol_x
+cursor,1,0.012,"std::collections::string::string::String::__init__[::Bool,LITOrigin[$0._mlir_value],::Origin[$0, $1]](unsafe_from_utf8:::Span[$0, $1, ::SIMD[DType.uin"
+cursor,1,0.012,pthread_mutex_lock@plt
+cursor,1,0.012,"std::collections::dict::Dict::_grow_slow(::Dict[$0, $1, $2]),K=[typevalue<#kgen.instref<std::builtin::tuple::Tuple,Ts.values`=[[typevalue<#kgen.instre"
+cursor,1,0.012,_ZNSt18condition_variable10notify_oneEv
+cursor,1,0.012,gate_push
+cursor,1,0.012,_ZNSt18condition_variable10notify_oneEv@plt
+cursor,1,0.012,__GI___lll_lock_wake
+cursor,1,0.012,__GI___libc_write
+hts,3537,55.815,bam_read1
+hts,764,12.056,__memmove_avx_unaligned_erms
+hts,563,8.884,sam_read1
+hts,341,5.381,bam_tag2cigar
+hts,331,5.223,_Z4scanILi5EEvP7htsFileP9sam_hdr_t
+hts,220,3.472,_ZNSt8__detail9_Map_baseISt5arrayIlLm3EESt4pairIKS2_lESaIS5_ENS_10_Select1stESt8equal_toIS2_E4HashNS_18_Mod_range_hashingENS_20_Default_ranged_hashENS
+hts,100,1.578,pthread_mutex_lock@@GLIBC_2.2.5
+hts,72,1.136,_int_free_chunk
+hts,57,0.899,pthread_cond_signal@@GLIBC_2.3.2
+hts,50,0.789,pthread_mutex_unlock@@GLIBC_2.2.5
+hts,46,0.726,sam_read1@plt
+hts,40,0.631,bgzf_read_block
+hts,34,0.537,hts_tpool_next_result_wait
+hts,16,0.252,hts_tpool_next_result_locked
+hts,16,0.252,_ZSt13__int_to_charIcmEiPT_T0_PKS0_St13_Ios_Fmtflagsb
+hts,13,0.205,bgzf_read
+hts,13,0.205,_int_free_merge_chunk
+hts,8,0.126,__GI___lll_lock_wait
+hts,8,0.126,_ZNSt13basic_filebufIcSt11char_traitsIcEE6xsputnEPKcl
+hts,8,0.126,_ZNSo9_M_insertIlEERSoT_
+hts,8,0.126,_ZNSo3putEc
+hts,7,0.11,[unknown]
+hts,7,0.11,__libc_malloc2
+hts,7,0.11,_ZNSo6sentryC2ERSo
+hts,6,0.095,cfree@GLIBC_2.2.5
+hts,5,0.079,wake_next_worker.constprop.0
+hts,5,0.079,_int_free_maybe_trim
+hts,5,0.079,_ZNSt15basic_streambufIcSt11char_traitsIcEE6xsputnEPKcl
+hts,4,0.063,malloc
+hts,4,0.063,_int_malloc
+hts,4,0.063,pool_free
+hts,4,0.063,_ZNKSt7num_putIcSt19ostreambuf_iteratorIcSt11char_traitsIcEEE13_M_insert_intIlEES3_S3_RSt8ios_basecT_
+hts,3,0.047,_ZNSt15basic_streambufIcSt11char_traitsIcEE6xsputnEPKcl@plt
+hts,3,0.047,unlink_chunk.isra.0
+hts,2,0.032,_Znwm
+hts,2,0.032,hts_tpool_result_data
+hts,2,0.032,__GI___lll_lock_wake
+hts,2,0.032,hts_tpool_delete_result
+hts,2,0.032,_ZNKSt11__use_cacheISt16__numpunct_cacheIcEEclERKSt6locale.isra.0
+hts,2,0.032,_ZNSo3putEc@plt
+hts,2,0.032,_ZNSo6sentryC1ERSo@plt
+hts,1,0.016,do_lookup_x
+hts,1,0.016,_ZNKSt8__detail20_Prime_rehash_policy14_M_need_rehashEmmm
+hts,1,0.016,__syscall_cancel_arch_start
+hts,1,0.016,__pthread_mutex_cond_lock
+hts,1,0.016,__GI___futex_abstimed_wait_cancelable64
+hts,1,0.016,pthread_cond_timedwait@@GLIBC_2.3.2
+hts,1,0.016,malloc@plt
+hts,1,0.016,_Znwm@plt
+hts,1,0.016,__memset_avx2_unaligned_erms
+hts,1,0.016,__internal_syscall_cancel
+hts,1,0.016,_ZNKSt6locale2id5_M_idEv
+hts,1,0.016,_ZNKSt7codecvtIcc11__mbstate_tE16do_always_noconvEv
+hts,1,0.016,memcpy@plt
+hts,1,0.016,_ZNSt13basic_filebufIcSt11char_traitsIcEE22_M_convert_to_externalEPcl
+noodles,1180,18.766,_ZN11noodles_bam2io6reader6record11read_record17h703c60b72c582a7bE
+noodles,1014,16.126,__memmove_avx_unaligned_erms
+noodles,826,13.136,_ZN4scan4scan17heb722a0a0b58c7f6E
+noodles,613,9.749,_ZN102_$LT$noodles_bgzf..io..multithreaded_reader..MultithreadedReader$LT$R$GT$$u20$as$u20$std..io..Read$GT$4read17he861a7a733535e64E
+noodles,585,9.303,_ZN102_$LT$noodles_bgzf..io..multithreaded_reader..MultithreadedReader$LT$R$GT$$u20$as$u20$std..io..Read$GT$10read_exact17h545296d92187b923E
+noodles,349,5.55,_ZN105_$LT$noodles_bgzf..io..multithreaded_reader..MultithreadedReader$LT$R$GT$$u20$as$u20$std..io..BufRead$GT$8fill_buf17h0f2dd73f16b1dbe4E
+noodles,265,4.214,_ZN11noodles_bam2io6reader6record8validate17hd95f53f54c218b5cE
+noodles,244,3.88,_ZN12noodles_bgzf2io5block4data4Data7consume17h2fda5598202ed554E
+noodles,215,3.419,_ZN96_$LT$noodles_bgzf..io..block..data..Data$u20$as$u20$core..convert..AsRef$LT$$u5b$u8$u5d$$GT$$GT$6as_ref17hdbfa2f01f109b562E
+noodles,191,3.038,_ZN11noodles_bam6record6Record5flags17h9f9c602479b34dbdE
+noodles,166,2.64,_RNvXs2_NtNtCsjrHSEGnQ3l9_3std4hash6randomNtB5_13DefaultHasherNtNtCsgEmfK2I1SDS_4core4hash6Hasher5write
+noodles,114,1.813,_ZN11noodles_bam10record_ref9RecordRef5cigar17h50d2ca1ee4682cf6E
+noodles,112,1.781,_ZN11noodles_bam6record6Record5cigar17hca5b45acd1d9a98dE
+noodles,109,1.733,_ZN11noodles_bam6record6Record21reference_sequence_id17he694e0b2882f6f5cE
+noodles,102,1.622,_ZN4core4hash11BuildHasher8hash_one17h44fce66f387cb2c4E
+noodles,86,1.368,_ZN11noodles_bam6record6Record15alignment_start17h914ad618614f56adE
+noodles,31,0.493,_ZN11noodles_bam6record5cigar5Cigar4iter17hf9ce2ead60049d06E
+noodles,17,0.27,_RNvXsi_NtNtNtCsgEmfK2I1SDS_4core3fmt3num3impjNtB9_7Display3fmt
+noodles,14,0.223,_ZN81_$LT$std..io..default_write_fmt..Adapter$LT$T$GT$$u20$as$u20$core..fmt..Write$GT$9write_str17h234399cb8a6fe24cE.llvm.3979306599944338187
+noodles,12,0.191,_RNvMsa_NtCsgEmfK2I1SDS_4core3fmtNtB5_9Formatter12pad_integral
+noodles,7,0.111,_RNvNtCsgEmfK2I1SDS_4core3fmt5write
+noodles,6,0.095,_ZN9hashbrown3raw21RawTable$LT$T$C$A$GT$14reserve_rehash17h5844a6d463b4da31E.llvm.13629495635241872220
+noodles,6,0.095,_ZN17crossbeam_channel7flavors5array16Channel$LT$T$GT$4recv17hb12a08dee446d71eE
+noodles,5,0.08,_ZN17crossbeam_channel7flavors5array16Channel$LT$T$GT$4send17ha1c9006ffc0256c3E
+noodles,4,0.064,_ZN17crossbeam_channel5waker9SyncWaker6notify17h243aeff97fb7a69bE.llvm.12921799491048530765
+noodles,4,0.064,_ZN12noodles_bgzf2io6reader18default_read_exact17h9446f95b5fa71ae2E
+noodles,3,0.048,_ZN12noodles_bgzf2io16reorder_receiver24ReorderReceiver$LT$T$GT$4recv17h5514d2f90b8190d1E
+noodles,2,0.032,_RNvNtNtNtNtCsjrHSEGnQ3l9_3std3sys3pal4unix5futex10futex_wake
+noodles,2,0.032,syscall
+noodles,2,0.032,_RNvNvMsa_NtCsgEmfK2I1SDS_4core3fmtNtB7_9Formatter12pad_integral12write_prefix
+noodles,1,0.016,_ZN17crossbeam_channel7channel17Receiver$LT$T$GT$4recv17h6dca90e855e4951fE
+noodles,1,0.016,_ZN17crossbeam_channel5waker5Waker6notify17h5868e76355c5adbfE
