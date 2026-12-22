@@ -1,6 +1,6 @@
 # Selective BAM workflows
 
-[Grouped reader measurements](scaling/grouped/README.md) cover the integrated reader on four and eight cores. The [scaling and placement experiments](scaling/README.md) cover the earlier rolling reader on 4–28 cores. Historical probes that import private per-member scheduler types require the library sources at `6fb850b3`. The public workflow drivers below use the same API on both revisions.
+[Window recycling measurements](scaling/recycling/README.md) compare batch storage and retention against the previous reader. [Grouped reader measurements](scaling/grouped/README.md) cover the integrated reader on four and eight cores. The [scaling and placement experiments](scaling/README.md) cover the earlier rolling reader on 4–28 cores. Historical probes that import private per-member scheduler types require the library sources at `6fb850b3`. The public workflow drivers below use the same API on both revisions.
 
 Each example reads one complete compressed BAM and produces a usable count or table. Compare [Mojo](blaze.mojo), [C++](hts.cpp) and [Rust](noodles.rs) side by side. Both Mojo loops pass a borrowed alignment into the same `Summary.add`. No driver requests a fully decoded record.
 

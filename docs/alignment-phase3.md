@@ -70,6 +70,27 @@ without the previous record once the header is available. The [SAM/BAM
 specification](https://github.com/samtools/hts-specs/blob/master/SAMv1.tex#L909-L946)
 defines the member and virtual-offset rules.
 
+## Batch storage recycling
+
+An encoded window owns three Mojo lists for payload, split bytes and
+32-byte row descriptors. The final window release returns these lists
+to a per-traversal cache. The caller swaps a recycled payload into
+the BGZF reader when it takes the next whole member. Inflaters use
+65,537-byte output buffers, including the decoder spare byte. A partial
+first member still requires a copy. The same cache serves encoded
+windows submitted to decoded field workers. Decoded output remains
+independently owned.
+
+The cache holds at most 16 free bundles. It discards payload capacity
+above 256 KiB (the raw input read size), descriptor capacity above
+2,048 rows and split capacity above 64 KiB. A miss allocates immediately.
+The mutex protects the free list only. A worker can release the last
+reference and a batch can outlive the stream. Closing the traversal
+drops free buffers and disables further returns. Live batches stay valid.
+The cache limits idle storage, leaving retained output under caller control.
+
+[Workflows, allocation counts and retention trials](../benchmark/alignments/workflows/scaling/recycling/README.md)
+
 ## Grouped input measurements
 
 On the i7-13700K, each process used the same four or eight physical cores,
@@ -630,7 +651,7 @@ owner has 13 lists and 416 inline bytes. Six reusable slots on the ONT
 chromatin prefix held 35.84 MiB of owner capacity versus 6.80 MiB pooled
 after a pass. These are storage capacities, not process RSS. Fresh pools
 also performed well in the [concurrency probe](#mojo-prototype-evidence).
-Start without a mandatory recycler. The wrapper and direct access probes
+The decoded field pools are independent of input recycling. The wrapper and direct access probes
 produced identical optimized x86-64 loops after label normalization.
 Across six prefixes, 12 trials of ten scans each, elapsed differences
 ranged from −0.84% to +2.00%, excluding decoding. Verify again with the

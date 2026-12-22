@@ -1,6 +1,7 @@
 """Consuming sequential BAM traversals over immutable input windows."""
 
-from std.memory import ArcPointer
+from std.ffi import external_call
+from std.memory import ArcPointer, OwnedPointer
 from blazeseq.alignment import AlignmentHeader, AlignmentView, BAM
 from blazeseq.alignment.decoded import _DecodedPool, DecodedAlignmentView
 from blazeseq.alignment.fields import _le32
@@ -8,8 +9,10 @@ from blazeseq.alignment.record import _Packed
 from blazeseq.errors import ParseError, _report_diagnostic
 from blazeseq.io import Reader
 from blazeseq.io.readers import _can_prefetch, read_into_span
-from blazeseq.io.bgzf import _BgzfSource, _group_count
+from blazeseq.io.bgzf import _BgzfSource, _group_count, _LIMIT
 from blazeseq.io._pool import (
+    _Opaque,
+    _check,
     _Pool,
     _Ring,
     _Task,
@@ -36,29 +39,130 @@ struct _Body(ImplicitlyCopyable):
     var bounds: _BamBounds
 
 
-struct _Window(Movable):
-    # At most the first row starts in an earlier member. Its allocation
-    # includes the length word. All other bodies borrow the inflated block.
+# A cache miss allocates normally. A retained window never blocks progress.
+comptime _CACHE_SLOTS = 16
+
+
+struct _Storage(Movable):
     var data: List[Byte]
-    var split: List[Byte]
     var rows: List[_Body]
+    var split: List[Byte]
+
+    def __init__(out self):
+        self.data = List[Byte]()
+        self.rows = List[_Body]()
+        self.split = List[Byte]()
+
+
+struct _FreeList(Movable):
+    var mutex: _Opaque
+    var items: List[_Storage]
+    var closed: Bool
+
+    def __init__(out self):
+        self.mutex = _Opaque(fill=0)
+        self.items = List[_Storage](capacity=_CACHE_SLOTS)
+        self.closed = False
+
+
+struct _WindowCache(Movable):
+    # Windows may be released on a decode worker or after the traversal.
+    # The ARC owner keeps the mutex at a stable address. The mutable
+    # pointer is private and access to the free list is serialized.
+    var _owner: OwnedPointer[_FreeList]
+    var _p: Pointer[_FreeList, MutUntrackedOrigin]
+
+    def __init__(out self) raises:
+        var state = OwnedPointer(_FreeList())
+        if external_call["pthread_mutex_init", Int32](
+            Pointer(to=state[].mutex), Int(0)
+        ):
+            raise Error("Cannot initialize BAM window cache")
+        self._owner = state^
+        self._p = Pointer(to=self._owner[]).unsafe_origin_cast[
+            MutUntrackedOrigin
+        ]()
+
+    def _lock(self):
+        _check(
+            external_call["pthread_mutex_lock", Int32](
+                Pointer(to=self._p[].mutex)
+            )
+        )
+
+    def _unlock(self):
+        _check(
+            external_call["pthread_mutex_unlock", Int32](
+                Pointer(to=self._p[].mutex)
+            )
+        )
+
+    def take(self) -> _Storage:
+        var storage = _Storage()
+        self._lock()
+        if len(self._p[].items):
+            storage = self._p[].items.pop()
+        self._unlock()
+        return storage^
+
+    def put(self, var storage: _Storage):
+        # Drop oversized raw windows, descriptor arrays and split records
+        # before locking. A full cache simply releases the incoming lists.
+        if storage.data.capacity() > _RAW:
+            storage.data = List[Byte]()
+        if storage.rows.capacity() > 2048:
+            storage.rows = List[_Body]()
+        if storage.split.capacity() > _LIMIT:
+            storage.split = List[Byte]()
+        storage.rows.clear()
+        storage.split.clear()
+        self._lock()
+        if not self._p[].closed and len(self._p[].items) < _CACHE_SLOTS:
+            self._p[].items.append(storage^)
+        self._unlock()
+
+    def close(self):
+        # A single retained batch must not pin the free buffers.
+        var unused = List[_Storage]()
+        self._lock()
+        self._p[].closed = True
+        swap(unused, self._p[].items)
+        self._unlock()
+
+    def __deinit__(deinit self):
+        _check(
+            external_call["pthread_mutex_destroy", Int32](
+                Pointer(to=self._p[].mutex)
+            )
+        )
+
+
+struct _Window(Movable):
+    # Only the first row can start in a previous member. Its split
+    # allocation includes the length word. All other bodies borrow data.
+    var storage: _Storage
     var header: ArcPointer[AlignmentHeader]
+    var cache: ArcPointer[_WindowCache]
 
     def __init__(
-        out self, var data: List[Byte], var header: ArcPointer[AlignmentHeader]
+        out self,
+        var header: ArcPointer[AlignmentHeader],
+        var cache: ArcPointer[_WindowCache],
     ):
-        self.data = data^
+        self.storage = cache[].take()
         self.header = header^
-        self.split = List[Byte]()
-        self.rows = List[_Body]()
+        self.cache = cache^
+
+    def __deinit__(deinit self):
+        self.cache[].put(self.storage^)
 
     def _data(
         self, i: Int
-    ) -> Span[Byte, origin_of(self.data[0], self.split[0])]:
-        ref body = self.rows[i]
+    ) -> Span[Byte, origin_of(self.storage.data[0], self.storage.split[0])]:
+        ref body = self.storage.rows[i]
         if body.start < 0:
-            return Span(self.split)[4:]
-        return Span(self.data)[Int(body.start) : Int(body.end)]
+            return Span(self.storage.split)[4:]
+        return Span(self.storage.data)[Int(body.start) : Int(body.end)]
 
     def row(
         self, i: Int
@@ -72,7 +176,9 @@ struct _Window(Movable):
             type_of(self._data(0)).origin, type_of(names).origin, BAM
         ](
             self._data(i),
-            _Packed[type_of(names).origin](self.rows[i].bounds, locations),
+            _Packed[type_of(names).origin](
+                self.storage.rows[i].bounds, locations
+            ),
             names,
         )
 
@@ -109,7 +215,7 @@ struct _Framer(Movable):
         return n
 
     def frame(mut self, mut window: _Window) raises:
-        var data = Span(window.data)
+        var data = Span(window.storage.data)
         var i = 0
         if len(self.partial):
             if len(self.partial) < 4:
@@ -123,9 +229,9 @@ struct _Framer(Movable):
             i += n
             if len(self.partial) < size + 4:
                 return
-            swap(self.partial, window.split)
-            var bounds = _BamBounds.scan(Span(window.split)[4:])
-            window.rows.append(_Body(self.position, -1, 0, bounds))
+            swap(self.partial, window.storage.split)
+            var bounds = _BamBounds.scan(Span(window.storage.split)[4:])
+            window.storage.rows.append(_Body(self.position, -1, 0, bounds))
             self.position += Int64(size + 4)
             self.number += 1
         while i + 4 <= len(data):
@@ -134,7 +240,7 @@ struct _Framer(Movable):
             if end > len(data):
                 break
             var bounds = _BamBounds.scan(data[i + 4 : end])
-            window.rows.append(
+            window.storage.rows.append(
                 _Body(self.position, Int32(i + 4), Int32(end), bounds)
             )
             self.position += Int64(size + 4)
@@ -267,7 +373,9 @@ struct _Job(_Task):
                     raise Error("Decoded BAM row exceeds field pool capacity")
                 self.output.append(row._data, row._references, layout)
             except e:
-                var pos = batch._window[].rows[batch._start + i].position
+                var pos = (
+                    batch._window[].storage.rows[batch._start + i].position
+                )
                 self.error = ParseError(String(e), self.first + i, 0, pos)
                 return
 
@@ -281,6 +389,7 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
     var _index: Int
     var _pending: Optional[ParseError]
     var _done: Bool
+    var _cache: ArcPointer[_WindowCache]
     var _framer: _Framer
     var _plain: Optional[_Pool]
     var _jobs: List[_Job]
@@ -311,6 +420,7 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
                 self._jobs.append(_Job())
         self._charged = 0
         self._frame_done = False
+        self._cache = ArcPointer(_WindowCache())
         self._framer = _Framer(
             Int64(src._buffer.stream_position()), src._number, src._maximum
         )
@@ -339,6 +449,7 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
             return self._plain.value()._ptr()
 
     def _close(mut self):
+        self._cache[].close()
         comptime if conforms_to(Self.R, _BgzfSource):
             self._src._buffer.source._close()
         elif Self.decoded:
@@ -348,40 +459,40 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
         # The worker queue borrows fixed slots in _jobs.
         self._close()
 
-    def _read(mut self) raises -> Optional[List[Byte]]:
+    def _read(mut self, mut data: List[Byte]) raises -> Bool:
         # Respect unread bytes after the header, seek or scalar traversal.
         ref buffer = self._src._buffer
         if len(buffer):
             # A caller-supplied initial capacity may exceed the signed
             # descriptor offset range. Bound the handoff like any raw read.
-            return List(buffer.take(min(len(buffer), _RAW)))
+            data.clear()
+            data.extend(buffer.take(min(len(buffer), _RAW)))
+            return True
         comptime if conforms_to(Self.R, _BgzfSource):
-            return buffer.source._batch_member()
+            return buffer.source._batch_member(data)
         else:
-            var data = List[Byte](length=_RAW, fill=0)
+            data.resize(_RAW, 0)
             var n = Int(read_into_span(buffer.source, Span(data), _RAW))
-            if not n:
-                return None
             data.resize(n, 0)
-            return data^
+            return n > 0
 
     def _fill(mut self):
         while not self._window and not self._frame_done:
             try:
                 if self._src._failed:
                     raise Error("BAM reader stopped after an earlier failure")
-                guard case .some(var data) = self._read() else:
+                var window = _Window(self._header.copy(), self._cache.copy())
+                if not self._read(window.storage.data):
                     if len(self._framer.partial):
                         raise Error("Truncated BAM input")
                     self._frame_done = True
                     return
-                var window = _Window(data^, self._header.copy())
                 try:
                     self._framer.frame(window)
                 except e:
                     # Preserve complete rows preceding a bad word or body.
                     self._fail(String(e))
-                if len(window.rows):
+                if len(window.storage.rows):
                     self._window = ArcPointer(window^)
                     self._index = 0
             except e:
@@ -397,7 +508,7 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
         var begin = self._index
         self._index += n
         var window = self._window.take()
-        if self._index < len(window[].rows):
+        if self._index < len(window[].storage.rows):
             self._window = window.copy()
         return AlignmentBatch(window^, begin, self._index)
 
@@ -412,7 +523,7 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
             if not self._window:
                 return
             ref w = self._window.value()[]
-            var n = min(len(w.rows) - self._index, self._limit)
+            var n = min(len(w.storage.rows) - self._index, self._limit)
             var charge = 0
             for j in range(n):
                 var extra = w.estimate(self._index + j)
@@ -424,7 +535,9 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
                         charge = extra
                     break
                 charge += extra
-            var first = self._framer.number - len(w.rows) + self._index + 1
+            var first = (
+                self._framer.number - len(w.storage.rows) + self._index + 1
+            )
             var batch = self._take(n)
             var k = self._ranges.next()
             var executor = self._executor()
@@ -481,7 +594,8 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
             self._fill()
             if self._window:
                 var n = min(
-                    len(self._window.value()[].rows) - self._index, self._limit
+                    len(self._window.value()[].storage.rows) - self._index,
+                    self._limit,
                 )
                 var result: Self.Element = self._take(n)
                 return self._some(result^)

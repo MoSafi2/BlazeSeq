@@ -392,5 +392,107 @@ def test_pipe_returns_decoded_batch_before_eof() raises:
             _ = external_call["close", Int32](fds[1])
 
 
+def _held() raises -> List[AlignmentBatch]:
+    var data = member(header())
+    for i in range(500):
+        var bytes = _input(10)
+        bytes[12 + 4 + 32] = Byte(65 + i % 26)
+        data.extend(member(List(Span(bytes)[12:])))
+    var s = BamReader(MemoryReader(data^), workers=4).batches(max_records=3)
+    var kept = List[AlignmentBatch]()
+    var count = 0
+    while case .some(var b) = s.next_batch():
+        if count % 4 == 0 or count % 4 == 3:
+            kept.append(b^)
+        count += 1
+    assert_equal(count, 2000)
+    return kept^
+
+
+def test_retention_outlives_stream() raises:
+    var held = _held()
+    assert_equal(len(held), 1000)
+    while len(held):
+        var last = held.pop()
+        assert_equal(len(last), 1)
+        _check(last[0], 9)
+        var middle = held.pop()
+        assert_equal(len(middle), 3)
+        assert_equal(
+            String(middle[0].qname()), String(chr(65 + (len(held) // 2) % 26))
+        )
+        _check(middle[2], 2)
+
+
+def test_error_offsets_after_split() raises:
+    for bad in [0, 1, 2, 7, 10]:
+        var bytes = header()
+        for i in range(11):
+            var b = body()
+            if i == bad:
+                b.append(65)
+            bytes.extend(frame(b))
+        for width in [1, 5, 39, 80, 113, 333]:
+            var data = List[Byte]()
+            for i in range(0, len(bytes), width):
+                data.extend(
+                    member(List(Span(bytes)[i : min(i + width, len(bytes))]))
+                )
+            var s = BamReader(
+                MemoryReader(data^), workers=4, capacity=2
+            ).batches[decoded=True](max_records=2)
+            var seen = 0
+            var failed = False
+            try:
+                while case .some(var batch) = s.next_batch():
+                    seen += len(batch)
+            except e:
+                failed = True
+                assert_equal(e.file_position, Int64(12 + bad * 38))
+                assert_equal(e.record_number, bad + 1)
+            assert_true(failed)
+            assert_equal(seen, bad)
+
+
+def test_ordered_prefix_bad_following_layout() raises:
+    var data = _input(2)
+    var bad = body()
+    bad[8] = 255
+    data.extend(frame(bad))
+    var s = BamReader(MemoryReader(member(data)), workers=4).batches()
+    var first = s.next_batch()
+    var batch = first.take()
+    assert_equal(len(batch), 2)
+    _check(batch[1], 1)
+    with assert_raises():
+        _ = s.next_batch()
+
+
+def test_recycled_capacity_and_retention() raises:
+    from std.sys import size_of
+    from blazeseq.bam.batch import _Body, _CACHE_SLOTS
+
+    assert_equal(size_of[_Body](), 32)
+    for workers in [1, 4]:
+        var s = BamReader(
+            MemoryReader(_members(600)), workers=workers, capacity=12
+        ).batches()
+        var held = List[AlignmentBatch]()
+        for _ in range(128):
+            var item = s.next_batch()
+            held.append(item.take())
+        # No reader lock or memory credit must depend on these releases.
+        held.clear()
+        assert_equal(len(s._cache[]._p[].items), _CACHE_SLOTS)
+        var seen = 128
+        while case .some(var batch) = s.next_batch():
+            assert_equal(batch._window[].storage.data.capacity(), 65537)
+            assert_equal(String(batch[0].qname()), String(chr(65 + seen % 26)))
+            seen += 1
+        assert_equal(seen, 600)
+        assert_equal(len(s._cache[]._p[].items), 0)
+        assert_true(s._cache[]._p[].closed)
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

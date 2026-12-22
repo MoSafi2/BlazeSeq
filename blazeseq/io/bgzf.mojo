@@ -169,7 +169,11 @@ struct _Group(_Task):
                     self.blocks.append(List[Byte]())
                 # Keep capacity on reuse. Both decoders require one spare
                 # byte in the caller's span, including for an empty member.
-                if len(self.blocks[i]) <= n:
+                # Replace a short allocation to avoid geometrically
+                # growing a recycled list beyond the BGZF upper bound.
+                if self.blocks[i].capacity() < _LIMIT + 1:
+                    self.blocks[i] = List[Byte](length=_LIMIT + 1, fill=0)
+                elif len(self.blocks[i]) <= n:
                     self.blocks[i].resize(n + 1, 0)
                 self.decoder.decode(
                     Span(self.data)[pos : pos + size], Span(self.blocks[i]), n
@@ -214,7 +218,7 @@ trait _BgzfSource(Reader, Tellable):
     """A refill publishes bytes from one member, allowing read-ahead correction.
     """
 
-    def _batch_member(mut self) raises -> Optional[List[Byte]]:
+    def _batch_member(mut self, mut data: List[Byte]) raises -> Bool:
         ...
 
     def _executor(mut self) -> _Handle:
@@ -379,7 +383,10 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
         var size, n = _frame(self._stream[].input)
         if not size:
             return False
-        self._out.resize(_LIMIT + 1, 0)
+        if self._out.capacity() < _LIMIT + 1:
+            self._out = List[Byte](length=_LIMIT + 1, fill=0)
+        else:
+            self._out.resize(_LIMIT + 1, 0)
         self._decoder.decode(
             self._stream[].input.take(size), Span(self._out), n
         )
@@ -438,17 +445,21 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
             self._group = (self._group + 1) % _group_count(self._workers)
             self._frame_index = 0
 
-    def _batch_member(mut self) raises -> Optional[List[Byte]]:
+    def _batch_member(mut self, mut data: List[Byte]) raises -> Bool:
         if not self._available():
-            return None
-        var begin = self._pos
+            return False
+        if self._pos:
+            data.clear()
+            data.extend(Span(self._out)[self._pos : self._end])
+        else:
+            # Hand the previous window's storage back to the inflater.
+            # A header or partial window can have a different capacity.
+            if data.capacity() != _LIMIT + 1:
+                data = List[Byte]()
+            swap(data, self._out)
+            data.resize(self._end, 0)
         self._pos = self._end
-        if begin:
-            return List(Span(self._out)[begin : self._end])
-        var data = List[Byte]()
-        swap(data, self._out)
-        data.resize(self._end, 0)
-        return data^
+        return True
 
     def _available(mut self) raises -> Bool:
         if self._failed:
