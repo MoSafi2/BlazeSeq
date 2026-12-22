@@ -3,9 +3,11 @@
 from blazeseq.alignment import BAM
 from blazeseq import (
     BamReader,
+    SamReader,
     BgzfReader,
     Index,
     IndexBuilder,
+    Region,
     IndexFormat,
     MemoryReader,
     VirtualOffset,
@@ -102,6 +104,68 @@ def test_build_reader() raises:
         assert_true(not reader.next_view())
         var hits = reader.query(index, "chr1", 0, 5)
         assert_equal(String(hits.next_view().value().qname()), "one")
+
+
+def test_unterminated_sam_row_before_eof_markers() raises:
+    var text = String(
+        HD, "@SQ\tSN:r\tLN:100\nx\t0\tr\t1\t60\t1M\t*\t0\t0\tA\t*"
+    )
+    var stream = member(List(text.as_bytes()))
+    stream.extend(member(List[Byte]()))
+    stream.extend(member(List[Byte]()))
+    for workers in [1, 4]:
+        var reader = SamReader(
+            BgzfReader(MemoryReader(stream.copy()), workers=workers), capacity=1
+        )
+        var idx = Index.build(reader)
+        var plan = idx.plan(reader.header(), Region("r", 0, 1))
+        plan._chunks[0].end = VirtualOffset(0, text.byte_length()).packed
+        var hits = reader.execute(plan)
+        assert_equal(String(hits.next_view().value().qname()), "x")
+        assert_true(not hits.next_view())
+        plan._chunks[0].end -= 1
+        var bad = reader.execute(plan)
+        with assert_raises(contains="inside"):
+            _ = bad.next_view()
+
+
+def test_match_error_preserves_owner_and_stops_cursor() raises:
+    var data = _header(100)
+    data.extend(_row(0, 0))
+    var second = len(data)
+    data.extend(_row(0, 1))
+    data.extend(_row(0, 2))
+    var original = BamReader(MemoryReader(member(data)))
+    var idx = Index.build(original)
+    # Keep every boundary valid but corrupt the second row's reference ID.
+    data[second + 4] = 2
+    var reader = BamReader(MemoryReader(member(data)), workers=4)
+    var hits = reader.query(idx, "r", 0, 3)
+    var saved = AlignmentRecord[BAM]()
+    assert_true(hits.read_into(saved))
+    with assert_raises(contains="reference ID"):
+        _ = hits.read_into(saved)
+    assert_equal(saved.position().value(), 0)
+    with assert_raises(contains="earlier failure"):
+        _ = hits.next_view()
+
+
+def test_member_end_chunk() raises:
+    var data = _header(100)
+    data.extend(_row(0, 0))
+    var stream = member(data)
+    stream.extend(member(List[Byte]()))
+    var reader = BamReader(MemoryReader(stream^), workers=2)
+    var idx = Index.build(reader)
+    var plan = idx.plan(reader.header(), Region("r", 0, 1))
+    plan._chunks[0].end = VirtualOffset(0, len(data)).packed
+    var hits = reader.execute(plan)
+    assert_true(hits.next_view())
+    assert_true(not hits.next_view())
+    plan._chunks[0].end -= 1
+    var bad = reader.execute(plan)
+    with assert_raises(contains="inside"):
+        _ = bad.next_decoded()
 
 
 def test_boundary() raises:

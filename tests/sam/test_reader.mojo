@@ -14,6 +14,21 @@ comptime ROW = "read1\t99\tchr1\t1\t60\t4M\t=\t10\t-13\tACGT\t!+5I\tNM:i:1"
 comptime MISSING = "*\t4\t*\t0\t255\t*\t*\t0\t0\t*\t*"
 
 
+def test_reference_sentinels_without_dictionary() raises:
+    for ref_name, mate in [
+        ("=", "*"),
+        ("*bad", "*"),
+        ("r", "=bad"),
+        ("r", "*bad"),
+    ]:
+        var row = String(
+            "q\t0\t", ref_name, "\t1\t0\t*\t", mate, "\t0\t0\t*\t*"
+        )
+        var reader = SamReader(MemoryReader(row))
+        with assert_raises(contains="reference name"):
+            _ = reader.next_view()
+
+
 def test_read() raises:
     var r = SamReader(MemoryReader(HEADER + ROW + "\n" + MISSING), capacity=3)
     assert_equal(r.header().line_count(), 2)

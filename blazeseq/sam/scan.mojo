@@ -173,6 +173,8 @@ def _check_tags[full: Bool](data: Span[Byte, _]) raises:
 def _resolve(
     header: AlignmentHeader, name: Span[Byte, _], required: Bool
 ) raises -> Int:
+    if len(name) and (name[0] == 42 or name[0] == 61):
+        raise Error("Invalid SAM reference name")
     if not len(name) or (not required and not header.reference_count()):
         return -1
     var key = StringSpan(unsafe_from_utf8=name)

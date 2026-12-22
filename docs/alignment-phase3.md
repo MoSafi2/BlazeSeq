@@ -2,6 +2,13 @@
 
 **Implementation notes · 22 December 2026 · baseline · [BlazeSeq c8f5447a](https://github.com/MoSafi2/BlazeSeq/commit/c8f5447a3f55900b4d2cd66e4e625a43b307d346)**
 
+**Architecture frozen · 22 December 2026.** [73576d79](https://github.com/MoSafi2/BlazeSeq/commit/73576d79)
+is the baseline for sequential BAM. Keep the grouped feeder, shared worker
+pool, caller-side framing and [recycled storage](#batch-storage-recycling).
+Use the [six workflows](../benchmark/alignments/workflows/scaling/recycling/README.md)
+to evaluate regressions. Reopen scheduling or storage decisions only against
+a measured workload. The alternatives below record the design history.
+
 **Implemented reader.** The grouped BGZF feeder (variant C in the input
 experiment) is the only parallel input path. It feeds the shared compute
 pool (design B in the original alternatives below). The separate fixed

@@ -181,6 +181,9 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         """Return the next BAM record position, accounting for unread bytes."""
         return self._buffer.source._tell(len(self._buffer))
 
+    def _last_byte(self) -> VirtualOffset where _indexed[Self.R]:
+        return self._buffer.source._tell(len(self._buffer) + 1)
+
     def seek(mut self, position: VirtualOffset) raises where _indexed[Self.R]:
         """Resume at a saved record boundary. Diagnostic counts restart here."""
         if position.packed < self._first.packed:
@@ -237,9 +240,16 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         self._header._bytes.extend(text)
         self._header._text_end = size
         var i = 0
-        while i < len(text) and text[i]:
+        # Only trailing NULs are padding. Never treat an embedded NUL
+        # as a line separator or silently drop a suffix of the dictionary.
+        var end_text = size
+        while end_text and not text[end_text - 1]:
+            end_text -= 1
+        while i < end_text:
             var j = i
-            while j < len(text) and text[j] != 10 and text[j]:
+            while j < end_text and text[j] != 10:
+                if not text[j]:
+                    raise Error("Nonterminal BAM header padding")
                 j += 1
             var end = j
             if end > i and text[end - 1] == 13:

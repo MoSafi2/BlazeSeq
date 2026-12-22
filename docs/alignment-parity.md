@@ -46,6 +46,12 @@ specific cases. Full differential coverage is still open.
   integer widths and raw tag payloads separately. DecodedAlignment drops a CG tag only when it supplies the logical BAM CIGAR.
 - Use checked reads in differential tests. Convenience loops diagnose and
   stop on malformed input. Never count that stop as clean EOF.
+- An indexed cursor checks that the last byte of each row precedes the
+  exclusive end of the selected chunk. This accepts both BGZF encodings
+  of a member boundary and catches rows crossing the end, including a final
+  SAM row without a newline. After a read or matching error the cursor
+  stops. Drop it and start a fresh query to seek again. This check cannot
+  establish that a sidecar belongs to a particular file.
 - Index metadata is optional. Missing counts remain unknown. Placed
   unmapped records contribute to a reference's unmapped count. The
   unplaced tail is counted separately.
@@ -88,13 +94,17 @@ specific cases. Full differential coverage is still open.
   available after construction and includes BAM padding. The binary dictionary
   is separate from the returned bytes. `bam/test_header` covers mixed endings,
   missing terminators, padding, binary-only references and borrowed lookups.
+  Only trailing NUL bytes count as BAM header padding. An embedded NUL
+  followed by more text raises a header error.
 
 - Like noodles, use the first VN to select the duplicate-key policy.
   Before 1.6 the last value wins. Raw iteration preserves every occurrence.
 - BlazeSeq also accepts bare `@CO` as an empty comment for compatibility
   with existing inputs. noodles requires a tab after the prefix.
 - BlazeSeq requires printable ASCII identifiers and limits reference
-  lengths to 2147483647. Free-form field and comment bytes remain accessible
+  lengths to 2147483647. Reference names cannot begin with `*` or `=`.
+  SAM handles the missing marker and the RNEXT shorthand before lookup.
+  Free-form field and comment bytes remain accessible
   even if UTF-8 conversion fails.
 - A binary-only BAM dictionary populates `references()` without inventing
   text records. Program graph validation runs on `program_leaves()`.

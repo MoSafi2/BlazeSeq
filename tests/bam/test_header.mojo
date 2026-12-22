@@ -107,6 +107,26 @@ def test_raw_text() raises:
     assert_equal(String(bare.next_view().value().qname()), "q")
 
 
+def test_header_padding_is_terminal() raises:
+    for text in [
+        "@CO\tfirst\x00@RG\tID:hidden\n",
+        "@CO\tfirst\n\x00\x00@RG\tID:hidden\n",
+    ]:
+        with assert_raises(contains="padding"):
+            _ = BamReader(MemoryReader(member(header(text))), capacity=1)
+
+
+def test_reference_sentinels() raises:
+    for marker in ["*", "="]:
+        var text = String("@SQ\tSN:", marker, "\tLN:100\n")
+        with assert_raises(contains="reference name"):
+            _ = SamReader(MemoryReader(text))
+        var binary = header("", 1)
+        binary[16] = marker.as_bytes()[0]
+        with assert_raises(contains="reference name"):
+            _ = BamReader(MemoryReader(member(binary)))
+
+
 def test_borrowed_lookup() raises:
     var text = String()
     var ids = Dict[String, Int]()

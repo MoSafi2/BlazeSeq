@@ -394,10 +394,13 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
         return True
 
     def _publish(mut self, size: Int, n: Int):
-        self._block = self._next_block
+        # Empty members advance tell() but supply no bytes. Preserve the
+        # last data position for an unterminated SAM row read through EOF.
+        if n:
+            self._block = self._next_block
+            self._pos = 0
+            self._end = n
         self._next_block += size
-        self._pos = 0
-        self._end = n
         self._last_empty = n == 0
 
     def _executor(mut self) -> _Handle:

@@ -154,6 +154,21 @@ def test_forward_only() raises:
     _check(builder^.finish(), 1)
 
 
+def test_chunk_ends_inside_row() raises:
+    var reader = SamReader.open_bgzf(SOURCE, workers=4)
+    var index = Index.build(reader)
+    var plan = index.plan(reader.header(), Region("chr1", 0, 5))
+    plan._chunks[0].end = plan._chunks[0].start + 1
+    var hits = reader.execute(plan)
+    with assert_raises(contains="inside"):
+        _ = hits.next_view()
+    with assert_raises(contains="earlier failure"):
+        _ = hits.next_decoded()
+    # Discarding the bad cursor allows an independent seek.
+    var valid = reader.query(index, "chr1", 0, 5)
+    assert_equal(String(valid.next_view().value().qname()), "one")
+
+
 def test_validation() raises:
     var reader = SamReader.open_bgzf(SOURCE)
     with assert_raises(contains="format"):

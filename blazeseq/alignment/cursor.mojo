@@ -15,6 +15,10 @@ trait _QuerySource(_AlignmentReader, _IndexSource):
     ](ref[o] self) raises ParseError -> Optional[Self._Row[o, decoded]]:
         ...
 
+    def _last_byte(self) -> VirtualOffset:
+        """Position of the last byte consumed by a successful row read."""
+        ...
+
     def seek(mut self, position: VirtualOffset) raises:
         ...
 
@@ -35,7 +39,7 @@ trait _QuerySource(_AlignmentReader, _IndexSource):
     ](ref[o] self, index: Index, region: Region) raises -> _Query[Self, o]:
         """Build a private plan and traverse its matching records."""
         var plan = index.plan(self.header(), region)
-        return _Query(Pointer(to=self), plan^, 0, False)
+        return _Query(Pointer(to=self), plan^, 0, False, False)
 
     def query_many[
         o: MutOrigin
@@ -44,7 +48,7 @@ trait _QuerySource(_AlignmentReader, _IndexSource):
     ]:
         """Visit the union of intervals in file order, once per record."""
         var plan = index.plan(self.header(), regions)
-        return _Query(Pointer(to=self), plan^, 0, False)
+        return _Query(Pointer(to=self), plan^, 0, False, False)
 
     def query_unmapped[
         o: MutOrigin
@@ -55,7 +59,7 @@ trait _QuerySource(_AlignmentReader, _IndexSource):
         """
         index._check(self.header())
         var plan = index.plan_unmapped(include_placed=include_placed)
-        return _Query(Pointer(to=self), plan^, 0, False)
+        return _Query(Pointer(to=self), plan^, 0, False, False)
 
     def execute[
         o: MutOrigin
@@ -68,7 +72,7 @@ trait _QuerySource(_AlignmentReader, _IndexSource):
             raise Error("Alignment plan format mismatch")
         if plan._reference_count != self.header().reference_count():
             raise Error("Alignment plan reference count mismatch")
-        return _Query(Pointer(to=self), plan._view(), 0, False)
+        return _Query(Pointer(to=self), plan._view(), 0, False, False)
 
 
 @fieldwise_init
@@ -83,6 +87,7 @@ struct _Query[
     var _plan: Self.P
     var _i: Int
     var _started: Bool
+    var _failed: Bool
 
     def _pileup_target(self, tid: Int, pos: Int, mut window: Int) -> Int:
         return self._plan._pileup_target(tid, pos, window)
@@ -96,6 +101,9 @@ struct _Query[
     def _next_view[
         decoded: Bool
     ](mut self) raises ParseError -> Optional[Self.S._Row[Self.o, decoded]]:
+        if self._failed:
+            raise ParseError("Indexed query stopped after an earlier failure")
+        self._failed = True
         while case .some(chunk) = self._plan._chunk(
             self._i, self._src[]._first_offset().packed
         ):
@@ -111,8 +119,18 @@ struct _Query[
                 self._i += 1
                 continue
             if case .some(row) = self._src[]._next_view[decoded]():
+                # Compare the last byte, since the following boundary can
+                # be encoded as either member end or next member start.
+                if self._src[]._last_byte().packed >= chunk.end:
+                    raise ParseError(
+                        String(
+                            "Indexed chunk ends inside row at virtual offset ",
+                            offset,
+                        )
+                    )
                 try:
                     if self._plan._matches(row):
+                        self._failed = False
                         return row
                 except e:
                     raise ParseError(String(e, " at virtual offset ", offset))
@@ -120,6 +138,7 @@ struct _Query[
                 self._i += 1
             else:
                 raise ParseError("Unexpected EOF within indexed chunk", 1, 0, 0)
+        self._failed = False
         return None
 
     def read_into(

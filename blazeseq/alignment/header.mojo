@@ -454,6 +454,10 @@ struct AlignmentHeader(Movable):
     def _add_reference(mut self, location: _Slice, length: Int) raises:
         if location.start == location.end or length <= 0 or length > 2147483647:
             raise Error("Invalid reference name or length")
+        # SAM reserves leading '*' and '=' for missing and same-reference fields.
+        var first = self._bytes[location.start]
+        if first == 42 or first == 61:
+            raise Error("Invalid reference name")
         var name = String(unsafe_from_utf8=location.get(Span(self._bytes)))
         if self._ids.insert(name^, self.reference_count()):
             raise Error("Duplicate reference name")

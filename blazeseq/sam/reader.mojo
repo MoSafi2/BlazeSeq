@@ -139,6 +139,9 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         ref buffer = self._lines.buffer
         return buffer.source._tell(len(buffer))
 
+    def _last_byte(self) -> VirtualOffset where _indexed[Self.R]:
+        return self._lines.buffer.source._tell(len(self._lines.buffer) + 1)
+
     def seek(
         mut self, position: VirtualOffset
     ) raises where (
