@@ -88,6 +88,10 @@ previous record on a late error. No unchecked public fast path was added.
 
 ## 2F · Measurements
 
+For the three-reader comparison on these same inputs, see
+[Phase 2 against HTSlib and noodles](../benchmark/alignments/suite/phase2-peers.md).
+The paired trials below measure the effect of changes within BlazeSeq.
+
 [Paired trials](../benchmark/alignments/suite/phase2.csv) on Linux x86-64,
 Core i7-13700K, pinned to logical CPU 8, one worker, Mojo 1.3.0
 (`421b1046`), Pixi libdeflate 1.27. Warm files, one warm-up and five
