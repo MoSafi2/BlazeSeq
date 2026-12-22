@@ -11,14 +11,13 @@ from blazeseq.io import (
 )
 from blazeseq.io.bgzf import _positioned, _indexed, _BgzfSource
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
-from blazeseq.alignment.decoded import DecodedAlignment
 from blazeseq.alignment.reader import _AlignmentReader, _IndexSource
 from blazeseq.alignment.cursor import _QuerySource, _Query
 from blazeseq.alignment.query import _PlanStorage, AlignmentQueryPlan
-from blazeseq.alignment import AlignmentView, AlignmentRecord, AlignmentHeader
+from blazeseq.alignment import AlignmentView, AlignmentHeader
 from blazeseq.alignment.record import _Slice, _Packed
 from blazeseq.alignment.fields import BAM, _CHECKED_BAM, _le32
-from blazeseq.errors import ParseError, _report_diagnostic
+from blazeseq.errors import ParseError
 from blazeseq.bam.decode import _BamBounds
 from blazeseq.sam.scan import add_header_line
 from std.pathlib import Path
@@ -306,12 +305,6 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         self._ensure(size, self._maximum)
         return self._buffer.take(size)
 
-    def next_view[
-        o: MutOrigin
-    ](ref[o] self,) raises ParseError -> Optional[Self._Row[o, False]]:
-        """Borrow a bounded row. Field access checks its contents."""
-        return self._next_view[False]()
-
     def _next_view[
         decoded: Bool, o: MutOrigin
     ](ref[o] self) raises ParseError -> Optional[Self._Row[o, decoded]]:
@@ -349,24 +342,6 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         except e:
             raise ParseError(String(e), self._number + 1, 0, pos)
 
-    def read_into(
-        mut self, mut record: DecodedAlignment
-    ) raises ParseError -> Bool:
-        """Replace the decoded owner on success. Preserve it on EOF or error."""
-        guard case .some(row) = self._next_view[True]() else:
-            return False
-        row._store_checked(record)
-        return True
-
-    def read_into(
-        mut self, mut record: AlignmentRecord[Self.encoding]
-    ) raises ParseError -> Bool:
-        """Preserve the previous record on EOF or error."""
-        guard case .some(row) = self.next_view() else:
-            return False
-        record.replace(row)
-        return True
-
     def batches[
         decoded: Bool = False
     ](var self, *, max_records: Int = 4096) raises -> _Batches[Self.R, decoded]:
@@ -380,47 +355,6 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         Retain whole batches by moving them. Each row borrows its batch.
         """
         return _Batches[Self.R, decoded](self^, max_records)
-
-    def views(mut self) -> _Views[Self.R, origin_of(self)]:
-        """Iterate borrowed alignments. Report a parse error and stop."""
-        return _Views(Pointer(to=self))
-
-
-@fieldwise_init
-struct _Views[R: Reader, o: MutOrigin](Movable):
-    var src: Pointer[BamReader[Self.R], Self.o]
-
-    def __iter__(var self) -> Self:
-        return self^
-
-    def __next__(
-        mut self,
-    ) raises StopIteration -> BamReader[Self.R]._Row[Self.o, False]:
-        try:
-            if case .some(row) = self.src[].next_view():
-                return row
-        except err:
-            _report_diagnostic(err)
-        raise StopIteration()
-
-    def enumerate(var self, start: Int = 0) -> _Enumerate[Self.R, Self.o]:
-        return _Enumerate(self^, start)
-
-
-@fieldwise_init
-struct _Enumerate[R: Reader, o: MutOrigin](Movable):
-    var cursor: _Views[Self.R, Self.o]
-    var index: Int
-
-    def __iter__(var self) -> Self:
-        return self^
-
-    def __next__(
-        mut self,
-    ) raises StopIteration -> Tuple[Int, type_of(self.cursor.__next__())]:
-        var i = self.index
-        self.index += 1
-        return i, self.cursor.__next__()
 
 
 comptime BamQuery[

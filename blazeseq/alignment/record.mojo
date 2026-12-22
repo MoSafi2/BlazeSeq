@@ -3,7 +3,7 @@
 from blazeseq.bam.fields import _BamQuality, _BamCigar
 from blazeseq.bam.decode import _BamBounds, _check_id, _check_position
 from .projection import AlignedPair, _Blocks, _Coordinates, _Pairs, _Run, _Runs
-from .reader import _QueryRow
+from .reader import _ReaderRow
 from .decoded import DecodedAlignment
 from .modifications import (
     BaseModificationGroup,
@@ -595,7 +595,7 @@ struct _Packed[Names: ImplicitlyCopyable & Deinitable](ImplicitlyCopyable):
 @fieldwise_init
 struct AlignmentView[
     o: ImmOrigin, h: ImmOrigin = o, encoding: Int = SAM, retained: Bool = False
-](ImplicitlyCopyable, _EncodedAlignment, _QueryRow):
+](ImplicitlyCopyable, _EncodedAlignment, _ReaderRow):
     """Immutable borrowed alignment. Retain it with to_record() before advancing.
 
     Indexing checks the selected score or operation. Ordinary iteration
@@ -784,7 +784,7 @@ struct AlignmentView[
             return self._layout.tags.get(self._data)
 
     def _store[e: Int](self, mut record: AlignmentRecord[e]):
-        # A query's source and its borrowed row have the same encoding.
+        # A reader and its borrowed row have the same encoding.
         rebind[AlignmentRecord[Self.encoding]](record).replace(self)
 
     def _store_checked(self, mut record: DecodedAlignment):

@@ -1,20 +1,13 @@
 """Shared indexed alignment traversal with owned or borrowed plans."""
 
-from blazeseq.errors import ParseError, _report_diagnostic
+from blazeseq.errors import ParseError
 from blazeseq.io import VirtualOffset
 from .index import Index, Region
 from .query import AlignmentQueryPlan, _PlanStorage
 from .reader import _AlignmentReader, _IndexSource
-from .record import AlignmentRecord
-from .decoded import DecodedAlignment
 
 
-trait _QuerySource(_AlignmentReader, _IndexSource):
-    def _next_view[
-        decoded: Bool, o: MutOrigin
-    ](ref[o] self) raises ParseError -> Optional[Self._Row[o, decoded]]:
-        ...
-
+trait _QuerySource(_IndexSource):
     def _last_byte(self) -> VirtualOffset:
         """Position of the last byte consumed by a successful row read."""
         ...
@@ -92,15 +85,15 @@ struct _Query[
     def _pileup_target(self, tid: Int, pos: Int, mut window: Int) -> Int:
         return self._plan._pileup_target(tid, pos, window)
 
-    def next_view(
-        mut self,
-    ) raises ParseError -> Optional[Self.S._Row[Self.o, False]]:
-        """Return the next matching borrowed alignment or propagate errors."""
-        return self._next_view[False]()
+    comptime _Row[borrow: MutOrigin, decoded: Bool] = Self.S._Row[
+        Self.o, decoded
+    ]
 
     def _next_view[
-        decoded: Bool
-    ](mut self) raises ParseError -> Optional[Self.S._Row[Self.o, decoded]]:
+        decoded: Bool, borrow: MutOrigin
+    ](ref[borrow] self) raises ParseError -> Optional[
+        Self._Row[borrow, decoded]
+    ]:
         if self._failed:
             raise ParseError("Indexed query stopped after an earlier failure")
         self._failed = True
@@ -141,52 +134,11 @@ struct _Query[
         self._failed = False
         return None
 
-    def read_into(
-        mut self, mut record: DecodedAlignment
-    ) raises ParseError -> Bool:
-        """Replace the decoded owner on success. Preserve it on EOF or error."""
-        guard case .some(row) = self._next_view[True]() else:
-            return False
-        row._store_checked(record)
-        return True
-
-    def read_into(
-        mut self, mut record: AlignmentRecord[Self.encoding]
-    ) raises ParseError -> Bool:
-        """Preserve the previous record on EOF or error."""
-        guard case .some(row) = self.next_view() else:
-            return False
-        row._store(record)
-        return True
-
-    def views(mut self) -> _QueryViews[Self.S, Self.o, origin_of(self), Self.P]:
-        """Borrow this cursor to iterate matching alignments."""
-        return _QueryViews(Pointer(to=self))
-
     def __iter__(var self) -> Self:
         return self^
 
     def __next__(
         mut self,
     ) raises StopIteration -> Self.S._Row[Self.o, False]:
-        try:
-            if case .some(row) = self.next_view():
-                return row
-        except err:
-            _report_diagnostic(err)
-        raise StopIteration()
-
-
-@fieldwise_init
-struct _QueryViews[
-    S: _QuerySource, reader: MutOrigin, cursor: MutOrigin, P: _PlanStorage
-](Movable):
-    var src: Pointer[_Query[Self.S, Self.reader, Self.P], Self.cursor]
-
-    def __iter__(var self) -> Self:
-        return self^
-
-    def __next__(
-        mut self,
-    ) raises StopIteration -> type_of(self.src[].__next__()):
-        return self.src[].__next__()
+        var rows = self.views()
+        return rows.__next__()

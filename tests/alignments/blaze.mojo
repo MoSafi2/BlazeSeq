@@ -157,6 +157,20 @@ def pileup[R: _AlignmentReader](var reader: R) raises:
             )
 
 
+def scan_rows[R: _AlignmentReader](mut reader: R, mode: String) raises:
+    if mode == "scan":
+        var count = 0
+        while reader.next_view():
+            count += 1
+        print(count, 0)
+        return
+    if mode == "dump-view":
+        while case .some(view) = reader.next_view():
+            emit(view)
+    else:
+        owners(reader, mode)
+
+
 def scan[R: Reader](var reader: SamReader[R], mode: String) raises:
     if mode == "pileup":
         pileup(reader^)
@@ -168,19 +182,9 @@ def scan[R: Reader](var reader: SamReader[R], mode: String) raises:
             checked += 1
         print(checked, 0)
         return
-    if mode == "scan":
-        var count = 0
-        while reader.next_view():
-            count += 1
-        print(count, 0)
-        return
-    if mode.startswith("dump"):  # dictionary first
+    if mode.startswith("dump"):
         dictionary(reader.header())
-    if mode == "dump-view":
-        while case .some(view) = reader.next_view():
-            emit(view)
-    else:
-        owners(reader, mode)
+    scan_rows(reader, mode)
 
 
 def scan(var reader: BamReader, mode: String) raises:
@@ -201,19 +205,9 @@ def scan(var reader: BamReader, mode: String) raises:
             checked += 1
         print(checked, 0)
         return
-    if mode == "scan":
-        var count = 0
-        while reader.next_view():
-            count += 1
-        print(count, 0)
-        return
-    if mode.startswith("dump"):  # dictionary first
+    if mode.startswith("dump"):
         dictionary(reader.header())
-    if mode == "dump-view":
-        while case .some(view) = reader.next_view():
-            emit(view)
-    else:
-        owners(reader, mode)
+    scan_rows(reader, mode)
 
 
 def main() raises:

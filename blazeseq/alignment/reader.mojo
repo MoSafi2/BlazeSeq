@@ -1,4 +1,4 @@
-"""Owned alignment reads shared by SAM, BAM and indexed queries."""
+"""Alignment traversal shared by SAM, BAM and indexed queries."""
 
 from blazeseq.errors import ParseError, _report_diagnostic
 from .record import AlignmentRecord, Alignment
@@ -38,17 +38,42 @@ trait _AlignmentReader(Deinitable, Movable):
         """
         return Pileup[Self](self^)
 
+    comptime _Row[borrow: MutOrigin, decoded: Bool]: _ReaderRow
+
+    def _next_view[
+        decoded: Bool, borrow: MutOrigin
+    ](ref[borrow] self) raises ParseError -> Optional[
+        Self._Row[borrow, decoded]
+    ]:
+        ...
+
+    def next_view[
+        borrow: MutOrigin
+    ](ref[borrow] self) raises ParseError -> Optional[Self._Row[borrow, False]]:
+        """Borrow a bounded row. Field access checks its contents."""
+        return self._next_view[False]()
+
     def read_into(
         mut self, mut record: DecodedAlignment
     ) raises ParseError -> Bool:
-        """Replace the owner on success. EOF and parse failures preserve it."""
-        ...
+        """Replace the decoded owner on success. Preserve it on EOF or error."""
+        guard case .some(row) = self._next_view[True]() else:
+            return False
+        row._store_checked(record)
+        return True
 
     def read_into(
         mut self, mut record: AlignmentRecord[Self.encoding]
     ) raises ParseError -> Bool:
-        """Replace the encoded owner on success only."""
-        ...
+        """Preserve the previous record on EOF or error."""
+        guard case .some(row) = self.next_view() else:
+            return False
+        row._store(record)
+        return True
+
+    def views[borrow: MutOrigin](ref[borrow] self) -> _Views[Self, borrow]:
+        """Iterate borrowed alignments. Report a parse error and stop."""
+        return _Views(Pointer(to=self))
 
     def next_record(
         mut self,
@@ -107,7 +132,7 @@ struct _OwnedRecords[R: _AlignmentReader, o: MutOrigin, decoded: Bool](
         raise StopIteration()
 
 
-trait _QueryRow(Alignment, Deinitable, ImplicitlyCopyable):
+trait _ReaderRow(Alignment, Deinitable, ImplicitlyCopyable):
     def _store[e: Int](self, mut record: AlignmentRecord[e]):
         ...
 
@@ -115,10 +140,8 @@ trait _QueryRow(Alignment, Deinitable, ImplicitlyCopyable):
         ...
 
 
-trait _IndexSource(Movable):
-    """Project the same interior origins as each concrete next_view()."""
-
-    comptime _Row[o: MutOrigin, decoded: Bool]: _QueryRow
+trait _IndexSource(_AlignmentReader):
+    """A positioned reader that can supply index boundaries."""
 
     def header(ref[_] self) -> ref[self] AlignmentHeader:
         ...
@@ -129,7 +152,39 @@ trait _IndexSource(Movable):
     def tell(self) -> VirtualOffset:
         ...
 
-    def next_view[
-        o: MutOrigin
-    ](ref[o] self) raises ParseError -> Optional[Self._Row[o, False]]:
-        ...
+
+@fieldwise_init
+struct _Views[R: _AlignmentReader, o: MutOrigin](Movable):
+    var src: Pointer[Self.R, Self.o]
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(
+        mut self,
+    ) raises StopIteration -> Self.R._Row[Self.o, False]:
+        try:
+            if case .some(row) = self.src[].next_view():
+                return row
+        except err:
+            _report_diagnostic(err)
+        raise StopIteration()
+
+    def enumerate(var self, start: Int = 0) -> _Enumerate[Self.R, Self.o]:
+        return _Enumerate(self^, start)
+
+
+@fieldwise_init
+struct _Enumerate[R: _AlignmentReader, o: MutOrigin](Movable):
+    var cursor: _Views[Self.R, Self.o]
+    var index: Int
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(
+        mut self,
+    ) raises StopIteration -> Tuple[Int, type_of(self.cursor.__next__())]:
+        var i = self.index
+        self.index += 1
+        return i, self.cursor.__next__()
