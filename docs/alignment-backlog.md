@@ -81,6 +81,16 @@ and document intentional differences.
 - [x] **Focused parity checks.** See the [verification scope](alignment-parity.md#phase-1-verification)
   for tested inputs, exceptions and remaining limits.
 
+## Phase 3 — Sequential unindexed BAM
+
+- [ ] **Defer the choice of work and batch sizes.** The probe grouped up to four
+  BGZF members (256 KiB inflated capacity). The locality tests also varied
+  buffer reuse and how far inflation ran ahead, leaving the best group size open.
+  Vary members per inflation job and framing pass, then records or bytes per
+  field job and caller-visible batch independently. At fixed core and memory
+  budgets, compare throughput, first-record latency, handoff cost and worker
+  imbalance. Check split records, oversized rows and virtual offsets.
+
 ## Index ownership
 
 - [x] **Phase 1A — Independent index (B).** Keep `Index` independently
