@@ -758,16 +758,6 @@ struct AlignmentView[
         else:
             return self._layout.cigar_view[Self.encoding](self._data)
 
-    def _uses_cg(self) raises -> Bool:
-        comptime if Self.encoding == BAM:
-            var b = self._layout.bounds
-            return b.logical_cigar[False](self._data).start > Int(b.aux)
-        else:
-            return (
-                self.is_bam()
-                and self._layout.cigar.start > self._layout.tags.start
-            )
-
     def validate(self) raises:
         """Finish all deferred checks without copying or decoding the row."""
         _ = self._checked_layout()
