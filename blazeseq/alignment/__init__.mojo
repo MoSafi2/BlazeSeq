@@ -37,7 +37,7 @@ from .fields import (
     CigarOperations,
     CigarIterator,
 )
-from .decoded import DecodedAlignment, DecodedCigar
+from .decoded import DecodedAlignment, DecodedAlignmentView, DecodedCigar
 from .decoded_tags import DecodedTag, DecodedTags
 from .projection import AlignedBlock, AlignedPair
 from .pileup import Pileup, PileupColumn, PileupEntry

@@ -76,6 +76,24 @@ struct _TagStore(Movable):
         comptime for i in range(len(_DTYPES)):
             self.pool[_DTYPES[i]]().clear()
 
+    def _copy_from(mut self, src: _TagStore, i: Int):
+        # Preserve numeric bit patterns and rebase variable payloads.
+        ref e = src.entries[i]
+        var item = _Entry(e.header.copy(), e.value, e.length)
+        if e.header[2] == 66:
+            comptime for j in range(len(_DTYPES)):
+                comptime d = _DTYPES[j]
+                if e.header[3] == _subtype[d]():
+                    ref dst = self.pool[d]()
+                    item.value = len(dst)
+                    dst.extend(
+                        Span(src.pool[d]())[e.value : e.value + e.length]
+                    )
+        elif e.header[2] == 90 or e.header[2] == 72:
+            item.value = len(self.text)
+            self.text.extend(Span(src.text)[e.value : e.value + e.length])
+        self.entries.append(item^)
+
     # Keep seven typed array conversions out of the scalar tag loop.
     @inline(.never)
     def _append_array(mut self, field: AlignmentTag, mut entry: _Entry):
@@ -221,21 +239,30 @@ struct DecodedTag[o: ImmOrigin](TagValue):
         ]
 
 
-@fieldwise_init
 struct DecodedTags[o: ImmOrigin](Sized, TagCollection):
     """Borrow ordered decoded tags until the owner is replaced."""
 
     var _store: Pointer[_TagStore, Self.o]
 
+    var _start: Int
+    var _end: Int
+
+    def __init__(
+        out self, p: Pointer[_TagStore, Self.o], start: Int = 0, end: Int = -1
+    ):
+        self._store = p
+        self._start = start
+        self._end = len(p[].entries) if end < 0 else end
+
     def __len__(self) -> Int:
         """Count logical fields."""
-        return len(self._store[].entries)
+        return self._end - self._start
 
     comptime Iter = _DecodedTagIter[Self.o]
 
     def __iter__(self) -> _DecodedTagIter[Self.o]:
         """Visit tags in input order."""
-        return _DecodedTagIter(self._store, 0)
+        return _DecodedTagIter(self._store, self._start, self._end)
 
     def get(self, name: StringSpan) raises -> Optional[DecodedTag[Self.o]]:
         """Look up a case-sensitive two-character tag."""
@@ -243,7 +270,7 @@ struct DecodedTags[o: ImmOrigin](Sized, TagCollection):
         if len(key) != 2 or not _valid_tag_name(key[0], key[1]):
             raise Error("Invalid alignment tag name")
         ref entries = self._store[].entries
-        for i in range(len(entries)):
+        for i in range(self._start, self._end):
             ref h = entries[i].header
             if h[0] == key[0] and h[1] == key[1]:
                 return DecodedTag(self._store, i)
@@ -255,9 +282,10 @@ struct _DecodedTagIter[o: ImmOrigin](Iterator, TagIterator):
     comptime Element = DecodedTag[Self.o]
     var store: Pointer[_TagStore, Self.o]
     var index: Int
+    var end: Int
 
     def __next__(mut self) raises StopIteration -> Self.Element:
-        if self.index >= len(self.store[].entries):
+        if self.index >= self.end:
             raise StopIteration()
         self.index += 1
         return Self.Element(self.store, self.index - 1)

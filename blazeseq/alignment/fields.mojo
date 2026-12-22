@@ -241,13 +241,18 @@ struct AlignmentSequence[o: ImmOrigin, encoding: Int](
             dst.clear()
             dst.extend(self._bytes)
             return
-        dst.resize(self._size, 0)
+        self._write_packed(dst, 0)
+
+    def _write_packed(self, mut dst: List[Byte], start: Int):
+        dst.resize(start + self._size, 0)
         ref pairs = global_constant[_PAIRS]()
         for i in range(self._size // 2):
             # Two output lanes fit because only complete pairs enter the loop.
-            dst.unsafe_ptr().unsafe_store(2 * i, pairs[Int(self._bytes[i])])
+            dst.unsafe_ptr().unsafe_store(
+                start + 2 * i, pairs[Int(self._bytes[i])]
+            )
         if self._size & 1:
-            dst[self._size - 1] = self._byte_at(self._size - 1)
+            dst[start + self._size - 1] = self._byte_at(self._size - 1)
 
     def write_to[w: Writer](self, mut writer: w):
         """Write bases as ASCII text."""

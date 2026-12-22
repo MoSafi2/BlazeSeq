@@ -506,7 +506,7 @@ def _mapq(value: Byte) -> Optional[Byte]:
 
 
 trait _AlignmentScalars(Alignment):
-    def _core(ref[_] self) -> ref[self] _Core:
+    def _core(self) -> _Core:
         ...
 
     def flags(self) -> AlignmentFlags:

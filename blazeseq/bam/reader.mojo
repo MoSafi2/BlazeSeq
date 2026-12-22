@@ -22,6 +22,7 @@ from blazeseq.errors import ParseError, _report_diagnostic
 from blazeseq.bam.decode import _BamBounds
 from blazeseq.sam.scan import add_header_line
 from std.pathlib import Path
+from .batch import _Batches
 
 
 struct BamReader[R: Reader = BgzfReader[FileReader]](
@@ -55,6 +56,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
     var _number: Int
     var _failed: Bool
     var _first: VirtualOffset
+    var _batch_workers: Int
 
     def __init__[
         S: Reader
@@ -92,11 +94,16 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         out self,
         *,
         var decoded: Self.R,
+        workers: Int = 1,
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
         max_header_bytes: Int = MAX_CAPACITY,
     ) raises:
-        """Read already decompressed BAM bytes, including the BAM header."""
+        """Read inflated BAM including its header.
+
+        workers controls decoded batch traversal for plain byte sources.
+        A BGZF source provides its own worker count.
+        """
         if (
             capacity <= 0
             or max_capacity < capacity
@@ -104,6 +111,12 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             or max_header_bytes < 12
         ):
             raise Error("Invalid BAM capacity")
+        if workers < 1 or workers > 64:
+            raise Error("Expected 1 to 64 batch workers")
+        comptime if conforms_to(Self.R, _BgzfSource):
+            self._batch_workers = decoded.workers()
+        else:
+            self._batch_workers = workers
         self._buffer = BufferedReader(decoded^, capacity)
         self._header = AlignmentHeader()
         self._header._sam = False
@@ -341,6 +354,19 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             return False
         record.replace(row)
         return True
+
+    def batches[
+        decoded: Bool = False
+    ](var self, *, max_records: Int = 4096) raises -> _Batches[Self.R, decoded]:
+        """Consume this reader for ordered, retainable batches.
+
+        Use reader^.batches() for encoded views or
+        reader^.batches[decoded=True]() for fully decoded rows.
+        max_records is a positive upper bound. Batches may be shorter.
+        A count of N workers includes the caller and N-1 pool threads.
+        Retain whole batches by moving them. Each row borrows its batch.
+        """
+        return _Batches[Self.R, decoded](self^, max_records)
 
     def views(mut self) -> _Views[Self.R, origin_of(self)]:
         """Iterate borrowed alignments. Report a parse error and stop."""

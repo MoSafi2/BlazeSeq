@@ -75,7 +75,7 @@ struct VirtualOffset(Equatable, ImplicitlyCopyable):
 
 
 struct _Slot(Movable):
-    # A worker has exclusive access to this member until parallelize returns.
+    # One worker owns the slot until it publishes completion.
     var decoder: _Decoder
     var data: List[Byte]
     var output: List[Byte]
@@ -101,6 +101,12 @@ struct _Slot(Movable):
 trait _BgzfSource(Reader, Tellable):
     """A refill publishes bytes from one member, allowing read-ahead correction.
     """
+
+    def _batch_member(mut self, mut slot: _Slot) raises -> Tuple[Int, Int]:
+        ...
+
+    def _batch_prefetch(self) -> Bool:
+        ...
 
     def _tell(self, unread: Int) -> VirtualOffset:
         ...
@@ -274,6 +280,50 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
         self._pos = 0
         self._end = n
         self._last_empty = n == 0
+
+    def _batch_prefetch(self) -> Bool:
+        from .readers import FileReader, MemoryReader
+
+        return Self.R == FileReader or Self.R == MemoryReader
+
+    def _batch_member(mut self, mut slot: _Slot) raises -> Tuple[Int, Int]:
+        """Hand off an ordered member to a consuming traversal.
+
+        Return compressed position and 0 (EOF), 1 (already verified or
+        failed during header read-ahead), or 2 (needs inflation).
+        """
+        slot.error = String()
+        if self._failed:
+            raise Error("BGZF reader stopped after an earlier failure")
+        if self._pos < self._end:
+            slot.size = self._end - self._pos
+            slot.output.clear()
+            slot.output.extend(Span(self._out)[self._pos : self._end])
+            self._pos = self._end
+            return self._block, 1
+        var offset = self._next_block
+        if self._cursor < self._count:
+            ref old = self._slots[self._cursor]
+            self._next_block += len(old.data)
+            swap(old, slot)
+            self._cursor += 1
+            if self._cursor == self._count:
+                self._slots.clear()
+            return offset, 1
+        if not len(self._input) and not self._input.is_eof():
+            _ = self._input.compact_and_fill()
+        if not len(self._input):
+            return offset, 0
+        try:
+            var (size, n) = self._frame()
+            slot.data.clear()
+            slot.data.extend(self._input.take(size))
+            slot.size = n
+            slot.output.resize(_LIMIT + 1, 0)
+            self._next_block += size
+            return offset, 2
+        except e:
+            raise Error("BGZF at compressed byte ", offset, ": ", e)
 
     def _batch(mut self) raises:
         self._cursor = 0

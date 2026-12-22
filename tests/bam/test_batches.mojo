@@ -1,0 +1,312 @@
+"""Consuming batch traversal, lifetime, validation timing and retention."""
+
+from std.testing import TestSuite, assert_equal, assert_raises, assert_true
+from blazeseq import (
+    Alignment,
+    AlignmentBatch,
+    BamReader,
+    BgzfBackend,
+    DecodedAlignment,
+    DecodedBatch,
+    MemoryReader,
+)
+from test_boundaries import body, frame, header, member, put
+
+comptime ROOT = "tests/test_data/alignment/"
+
+
+def _input(n: Int) -> List[Byte]:
+    var data = header()
+    for i in range(n):
+        var row = body()
+        row[32] = Byte(65 + i)
+        row[16] = 1
+        row.extend([16, Byte(i)])
+        row.extend([90, 90, 90, Byte(97 + i), 0, 88, 89, 66, 115])
+        put(row, 1)
+        put(row, 10 + i, 2)
+        data.extend(frame(row))
+    return data^
+
+
+def _saved() raises -> AlignmentBatch:
+    var r = BamReader(decoded=MemoryReader(_input(5)))
+    var s = r^.batches(max_records=2)
+    var pending = s.next_batch()
+    var first = pending.take()
+    assert_equal(len(first), 2)
+    for batch in s:
+        assert_equal(String(batch[0].qname()), "C")
+        break
+    for batch in s:
+        assert_equal(len(batch), 1)
+        assert_equal(String(batch[0].qname()), "E")
+    assert_true(not s.next_batch())
+    return first^
+
+
+def test_encoded_retention() raises:
+    var saved = _saved()
+    var record = saved[1].to_record()
+    assert_equal(String(record.qname()), "B")
+    with assert_raises():
+        _ = saved[-1]
+    with assert_raises():
+        _ = saved[2]
+
+
+def _check[A: Alignment](ref row: A, i: Int) raises:
+    assert_equal(String(row.qname()), String(chr(65 + i)))
+    var count = 0
+    for _ in row.tags():
+        count += 1
+    assert_equal(count, 2)
+    assert_equal(String(row.tag("ZZ").value().as_string()), String(chr(97 + i)))
+    var values = List[Int16]()
+    row.tag("XY").value().decode_array_into[DType.int16](values)
+    assert_equal(values[0], Int16(10 + i))
+    assert_equal(row.quality()[0], Byte(i))
+    assert_equal(String(row.sequence()), "A")
+
+
+def _decoded() raises -> DecodedBatch:
+    var s = BamReader(decoded=MemoryReader(_input(6))).batches[decoded=True](
+        max_records=3
+    )
+    var pending = s.next_batch()
+    var first = pending.take()
+    var other = s.next_batch()
+    var last = other.take()
+    _check(last[0], 3)
+    assert_true(not s.next_batch())
+    return first^
+
+
+def test_pooled_offsets_and_extraction() raises:
+    var saved = _decoded()
+    var owner = DecodedAlignment(saved[1])
+    _check(owner, 1)
+    var i = 0
+    for row in saved:
+        _check(row, i)
+        owner.replace(row)
+        _check(owner, i)
+        i += 1
+    assert_equal(i, 3)
+    with assert_raises():
+        _ = saved[3]
+
+
+def test_short_windows() raises:
+    for size in [1, 3, 4, 43, 64, 127, 256, 4096]:
+        var data = _input(10)
+        var r = BamReader(MemoryReader(member(data)), capacity=size, workers=2)
+        var s = r^.batches(max_records=3)
+        var n = 0
+        for batch in s:
+            assert_true(0 < len(batch) <= 3)
+            for row in batch:
+                _check(row, n)
+                n += 1
+        assert_equal(n, 10)
+        assert_true(s.missing_eof_marker())
+
+
+def test_error_order() raises:
+    var data = _input(2)
+    var bad = body()
+    bad.append(65)
+    data.extend(frame(bad))
+    var s = BamReader(decoded=MemoryReader(data.copy())).batches[decoded=True]()
+    assert_equal(len(s.next_batch().value()), 2)
+    with assert_raises():
+        _ = s.next_batch()
+    assert_true(not s.next_batch())
+    var encoded = BamReader(decoded=MemoryReader(data^)).batches()
+    assert_equal(len(encoded.next_batch().value()), 3)
+    assert_true(not encoded.next_batch())
+    var broken = _input(2)
+    put(broken, 2)
+    var t = BamReader(decoded=MemoryReader(broken^)).batches()
+    assert_equal(len(t.next_batch().value()), 2)
+    with assert_raises():
+        _ = t.next_batch()
+
+
+def test_consuming_reader() raises:
+    var r = BamReader(ROOT + "reads.bam")
+    _ = r.next_view()
+    var s = r^.batches[decoded=True](max_records=1)
+    assert_equal(s.header().reference_count(), 2)
+    assert_equal(String(s.next_batch().value()[0].qname()), "missing")
+    assert_equal(String(s.next_batch().value()[0].qname()), "placed")
+    assert_true(not s.next_batch())
+    assert_true(not s.missing_eof_marker())
+    with assert_raises():
+        _ = BamReader(ROOT + "reads.bam").batches(max_records=0)
+    var count = 0
+    for b in BamReader(ROOT + "long.bam", capacity=1).batches[decoded=True]():
+        for row in b:
+            assert_equal(len(row.cigar()), 65536)
+            assert_true(not row.tag("CG"))
+            count += 1
+    assert_equal(count, 1)
+
+
+def test_extracted_pair() raises:
+    from test_decoded import check_pair
+
+    var s = BamReader(ROOT + "reads.bam").batches[decoded=True]()
+    var saved = s.next_batch()
+    var record = DecodedAlignment(saved.value()[0])
+    _ = s.next_batch()
+    check_pair(record)
+
+
+def _members(n: Int, corrupt: Bool = False, bad: Int = -1) -> List[Byte]:
+    var data = member(header())
+    for i in range(n):
+        var row = body()
+        row[32] = Byte(65 + i % 26)
+        if i == bad:
+            row.append(65)
+        var chunk = member(frame(row))
+        if corrupt and i == n - 1:
+            chunk[len(chunk) - 8] ^= 1
+        data.extend(chunk^)
+    data.extend(member(List[Byte]()))
+    return data^
+
+
+def test_parallel_order_and_retention() raises:
+    for workers in [1, 2, 4, 8]:
+        for backend in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
+            var s = BamReader(
+                MemoryReader(_members(200)), backend=backend, workers=workers
+            ).batches[decoded=True](max_records=13)
+            var seen = 0
+            var saved = List[DecodedBatch]()
+            while case .some(var batch) = s.next_batch():
+                assert_true(0 < len(batch) <= 13)
+                var j = 0
+                for row in batch:
+                    assert_equal(
+                        String(row.qname()), String(chr(65 + seen % 26))
+                    )
+                    assert_equal(String(batch[j].qname()), String(row.qname()))
+                    seen += 1
+                    j += 1
+                saved.append(batch^)
+            assert_equal(seen, 200)
+            assert_equal(String(saved[0][0].qname()), "A")
+            assert_true(not s.missing_eof_marker())
+
+
+def test_parallel_splits_and_empty_members() raises:
+    var raw = _input(10)
+    for width in [1, 2, 3, 7, 30, 51, 67]:
+        var data = List[Byte]()
+        for i in range(0, len(raw), width):
+            data.extend(member(List(Span(raw)[i : min(len(raw), i + width)])))
+            data.extend(member(List[Byte]()))
+        var s = BamReader(MemoryReader(data^), workers=3, capacity=2).batches[
+            decoded=True
+        ]()
+        var n = 0
+        while case .some(var b) = s.next_batch():
+            for row in b:
+                _check(row, n)
+                n += 1
+        assert_equal(n, 10)
+        assert_true(not s.missing_eof_marker())
+
+
+def test_parallel_failure_order() raises:
+    for bad in [-1, 0, 45, 98]:
+        var s = BamReader(
+            MemoryReader(_members(100, True, bad)), workers=4
+        ).batches[decoded=True]()
+        var n = 0
+        var failed = False
+        try:
+            while case .some(var batch) = s.next_batch():
+                n += len(batch)
+        except e:
+            failed = True
+            assert_equal(e.record_number, n + 1)
+            assert_equal(e.file_position, Int64(12 + n * 38))
+        assert_true(failed)
+        assert_equal(n, 99 if bad < 0 else bad)
+        assert_true(not s.next_batch())
+        assert_true(not s.missing_eof_marker())
+
+
+def test_cancel_after_break() raises:
+    var data = _members(100, True)
+    for _ in range(16):
+        var s = BamReader(MemoryReader(data.copy()), workers=4).batches[
+            decoded=True
+        ](max_records=1)
+        for batch in s:
+            assert_equal(String(batch[0].qname()), "A")
+            break
+        var resumed = s^
+        var next = resumed.next_batch()
+        assert_equal(String(next.value()[0].qname()), "B")
+    for batch in BamReader(MemoryReader(data^), workers=4).batches():
+        assert_equal(String(batch[0].qname()), "A")
+        break
+
+
+def test_parallel_raw() raises:
+    var s = BamReader(
+        decoded=MemoryReader(_input(23)), workers=4, capacity=1
+    ).batches[decoded=True](max_records=2)
+    var n = 0
+    while case .some(var b) = s.next_batch():
+        assert_true(0 < len(b) <= 2)
+        for row in b:
+            _check(row, n)
+            n += 1
+    assert_equal(n, 23)
+    with assert_raises():
+        _ = BamReader(decoded=MemoryReader(header()), workers=65)
+
+
+def test_large_initial_buffer_and_truncation() raises:
+    # The first pre-inflated read contains multiple internal windows.
+    var raw = header()
+    var record = frame(body())
+    for _ in range(9000):
+        raw.extend(Span(record))
+    raw.append(42)
+    var s = BamReader(
+        decoded=MemoryReader(raw^), capacity=512 * 1024, workers=4
+    ).batches[decoded=True]()
+    var count = 0
+    var failed = False
+    try:
+        while case .some(var batch) = s.next_batch():
+            count += len(batch)
+    except e:
+        failed = True
+        assert_equal(e.record_number, 9001)
+        assert_equal(e.file_position, Int64(12 + 38 * 9000))
+    assert_true(failed)
+    assert_equal(count, 9000)
+
+
+def test_batches_after_seek() raises:
+    var r = BamReader(ROOT + "reads.bam", workers=4, capacity=4)
+    _ = r.next_view()
+    var pos = r.tell()
+    _ = r.next_view()
+    r.seek(pos)
+    var s = r^.batches(max_records=1)
+    assert_equal(String(s.next_batch().value()[0].qname()), "missing")
+    assert_equal(String(s.next_batch().value()[0].qname()), "placed")
+    assert_true(not s.next_batch())
+
+
+def main() raises:
+    TestSuite.discover_tests[__functions_in_module()]().run()

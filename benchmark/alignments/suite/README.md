@@ -1,5 +1,7 @@
 # SAM and BAM reader suite
 
+See [consuming BAM batch benchmarks](batches.md) for the shared worker pool, raw BAM controls and reproduction commands.
+
 Run from the BlazeSeq repository root on Linux. Use Python 3.11+, Pixi,
 a C/C++17 toolchain, Rust with Cargo (tested with 1.95), make, curl,
 tar, bzip2 and development libraries for zlib, bzip2, xz and libdeflate.
