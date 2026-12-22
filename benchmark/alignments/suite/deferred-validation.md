@@ -1,25 +1,28 @@
 # SAM and BAM validation on encoded reads
 
-`AlignmentView` borrows the encoded row. `AlignmentRecord` owns the same
-representation. Both defer auxiliary checks until typed access, following
-the distinction between noodles `Record` and `RecordBuf`. BlazeSeq keeps
-the checks needed by its infallible accessors and coordinate operations.
+`AlignmentView` borrows the row. `AlignmentRecord` owns its bytes and any
+referenced BAM names. Both check packed BAM field boundaries on read,
+following the noodles `Record` approach. `DecodedAlignment` validates
+every field before replacing the previous record.
+
+[Post-inflation measurements](bam-after-inflation.md) · [Validation probes](deferred-validation.csv)
 
 | Operation | Checks and failure behavior |
 |---|---|
-| `next_view()`, `next_record()`, `read_into(AlignmentRecord)` | Check required fields. An unused malformed tag can pass through. The same applies to indexed queries and encoded iteration. |
-| `row.to_record()`, `AlignmentRecord.replace(row)`, implicit borrow | Preserve the tag state. Copying an encoded row never forces a tag walk. |
-| `row.raw_tags()` | Return the bounded byte span. Its contents can be malformed. |
-| `row.validate()` | Finish deferred structural checks without materializing fields. |
-| `row.tags()`, `row.tag("NM")` | Check the entire section before publishing a typed collection or a single field. Even a bad suffix after NM raises. |
-| `DecodedAlignment(row)`, `decoded.replace(row)` | Check tags before writing. A failed replacement leaves every old field intact. |
-| `read_into(DecodedAlignment)`, `next_decoded()` | Check the complete record in the reader, then materialize without a second validation pass. |
+| `BamReader.next_view()`, `next_record()`, `read_into(AlignmentRecord)` | Check the 32-byte core, nonnegative sequence length and space through QUAL. Header and BGZF checks still apply. |
+| `row.to_record()`, `AlignmentRecord.replace(row)`, implicit borrow | Preserve deferred checks. Out-of-range reference IDs survive copying and raise on access. |
+| `flags()`, `mapping_quality()`, `template_length()`, `sequence()`, `sequence_length()`, `raw_tags()` | Read bounded data without scanning names, operations, scores or tags. Raw auxiliary bytes can be malformed. |
+| `qname()`, reference and mate names, IDs and positions | Check the requested field. A borrowed BAM numeric ID lookup needs only the dictionary length. |
+| `cigar()`, coordinate operations | Resolve a matching CG placeholder, check opcodes and compare the query span with stored SEQ. Projections, region overlap, index construction and pileup check the fields they use. |
+| `quality()`, `phred(i)` | Check the score range or the entire missing-value run. Pileup checks scores once per active row. |
+| `tags()`, `tag("NM")` | Check the entire tag section. A malformed suffix after NM raises. |
+| `row.validate()` | Finish deferred checks without materializing fields. |
+| `DecodedAlignment(row)`, `decoded.replace(row)`, `next_decoded()`, `read_into(DecodedAlignment)` | Validate before writing. Failure preserves the previous destination. |
 
 Reader failures raise `ParseError` with record and position context and
 stop normal advancement. A deferred failure raises at the accessor or
-conversion and leaves the reader usable. Generic
-`Alignment.tags()` can now raise. Concrete `DecodedAlignment.tags()`
-continues to borrow the materialized fields without throwing.
+conversion and leaves the reader usable. Generic `Alignment` functions
+that use fallible fields must handle errors or declare `raises`.
 
 ## Filtering before access
 
@@ -36,22 +39,20 @@ def main() raises:
             print(row.qname(), nm.as_int())
 ```
 
-Use the same `tags` for several `get` calls. Deferred rows are immutable.
-Repeated calls to `row.tag(...)`, `row.tags()` or `row.validate()` repeat
-the check. The checked collection borrows the original bytes. Its lookups
-remain linear. The encoding and validation state share the old encoding
-byte. On this build the view remains 208 bytes and the owner 200 bytes.
+Save the returned `tags()`, `quality()` or `cigar()` for repeated use.
+Encoded rows are immutable. Repeated accessor calls repeat their checks.
+On x86-64 a borrowed BAM view holds four offsets and three spans, **80
+bytes** in total. The SAM view is 208 bytes. `AlignmentRecord` is 200
+bytes plus owned storage.
 
-## Which checks run early
+## Field boundaries
 
-- Both readers retain framing, header, layout, reference, coordinate,
-  QNAME, CIGAR, sequence and quality checks. BGZF integrity checks stay
-  in the decompressor. Index construction and pileup use these guarantees.
-- [BAM](../../../blazeseq/bam/decode.mojo) skips the ordinary auxiliary
-  section. A leading full-length soft clip triggers an eager walk. A
-  matching long-CIGAR placeholder must resolve before computing spans.
-  The validator uses a width table for scalar payloads and separate
-  bounded handling for strings and arrays.
+- [BAM](../../../blazeseq/bam/decode.mojo) reads `l_read_name`,
+  `n_cigar_op` and `l_seq` from the core. The first auxiliary byte is at
+  `32 + l_read_name + 4 * n_cigar_op + ceil(l_seq / 2) + l_seq`.
+  Only a two-operation `l_seq S`, `m N` placeholder can trigger auxiliary
+  traversal during CIGAR access. Encoded tags retain CG. Decoded tags
+  omit a consumed CG.
 - [SAM](../../../blazeseq/sam/scan.mojo) checks field shape, printable
   bytes, type, character values, hex parity, array values and possible
   integer overflow. SIMD checks ASCII while finding separators. Key
@@ -70,12 +71,20 @@ native read, field access and direct `RecordBuf` decoding.
 
 | Input | Cases | Either peer rejects on read | BlazeSeq encoded rejects | Deferred failures | Typed or decoded rejects |
 |---|---:|---:|---:|---:|---:|
-| BAM | 44 | 9 | 24 | 15 | 39 |
+| BAM | 44 | 9 | 5 | 34 | 39 |
 | SAM | 36 | 20 | 28 | 7 | 35 |
 
-The runner checks each case individually. Both encoded paths rejected
-every native peer rejection. `view.tags()`, `record.validate()`
-and full decoding agreed and caught every peer access or decode rejection.
+BlazeSeq rejected all four BAM inputs rejected by noodles on native read
+and one additional input with an extra byte in the DEFLATE payload.
+HTSlib rejected five cases that both encoded readers returned. Three use
+invalid reference IDs, one mismatches CIGAR and SEQ, and one truncates
+the tag section after a CIGAR placeholder. BlazeSeq rejects them on field
+access, explicit validation and full decode.
+
+The BAM access probe requests names, IDs, positions, CIGAR, quality and
+tags. The SAM access probe requests tags after the ordinary field scan.
+On both formats, these probes, `record.validate()` and decoded reads
+agreed on all cases and caught every rejection by either peer.
 The probes include controls. Warnings count as returned rows. The
 selected cases cannot establish universal equivalence or error rates.
 BAM control bytes in a Z value and a zero-length CIGAR operation remain

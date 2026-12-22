@@ -1,5 +1,6 @@
 """Shared alignment operations and storage. Positions are zero based."""
 
+from blazeseq.bam.decode import _BamBounds, _check_id, _check_position
 from .projection import AlignedPair, _Blocks, _Coordinates, _Pairs, _Run, _Runs
 from .reader import _QueryRow
 from .decoded import DecodedAlignment
@@ -146,19 +147,19 @@ trait Alignment:
     comptime Tags[borrow: ImmOrigin]: TagCollection
     """Auxiliary fields in record order."""
 
-    def qname[borrow: ImmOrigin](ref[borrow] self) -> Self.Name[borrow]:
+    def qname[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Name[borrow]:
         """Borrow the query name."""
         ...
 
     def reference_name[
         borrow: ImmOrigin
-    ](ref[borrow] self) -> Self.ReferenceName[borrow]:
+    ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
         """Borrow the resolved reference name."""
         ...
 
     def mate_reference_name[
         borrow: ImmOrigin
-    ](ref[borrow] self) -> Self.ReferenceName[borrow]:
+    ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
         """Borrow the resolved mate reference name."""
         ...
 
@@ -267,11 +268,13 @@ trait Alignment:
         """Borrow bases in stored orientation, indexed as ASCII bytes."""
         ...
 
-    def quality[borrow: ImmOrigin](ref[borrow] self) -> Self.Quality[borrow]:
+    def quality[
+        borrow: ImmOrigin
+    ](ref[borrow] self) raises -> Self.Quality[borrow]:
         """Borrow numeric Phred scores, empty when missing."""
         ...
 
-    def cigar[borrow: ImmOrigin](ref[borrow] self) -> Self.Cigar[borrow]:
+    def cigar[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Cigar[borrow]:
         """Borrow the logical CIGAR for typed iteration and formatting."""
         ...
 
@@ -279,7 +282,7 @@ trait Alignment:
         """Read a numeric Phred score by zero-based index."""
         return self.quality()[index]
 
-    def query_length(self) -> Int:
+    def query_length(self) raises -> Int:
         """Return query bases consumed by the CIGAR, zero when missing.
 
         Returns:
@@ -287,7 +290,7 @@ trait Alignment:
         """
         return self.cigar().query_length()
 
-    def reference_span(self) -> Int:
+    def reference_span(self) raises -> Int:
         """Return reference bases consumed by the CIGAR, zero when missing.
 
         Returns:
@@ -297,29 +300,29 @@ trait Alignment:
 
     def _runs[
         borrow: ImmOrigin
-    ](ref[borrow] self) -> _Runs[Self.Cigar[borrow].Iter]:
+    ](ref[borrow] self) raises -> _Runs[Self.Cigar[borrow].Iter]:
         var start = (
             -1 if self.flags().is_unmapped() else self.position().or_else(-1)
         )
         return _Runs(self.cigar().__iter__(), _Coordinates(0, start))
 
-    def project_reference(self, position: Int) -> Optional[AlignedPair]:
+    def project_reference(self, position: Int) raises -> Optional[AlignedPair]:
         """Resolve a reference base, preserving deletions and reference skips.
         """
         return self._runs().project(position, from_query=False)
 
-    def project_query(self, position: Int) -> Optional[AlignedPair]:
+    def project_query(self, position: Int) raises -> Optional[AlignedPair]:
         """Resolve a stored query offset, preserving insertions and soft clips.
         """
         return self._runs().project(position, from_query=True)
 
-    def query_position(self, reference: Int) -> Optional[Int]:
+    def query_position(self, reference: Int) raises -> Optional[Int]:
         """Return the paired query offset or None outside aligned bases."""
         if case .some(pair) = self.project_reference(reference):
             return pair.query
         return None
 
-    def reference_position(self, query: Int) -> Optional[Int]:
+    def reference_position(self, query: Int) raises -> Optional[Int]:
         """Return the paired reference position or None outside aligned bases.
         """
         if case .some(pair) = self.project_query(query):
@@ -328,13 +331,13 @@ trait Alignment:
 
     def aligned_blocks[
         borrow: ImmOrigin
-    ](ref[borrow] self) -> _Blocks[Self.Cigar[borrow].Iter]:
+    ](ref[borrow] self) raises -> _Blocks[Self.Cigar[borrow].Iter]:
         """Visit each M, = or X run in stored order, preserving boundaries."""
         return _Blocks(self._runs())
 
     def aligned_pairs[
         borrow: ImmOrigin
-    ](ref[borrow] self, *, include_gaps: Bool = False) -> _Pairs[
+    ](ref[borrow] self, *, include_gaps: Bool = False) raises -> _Pairs[
         Self.Cigar[borrow].Iter
     ]:
         """Visit paired bases lazily. Include I, S, D and N when requested."""
@@ -345,7 +348,7 @@ trait Alignment:
             0,
         )
 
-    def alignment_end(self) -> Optional[Int]:
+    def alignment_end(self) raises -> Optional[Int]:
         """Return the zero-based exclusive end for a mapped, positioned CIGAR.
 
         Returns:
@@ -354,11 +357,14 @@ trait Alignment:
         """
         guard case .some(start) = self.position() else:
             return None
-        if self.flags().is_unmapped() or not len(self.cigar()):
+        if self.flags().is_unmapped():
             return None
-        return start + self.reference_span()
+        var cigar = self.cigar()
+        if not len(cigar):
+            return None
+        return start + cigar.reference_span()
 
-    def overlap_end(self) -> Optional[Int]:
+    def overlap_end(self) raises -> Optional[Int]:
         """Return the exclusive end for overlap tests, using at least one base.
 
         Returns:
@@ -374,15 +380,15 @@ trait Alignment:
         """Return the complete SAM flag mask."""
         ...
 
-    def reference_id(self) -> Optional[Int]:
+    def reference_id(self) raises -> Optional[Int]:
         """Return the zero-based dictionary index if available."""
         ...
 
-    def mate_reference_id(self) -> Optional[Int]:
+    def mate_reference_id(self) raises -> Optional[Int]:
         """Return the zero-based mate dictionary index if available."""
         ...
 
-    def position(self) -> Optional[Int]:
+    def position(self) raises -> Optional[Int]:
         """Return the zero-based alignment start if available."""
         ...
 
@@ -390,7 +396,7 @@ trait Alignment:
         """Return MAPQ, treating 255 as unavailable."""
         ...
 
-    def mate_position(self) -> Optional[Int]:
+    def mate_position(self) raises -> Optional[Int]:
         """Return the zero-based mate start if available."""
         ...
 
@@ -416,8 +422,8 @@ struct _Slice(ImplicitlyCopyable):
 
 
 enum _Storage(Equatable, TrivialRegisterPassable):
-    # Share the previous encoding byte. An encoded copy retains the same
-    # validation state, even when it outlives its reader and dictionary.
+    # A retained row preserves its encoding and validation state. Pending
+    # BAM uses physical field ranges until a logical field is requested.
     case sam
     case bam
     case sam_pending
@@ -426,14 +432,10 @@ enum _Storage(Equatable, TrivialRegisterPassable):
     def packed(self) -> Bool:
         return self == .bam or self == .bam_pending
 
-    def validate(self, data: Span[Byte, _]) raises:
-        if self == .bam_pending or self == .sam_pending:
-            _validate_tags(data, self == .bam_pending)
-
 
 @fieldwise_init
 struct _Core(ImplicitlyCopyable):
-    # Both parsers check signed coordinates and TLEN before narrowing.
+    # BAM stores signed 32-bit coordinates. SAM checks them before narrowing.
     # Dictionary indices stay machine-sized for headerless and text SAM.
     var ref_id: Int
     var mate_id: Int
@@ -544,33 +546,51 @@ trait _AlignmentScalars(Alignment):
         return Int(self._core().tlen)
 
 
-trait _EncodedAlignment(_AlignmentScalars):
-    """Read scalar fields from the validated record layout."""
+trait _EncodedAlignment(Alignment):
+    """Encoded rows check each fallible field on access."""
 
-    def _metadata(ref[_] self) -> ref[self] _Layout:
+    def _core(self) -> _Core:
         ...
 
-    def _core(ref[_] self) -> ref[self] _Core:
-        return self._metadata().core
-
-    def _cigar_stats(self) -> _CigarStats:
-        return self._metadata().stats
-
-    def _uses_cg(self) -> Bool:
-        # Only expanded BAM CIGARs point inside the auxiliary payload.
-        ref layout = self._metadata()
-        return (
-            layout.core.storage.packed()
-            and layout.cigar.start > layout.tags.start
-        )
-
-    def sequence_length(self) -> Int:
-        """Count stored bases, returning zero for missing sequence."""
-        return self._metadata().length
+    def _id(self, mate: Bool) raises -> Int:
+        ...
 
     def is_bam(self) -> Bool:
         """Return whether the backing record uses BAM encoding."""
-        return self._metadata().core.storage.packed()
+        ...
+
+    def flags(self) -> AlignmentFlags:
+        return self._core().flags
+
+    def reference_id(self) raises -> Optional[Int]:
+        return _position(self._id(False))
+
+    def mate_reference_id(self) raises -> Optional[Int]:
+        return _position(self._id(True))
+
+    def position(self) raises -> Optional[Int]:
+        var pos = Int(self._core().pos)
+        _check_position(pos)
+        return _position(pos)
+
+    def mate_position(self) raises -> Optional[Int]:
+        var pos = Int(self._core().mate_pos)
+        _check_position(pos)
+        return _position(pos)
+
+    def mapping_quality(self) -> Optional[Byte]:
+        return _mapq(self._core().mapq)
+
+    def template_length(self) -> Int:
+        return Int(self._core().tlen)
+
+
+@fieldwise_init
+struct _Packed[h: ImmOrigin](ImplicitlyCopyable):
+    """Borrow the BAM dictionary until a reference is actually requested."""
+
+    var bounds: _BamBounds
+    var locations: Span[_Slice, Self.h]
 
 
 @fieldwise_init
@@ -579,6 +599,8 @@ struct AlignmentView[o: ImmOrigin, h: ImmOrigin = o, encoding: Int = SAM](
 ):
     """Immutable borrowed alignment. Retain it with to_record() before advancing.
 
+    BAM fields are checked on access. Reuse a returned CIGAR, quality or
+    tag collection for repeated access. Use validate() to check all fields.
     Missing fields use empty spans. Use phred() for a numeric score.
     """
 
@@ -597,8 +619,9 @@ struct AlignmentView[o: ImmOrigin, h: ImmOrigin = o, encoding: Int = SAM](
     comptime Cigar[borrow: ImmOrigin] = AlignmentCigar[Self.o]
     """Borrowed CIGAR type."""
 
+    comptime _LayoutType = _Packed[Self.h] if Self.encoding == BAM else _Layout
     var _data: Span[Byte, Self.o]
-    var _layout: _Layout
+    var _layout: Self._LayoutType
     var _references: Span[Byte, Self.h]
 
     @implicit
@@ -613,44 +636,168 @@ struct AlignmentView[o: ImmOrigin, h: ImmOrigin = o, encoding: Int = SAM](
         """Borrow an encoded owner without copying its bytes."""
         self = record.view()
 
-    def _metadata(ref[_] self) -> ref[self] _Layout:
-        return self._layout
+    @inline(.always)
+    def _core(self) -> _Core:
+        comptime if Self.encoding == BAM:
+            return self._layout.bounds.core(self._data)
+        else:
+            return self._layout.core
 
-    def qname[borrow: ImmOrigin](ref[borrow] self) -> StringSpan[origin=Self.o]:
-        """Borrow the query name, empty for an unavailable name."""
-        return self._layout.name.text(self._data)
+    def _id(self, mate: Bool) raises -> Int:
+        var id = self._core().mate_id if mate else self._core().ref_id
+        comptime if Self.encoding == BAM:
+            # Numeric access needs only the dictionary length.
+            if id < -1 or id >= len(self._layout.locations):
+                raise Error("Invalid BAM reference ID")
+        else:
+            if self._layout.core.storage == .bam_pending:
+                _check_id(id, self._ref_slice(mate))
+        return id
+
+    @inline(.always)
+    def _ref_slice(self, mate: Bool) -> _Slice:
+        comptime if Self.encoding == BAM:
+            var id = self._core().mate_id if mate else self._core().ref_id
+            if id < 0 or id >= len(self._layout.locations):
+                return _Slice(0, 0)
+            return self._layout.locations[id]
+        else:
+            return self._layout.mate if mate else self._layout.reference
+
+    def is_bam(self) -> Bool:
+        comptime if Self.encoding == BAM:
+            return True
+        else:
+            return self._layout.core.storage.packed()
+
+    def _bounds(self) -> _BamBounds:
+        comptime if Self.encoding == BAM:
+            return self._layout.bounds
+        else:
+            # Owned, pending BAM keeps physical offsets, even for CG and
+            # missing QUAL. Checked layouts may contain logical offsets.
+            return _BamBounds(
+                self._layout.cigar.start,
+                self._layout.bases.start,
+                self._layout.scores.start,
+                self._layout.tags.start,
+            )
+
+    def _retained_layout(self) -> _Layout:
+        comptime if Self.encoding == BAM:
+            var b = self._bounds()
+            return _Layout(
+                _Slice(32, b.cigar),
+                self._ref_slice(False),
+                _Slice(b.cigar, b.seq),
+                _CigarStats(0, 0, 0),
+                self._ref_slice(True),
+                _Slice(b.seq, b.qual),
+                _Slice(b.qual, b.aux),
+                _Slice(b.aux, len(self._data)),
+                b.aux - b.qual,
+                self._core(),
+            )
+        else:
+            return self._layout
+
+    @inline(.always)
+    def _checked_layout(self) raises -> _Layout:
+        comptime if Self.encoding != BAM:
+            if self._layout.core.storage != .bam_pending:
+                var layout = self._layout
+                if layout.core.storage == .sam_pending:
+                    _validate_tags(self.raw_tags(), False)
+                    layout.core.storage = .sam
+                return layout
+        return self._bounds().checked(
+            self._data,
+            self._core(),
+            self._ref_slice(False),
+            self._ref_slice(True),
+        )
+
+    def qname[
+        borrow: ImmOrigin
+    ](ref[borrow] self) raises -> StringSpan[origin=Self.o]:
+        """Borrow the checked query name, empty for an unavailable name."""
+        comptime if Self.encoding != BAM:
+            if self._layout.core.storage != .bam_pending:
+                return self._layout.name.text(self._data)
+        return self._bounds().name(self._data).text(self._data)
 
     def reference_name[
         borrow: ImmOrigin
-    ](ref[borrow] self) -> StringSpan[origin=Self.h]:
+    ](ref[borrow] self) raises -> StringSpan[origin=Self.h]:
         """Borrow the reference name, empty when absent."""
-        return self._layout.reference.text(self._references)
+        var name = self._ref_slice(False)
+        if self.is_bam():
+            _check_id(self._core().ref_id, name)
+        return name.text(self._references)
 
     def mate_reference_name[
         borrow: ImmOrigin
-    ](ref[borrow] self) -> StringSpan[origin=Self.h]:
+    ](ref[borrow] self) raises -> StringSpan[origin=Self.h]:
         """Borrow the mate reference name, resolving SAM equals notation."""
-        return self._layout.mate.text(self._references)
+        var name = self._ref_slice(True)
+        if self.is_bam():
+            _check_id(self._core().mate_id, name)
+        return name.text(self._references)
+
+    def sequence_length(self) -> Int:
+        comptime if Self.encoding == BAM:
+            return self._layout.bounds.aux - self._layout.bounds.qual
+        else:
+            return self._layout.length
 
     def sequence[
         borrow: ImmOrigin
     ](ref[borrow] self) -> AlignmentSequence[Self.o, Self.encoding]:
         """Borrow bases in stored orientation, indexed as ASCII bytes."""
-        return self._layout.sequence_view[Self.encoding](self._data)
+        comptime if Self.encoding == BAM:
+            var b = self._bounds()
+            return AlignmentSequence[Self.o, Self.encoding](
+                self._data[b.seq : b.qual], b.aux - b.qual, True
+            )
+        else:
+            return self._layout.sequence_view[Self.encoding](self._data)
 
     def quality[
         borrow: ImmOrigin
-    ](ref[borrow] self) -> AlignmentQuality[Self.o]:
-        """Borrow numeric Phred scores, empty when missing."""
-        return self._layout.quality_view(self._data)
+    ](ref[borrow] self) raises -> AlignmentQuality[Self.o]:
+        """Borrow checked numeric Phred scores, empty when missing."""
+        comptime if Self.encoding != BAM:
+            if self._layout.core.storage != .bam_pending:
+                return self._layout.quality_view(self._data)
+        var scores = self._bounds().scores(self._data)
+        return AlignmentQuality(scores.get(self._data), 0)
 
-    def cigar[borrow: ImmOrigin](ref[borrow] self) -> AlignmentCigar[Self.o]:
-        """Borrow the logical CIGAR for typed iteration and formatting."""
-        return self._layout.cigar_view(self._data)
+    def cigar[
+        borrow: ImmOrigin
+    ](ref[borrow] self) raises -> AlignmentCigar[Self.o]:
+        """Check and borrow the logical CIGAR, resolving CG when present."""
+        comptime if Self.encoding != BAM:
+            if self._layout.core.storage != .bam_pending:
+                return self._layout.cigar_view(self._data)
+        var b = self._bounds()
+        var cigar = b.logical_cigar[False](self._data)
+        return AlignmentCigar(
+            cigar.get(self._data), True, b.stats(self._data, cigar)
+        )
+
+    def _uses_cg(self) raises -> Bool:
+        comptime if Self.encoding != BAM:
+            if self._layout.core.storage != .bam_pending:
+                return (
+                    self.is_bam()
+                    and self._layout.cigar.start > self._layout.tags.start
+                )
+        var b = self._bounds()
+        return b.logical_cigar[False](self._data).start > b.aux
 
     def validate(self) raises:
         """Finish all deferred checks without copying or decoding the row."""
-        self._layout.core.storage.validate(self.raw_tags())
+        _ = self._checked_layout()
 
     def tags[
         borrow: ImmOrigin
@@ -659,31 +806,33 @@ struct AlignmentView[o: ImmOrigin, h: ImmOrigin = o, encoding: Int = SAM](
 
         Retain the returned collection for repeated lookups on a deferred row.
         """
-        self.validate()
-        return self._checked_tags()
-
-    def _checked_tags(self) -> AlignmentTags[Self.o]:
-        comptime if Self.encoding == OWNED:
-            return AlignmentTags(_checked=self.raw_tags(), packed=self.is_bam())
-        else:
-            return AlignmentTags(
-                _checked=self.raw_tags(), packed=Self.encoding == BAM
-            )
+        if self._core().storage == .bam_pending:
+            _ = self._bounds().logical_cigar[True](self._data)
+        elif self._core().storage == .sam_pending:
+            _validate_tags(self.raw_tags(), False)
+        return AlignmentTags(_checked=self.raw_tags(), packed=self.is_bam())
 
     def raw_tags(self) -> Span[Byte, Self.o]:
         """Native auxiliary bytes. This intentionally skips deferred checks."""
-        return self._layout.tags.get(self._data)
+        comptime if Self.encoding == BAM:
+            return self._data[self._layout.bounds.aux :]
+        else:
+            return self._layout.tags.get(self._data)
 
     def _store(self, mut record: AlignmentRecord):
         record.replace(self)
 
     def _store_checked(self, mut record: DecodedAlignment):
-        # Decoded reads check all tags before touching the destination.
+        comptime assert (
+            Self.encoding != BAM
+        ), "Decoded reads require a checked layout"
         debug_assert(
             self._layout.core.storage == .bam
             or self._layout.core.storage == .sam
         )
-        record._replace(self, self._checked_tags())
+        record._replace[Self.encoding](
+            self._data, self._references, self._layout
+        )
 
     def to_record(self) -> AlignmentRecord:
         """Copy this row and referenced names into an independent owner."""
@@ -751,7 +900,7 @@ struct AlignmentRecord(Movable, _EncodedAlignment):
         """Copy an encoded alignment, reusing this record's storage."""
         self._data.clear()
         self._data.extend(row._data)
-        var layout = row._layout
+        var layout = row._retained_layout()
         if layout.core.storage.packed():
             # The reader's header can disappear while this owner is retained.
             var same = layout._same_reference()
@@ -778,45 +927,55 @@ struct AlignmentRecord(Movable, _EncodedAlignment):
             Span(self._data),
         )
 
-    def _metadata(ref[_] self) -> ref[self] _Layout:
-        return self._layout
+    def _core(self) -> _Core:
+        return self._layout.core
 
-    def qname[borrow: ImmOrigin](ref[borrow] self) -> Self.Name[borrow]:
+    def _id(self, mate: Bool) raises -> Int:
+        return self.view()._id(mate)
+
+    def is_bam(self) -> Bool:
+        return self._layout.core.storage.packed()
+
+    def sequence_length(self) -> Int:
+        return self._layout.length
+
+    def qname[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Name[borrow]:
         """Borrow the query name, empty for an unavailable name."""
-        return self._layout.name.text(Span(self._data))
+        return self.view().qname()
 
     def reference_name[
         borrow: ImmOrigin
-    ](ref[borrow] self) -> Self.ReferenceName[borrow]:
+    ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
         """Borrow the reference name, empty when absent."""
-        return self._layout.reference.text(Span(self._data))
+        return self.view().reference_name()
 
     def mate_reference_name[
         borrow: ImmOrigin
-    ](ref[borrow] self) -> Self.ReferenceName[borrow]:
+    ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
         """Borrow the mate reference name, resolving SAM equals notation."""
-        return self._layout.mate.text(Span(self._data))
+        return self.view().mate_reference_name()
 
     def sequence[borrow: ImmOrigin](ref[borrow] self) -> Self.Sequence[borrow]:
         """Borrow bases in stored orientation, indexed as ASCII bytes."""
         return self._layout.sequence_view[OWNED](Span(self._data))
 
-    def quality[borrow: ImmOrigin](ref[borrow] self) -> Self.Quality[borrow]:
+    def quality[
+        borrow: ImmOrigin
+    ](ref[borrow] self) raises -> Self.Quality[borrow]:
         """Borrow numeric Phred scores, empty when missing."""
-        return self._layout.quality_view(Span(self._data))
+        return self.view().quality()
 
-    def cigar[borrow: ImmOrigin](ref[borrow] self) -> Self.Cigar[borrow]:
+    def cigar[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Cigar[borrow]:
         """Borrow the logical CIGAR for typed iteration and formatting."""
-        return self._layout.cigar_view(Span(self._data))
+        return self.view().cigar()
 
     def validate(self) raises:
         """Finish any deferred checks on the retained encoded bytes."""
-        self._layout.core.storage.validate(self.raw_tags())
+        self.view().validate()
 
     def tags[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Tags[borrow]:
         """Borrow checked tags. Reuse this collection for multiple lookups."""
-        self.validate()
-        return AlignmentTags(_checked=self.raw_tags(), packed=self.is_bam())
+        return self.view().tags()
 
     def raw_tags(self) -> Span[Byte, type_of(Span(self._data)).origin]:
         """Native auxiliary bytes. This intentionally skips deferred checks."""

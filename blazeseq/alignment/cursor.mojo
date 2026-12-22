@@ -12,7 +12,7 @@ from .decoded import DecodedAlignment
 trait _QuerySource(_IndexSource):
     def _next_view[
         decoded: Bool, o: MutOrigin
-    ](ref[o] self) raises ParseError -> Optional[Self._Row[o]]:
+    ](ref[o] self) raises ParseError -> Optional[Self._Row[o, decoded]]:
         ...
 
     def seek(mut self, position: VirtualOffset) raises:
@@ -88,13 +88,13 @@ struct _Query[
 
     def next_view(
         mut self,
-    ) raises ParseError -> Optional[Self.S._Row[Self.o]]:
+    ) raises ParseError -> Optional[Self.S._Row[Self.o, False]]:
         """Return the next matching borrowed alignment or propagate errors."""
         return self._next_view[False]()
 
     def _next_view[
         decoded: Bool
-    ](mut self) raises ParseError -> Optional[Self.S._Row[Self.o]]:
+    ](mut self) raises ParseError -> Optional[Self.S._Row[Self.o, decoded]]:
         while case .some(chunk) = self._plan._chunk(
             self._i, self._src[]._first_offset().packed
         ):
@@ -104,13 +104,17 @@ struct _Query[
                 except e:
                     raise ParseError(String(e), 1, 0, 0)
                 self._started = True
-            if self._src[].tell().packed >= chunk.end:
+            var offset = self._src[].tell().packed
+            if offset >= chunk.end:
                 self._started = False
                 self._i += 1
                 continue
             if case .some(row) = self._src[]._next_view[decoded]():
-                if self._plan._matches(row):
-                    return row
+                try:
+                    if self._plan._matches(row):
+                        return row
+                except e:
+                    raise ParseError(String(e, " at virtual offset ", offset))
             elif chunk.end == ~UInt64(0):
                 self._i += 1
             else:
@@ -144,7 +148,7 @@ struct _Query[
 
     def __next__(
         mut self,
-    ) raises StopIteration -> Self.S._Row[Self.o]:
+    ) raises StopIteration -> Self.S._Row[Self.o, False]:
         try:
             if case .some(row) = self.next_view():
                 return row

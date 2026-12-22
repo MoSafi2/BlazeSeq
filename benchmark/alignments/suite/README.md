@@ -60,10 +60,11 @@ contracts. A reference formatter failure fails the comparison.
 
 Run `pixi run alignment-validation` after building the drivers. The
 [validation contract and results](deferred-validation.md) cover encoded
-views, encoded owners, tag access, explicit validation and
-full decoding. The runner checks the rejection stage for each input and
-fails if either native peer rejects an input that BlazeSeq accepts at the
-corresponding boundary. It writes
+views, encoded owners, field access, explicit validation and full
+decoding. The runner pins the expected rejection stage for each input.
+BAM scans must reject every noodles native read failure. HTSlib also
+checks some fields on read that BlazeSeq checks on access. Full decoding
+must reject every malformed input rejected by either peer. It writes
 `.pixi/alignment-suite/validation-matrix.csv`.
 
 ## Performance
@@ -89,7 +90,7 @@ wall time includes startup and teardown. No SAM formatting is timed.
 
 | Mode | BlazeSeq | HTSlib | noodles |
 |---|---|---|---|
-| scan | Borrowed next_view with deferred tags | Reused bam1_t via sam_read1 | Reused SAM or BAM Record via read_record |
+| scan | Borrowed next_view with deferred BAM contents or SAM tags | Reused bam1_t via sam_read1 | Reused SAM or BAM Record via read_record |
 | filter | Same plus FLAG and MAPQ | Same plus core access | Same plus field access |
 | full | Reused DecodedAlignment | Reused C++ decoded buffers | Reused RecordBuf |
 
@@ -138,7 +139,9 @@ pass checks the records before the internal framing benchmark. One warm-up
 round precedes shuffled timed rounds. Output defaults to
 `.pixi/alignment-suite/profile.json`.
 
-The `checked` workload calls `validate()` on every view. The separate
+The `scan` workload counts encoded views. The `checked` workload calls
+`validate()` on every view. See the [post-inflation comparison](bam-after-inflation.md)
+for separate scan, retained record and full decoding measurements. The separate
 `frame` pass reads only record boundaries. Field workloads use the
 ordinary encoded view. `walk` checks and visits tags, while `tags` also
 stores their typed values in the reusable tag store. The runner checks body

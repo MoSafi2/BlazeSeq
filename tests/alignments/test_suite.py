@@ -100,11 +100,28 @@ class Validation(unittest.TestCase):
             with self.subTest(driver=driver):
                 changed = dict(results)
                 changed[driver] = "read" if results[driver] == "reject" else "reject"
-                if driver[0] == "blaze" or driver[1] == "scan":
+                if driver[0] == "blaze" or driver == ("noodles", "scan"):
                     with self.assertRaises(ValueError):
                         matrix.check("bam", "bad_tail", changed)
                 else:
                     matrix.check("bam", "bad_tail", changed)
+
+    def test_bam_reference_boundary(self):
+        results = dict.fromkeys(matrix.DRIVERS, "read")
+        for mode in ("access", "validate-encoded", "full"):
+            results["blaze", mode] = "reject"
+        results["htslib", "scan"] = "reject"
+        matrix.check("bam", "ref_past_dictionary", results)
+        for driver in matrix.DRIVERS:
+            if driver[0] == "blaze":
+                changed = dict(results)
+                changed[driver] = "read" if results[driver] == "reject" else "reject"
+                with self.assertRaises(ValueError):
+                    matrix.check("bam", "ref_past_dictionary", changed)
+        with self.assertRaises(ValueError):
+            matrix.check(
+                "bam", "ref_past_dictionary", {**results, ("noodles", "scan"): "reject"}
+            )
 
     def test_full_peer_floor(self):
         results = dict.fromkeys(matrix.DRIVERS, "read")
@@ -117,12 +134,14 @@ class Validation(unittest.TestCase):
 class Reports(unittest.TestCase):
     def test_stage_totals(self):
         rows = {k: dict(records=3, total=5) for k in profile_bam.STAGES}
+        rows["scan"]["total"] = 0
         rows["full"]["total"] = 20
         oracle = dict(records=3, total=20)
         profile_bam.validate(rows, oracle)
         for key in rows:
             with self.subTest(stage=key), self.assertRaises(ValueError):
-                profile_bam.validate({**rows, key: dict(records=3, total=0)}, oracle)
+                bad = dict(records=3, total=1 if key == "scan" else 0)
+                profile_bam.validate({**rows, key: bad}, oracle)
         with self.assertRaises(ValueError):
             profile_bam.validate(rows, dict(records=4, total=20))
 

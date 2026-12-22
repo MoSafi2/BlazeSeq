@@ -199,6 +199,25 @@ def probe(reader, mode, path):
 READABLE = {"valid", "missing_eof_marker", "all_missing"}
 DEFERRED = {
     "bam": {
+        "ref_past_dictionary",
+        "mate_past_dictionary",
+        "ref_below_minus_one",
+        "pos_below_minus_one",
+        "mate_pos_below_minus_one",
+        "qname_missing_nul",
+        "qname_empty",
+        "qname_at",
+        "qname_space",
+        "qname_inner_nul",
+        "cigar_opcode",
+        "cigar_seq",
+        "unmapped_cigar_seq",
+        "cg_wrong_type",
+        "cg_empty",
+        "cg_bad_tail",
+        "score_94",
+        "mixed_missing_first",
+        "mixed_missing_last",
         "duplicate_key",
         "invalid_key_first",
         "invalid_key_second",
@@ -243,7 +262,12 @@ def check(ext, name, results):
                     f"{ext}/{name}: expected {mode} to {expected}: {results}"
                 )
         elif status == "reject":
-            boundary = "scan" if mode == "scan" else "full"
+            # HTSlib checks some BAM fields during native reads. Encoded
+            # BAM follows noodles' read boundary. Both access and decode
+            # must still reject all malformed fields caught by either peer.
+            boundary = "full"
+            if mode == "scan":
+                boundary = "access" if (ext, reader) == ("bam", "htslib") else "scan"
             if results["blaze", boundary] != "reject":
                 raise ValueError(f"{ext}/{name}: missed {driver} rejection: {results}")
     if name == "valid" and set(results.values()) != {"read"}:

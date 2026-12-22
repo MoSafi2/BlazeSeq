@@ -9,6 +9,8 @@ comptime BAM = 1
 """Packed alignment encoding."""
 comptime OWNED = 2
 """Encoding selected by an owned record at runtime."""
+comptime _CHECKED_BAM = 3
+"""Internal BAM row with a validated logical layout ready for decoding."""
 
 
 def _letter(c: Byte) -> Bool:
@@ -34,6 +36,7 @@ def _valid_tag_name(first: Byte, second: Byte) -> Bool:
     return _letter(first) and (_letter(second) or 48 <= second <= 57)
 
 
+@inline(.always)
 def _le32(data: Span[Byte, _], p: Int) -> Int:
     return Int(
         UInt32.from_bytes[endian=.little](
@@ -124,7 +127,7 @@ struct AlignmentSequence[o: ImmOrigin, encoding: Int](
         comptime if Self.encoding == OWNED:
             return self._packed
         else:
-            return Self.encoding == BAM
+            return Self.encoding == BAM or Self.encoding == _CHECKED_BAM
 
     def _byte_at(self, i: Int) -> Byte:
         if self._is_packed():

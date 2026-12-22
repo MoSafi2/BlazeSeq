@@ -15,7 +15,7 @@ specific cases. Full differential coverage is still open.
 | noodles source and operation | BlazeSeq | Evidence or remaining acceptance test |
 |---|---|---|
 | Both io/reader.rs, read_header and read_record | SamReader and BamReader, next_view, next_record, read_into | sam/test_reader, bam/test_reader, bam/test_boundaries. Test EOF separately from corruption and retain the previous owner on either outcome. |
-| SAM alignment/record.rs, core fields | AlignmentView, AlignmentRecord and DecodedAlignment implement Alignment | bam/test_fields runs generic consumers over SAM, BAM, retained records and decoded owners. generic_decoded_stale checks invalidation on reuse. |
+| SAM alignment/record.rs, core fields | AlignmentView, AlignmentRecord and DecodedAlignment implement Alignment. Encoded BAM reads check layout, then validate individual fields on access. Decoded reads validate the whole row | bam/test_fields runs generic consumers over SAM, BAM, retained records and decoded owners. generic_decoded_stale checks invalidation on reuse. |
 | SAM alignment/record/flags.rs | AlignmentFlags, twelve named masks and predicates, contains, intersects, bitwise operations | sam/test_reader and bam/test_fields cover the standard bits. BlazeSeq retains reserved bits. |
 | SAM alignment/record/cigar.rs | CigarOperations, query_length, reference_span, decode_into | bam/test_cigar covers all nine operations, empty fields and logical long CIGARs. The record comparator checks logical long CIGARs against noodles and HTSlib. |
 | SAM alignment/record/sequence.rs and quality_scores.rs | Iteration and decode_into on sequence and quality | bam/test_fields covers retained and borrowed rows, missing fields, odd lengths, Phred limits and stored orientation. |

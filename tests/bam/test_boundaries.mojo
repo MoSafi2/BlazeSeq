@@ -90,7 +90,7 @@ def reject(data: List[Byte], reason: String) raises:
     var r = reader(data)
     with assert_raises(contains=reason):
         _ = r.next_decoded()
-    # Encoded rows may defer tags, but no malformed body may pass validate().
+    # Encoded rows may defer content checks, but no malformed body may pass validate().
     var ordinary = reader(data)
     with assert_raises(contains=reason):
         ordinary.next_view().value().validate()
@@ -459,8 +459,13 @@ def test_short_cg() raises:
     reject(data, "opcode")
     data[48] = 67
     var bad = reader(data)
+    var malformed = bad.next_view().value()
+    assert_equal(malformed.sequence_length(), 2)
     with assert_raises(contains="CG:B,I"):
-        _ = bad.next_view()
+        _ = malformed.cigar()
+    with assert_raises(contains="CG:B,I"):
+        _ = malformed.to_record().tags()
+    reject(data, "CG:B,I")
 
 
 def test_qname_chunk_boundaries() raises:

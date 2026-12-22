@@ -1,8 +1,11 @@
 # Phase 2 · Sequential SAM and BAM readers
 
-**Current API.** [Encoded reads defer auxiliary checks](../benchmark/alignments/suite/deferred-validation.md).
-`tags()` on encoded rows, `DecodedAlignment(row)` and `replace(row)` on a
-decoded owner can now raise. Direct decoded reads still validate every row.
+**Current API.** [Encoded BAM reads check field bounds](../benchmark/alignments/suite/deferred-validation.md).
+`AlignmentView` and `AlignmentRecord` check field contents on access.
+`row.validate()` and `DecodedAlignment` check the whole row. The borrowed
+BAM view is now 80 bytes on x86-64. SAM retains its existing check timing.
+See the [post-inflation measurements](../benchmark/alignments/suite/bam-after-inflation.md)
+for this revision.
 
 The original Phase 2 measurements below used eager validation. The baseline is
 [`61fa4a26`](https://github.com/MoSafi2/BlazeSeq/commit/61fa4a266d39072e9967500b073dda7b14b63832).

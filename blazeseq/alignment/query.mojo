@@ -83,7 +83,7 @@ trait _PlanStorage(Deinitable, Movable):
     def _chunk(self, i: Int, first: UInt64) -> Optional[_Chunk]:
         ...
 
-    def _matches[A: Alignment](self, ref row: A) -> Bool:
+    def _matches[A: Alignment](self, ref row: A) raises -> Bool:
         ...
 
 
@@ -116,7 +116,7 @@ struct AlignmentQueryPlan(_PlanStorage):
     def _chunk(self, i: Int, first: UInt64) -> Optional[_Chunk]:
         return self._view()._chunk(i, first)
 
-    def _matches[A: Alignment](self, ref row: A) -> Bool:
+    def _matches[A: Alignment](self, ref row: A) raises -> Bool:
         return self._view()._matches(row)
 
     def interval_count(self) -> Int:
@@ -154,15 +154,15 @@ struct _PlanView[w: ImmOrigin, c: ImmOrigin](_PlanStorage):
             chunk.start = max(first, chunk.start)
         return chunk
 
-    def _matches[A: Alignment](self, ref row: A) -> Bool:
-        var id = row.reference_id().or_else(-1)
+    def _matches[A: Alignment](self, ref row: A) raises -> Bool:
         match self._mode:
             case .unplaced:
-                return id < 0
+                return not row.reference_id()
             case .unmapped:
                 return row.flags().is_unmapped()
             case .regions:
                 pass
+        var id = row.reference_id().or_else(-1)
         var pos = row.position().or_else(-1)
         for w in self._windows:
             if (

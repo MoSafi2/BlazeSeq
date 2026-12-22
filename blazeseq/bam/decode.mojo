@@ -11,20 +11,12 @@ from blazeseq.alignment.record import (
     _Storage,
     AlignmentFlags,
 )
-from blazeseq.alignment import AlignmentHeader
 
 
+@inline(.always)
 def _signed(d: Span[Byte, _], p: Int) -> Int:
     var n = _le32(d, p)
     return n if n < 2147483648 else n - 4294967296
-
-
-def _reference(header: AlignmentHeader, id: Int) raises -> _Slice:
-    if id == -1:
-        return _Slice(0, 0)
-    if id < 0 or id >= len(header._locations):
-        raise Error("Invalid BAM reference ID")
-    return header._locations[id]
 
 
 def _check_aux(
@@ -117,80 +109,129 @@ def _valid_scores[missing: Bool](scores: Span[Byte, _]) -> Bool:
     return True
 
 
-def decode[
-    decoded: Bool
-](d: Span[Byte, _], header: AlignmentHeader) raises -> _Layout:
-    """Check the layout and mandatory fields, resolving long CIGAR eagerly."""
-    if len(d) < 32:
-        raise Error("Short BAM core")
-    var ref_id = _signed(d, 0)
-    var pos = _signed(d, 4)
-    var name_end = 32 + Int(d[8])
-    var op_count = Int(d[12]) + 256 * Int(d[13])
-    var flags = UInt16(d[14]) | (UInt16(d[15]) << 8)
-    var n = _signed(d, 16)
-    var mate_id = _signed(d, 20)
-    var mate_pos = _signed(d, 24)
-    if pos < -1 or mate_pos < -1 or n < 0:
-        raise Error("Invalid BAM position or sequence length")
-    var seq = name_end + op_count * 4
-    var qual = seq + (n + 1) // 2
-    var aux = qual + n
-    if aux > len(d) or name_end < 34 or d[name_end - 1] != 0:
-        raise Error("Invalid BAM record layout")
-    if not _valid_name(d[32 : name_end - 1]):
-        raise Error("Invalid BAM QNAME")
-    var name = _Slice(32, name_end - 1)
-    if name_end == 34 and d[32] == 42:
-        name.end = 32
-    var cigar = _Slice(name_end, seq)
-    var storage = _Storage.bam
-    if aux < len(d):
-        # A leading full soft clip can signal long CIGAR. Resolve the real
-        # operations before any index, projection, or pileup observes the row.
-        var soft_clip = op_count != 0 and _le32(d, name_end) == (n << 4) + 4
-        if decoded or soft_clip:
-            var placeholder = (
-                soft_clip and op_count == 2 and (d[name_end + 4] & 15) == 3
-            )
-            cigar = _check_aux(d, aux, cigar, placeholder)
-        else:
-            storage = .bam_pending
-    var stats = _CigarStats(0, 0, 0)
-    for p in range(cigar.start, cigar.end, 4):
-        var op = _le32(d, p)
-        var code = op & 15
-        if code > 8:
-            raise Error("Invalid BAM CIGAR opcode")
-        stats.add(CigarKind._bam(code), op >> 4)
-    if n and op_count and stats.query != n:
-        raise Error("CIGAR and SEQ lengths differ")
-    var scores = _Slice(qual, aux)
-    if n and d[qual] == 255:
-        # SAM v1 section 4.2.3 requires the entire missing field to be 0xff.
-        if not _valid_scores[True](d[qual:aux]):
-            raise Error("Inconsistent missing BAM quality")
-        scores.end = qual
-    elif not _valid_scores[False](d[qual:aux]):
-        raise Error("Invalid BAM quality score")
-    return _Layout(
-        name,
-        _reference(header, ref_id),
-        cigar,
-        stats,
-        _reference(header, mate_id),
-        _Slice(seq, qual),
-        scores,
-        _Slice(aux, len(d)),
-        n,
-        _Core(
-            ref_id,
-            mate_id,
-            Int32(pos),
-            Int32(mate_pos),
+@fieldwise_init
+struct _BamBounds(ImplicitlyCopyable):
+    """Physical field starts in a body checked through QUAL."""
+
+    var cigar: Int
+    var seq: Int
+    var qual: Int
+    var aux: Int
+
+    @staticmethod
+    @inline(.always)
+    def scan(d: Span[Byte, _]) raises -> Self:
+        # BamReader._next_body has already checked the 32-byte core.
+        var cigar = 32 + Int(d[8])
+        var count = Int(d[12]) + 256 * Int(d[13])
+        var n = _signed(d, 16)
+        if n < 0:
+            raise Error("Invalid BAM position or sequence length")
+        var seq = cigar + 4 * count
+        var qual = seq + (n + 1) // 2
+        var aux = qual + n
+        if aux > len(d):
+            raise Error("Invalid BAM record layout")
+        return Self(cigar, seq, qual, aux)
+
+    def name(self, d: Span[Byte, _]) raises -> _Slice:
+        if self.cigar < 34 or d[self.cigar - 1] != 0:
+            raise Error("Invalid BAM record layout")
+        if not _valid_name(d[32 : self.cigar - 1]):
+            raise Error("Invalid BAM QNAME")
+        if self.cigar == 34 and d[32] == 42:
+            return _Slice(32, 32)
+        return _Slice(32, self.cigar - 1)
+
+    @inline(.always)
+    def scores(self, d: Span[Byte, _]) raises -> _Slice:
+        var scores = d[self.qual : self.aux]
+        if len(scores) and scores[0] == 255:
+            if not _valid_scores[True](scores):
+                raise Error("Inconsistent missing BAM quality")
+            return _Slice(self.qual, self.qual)
+        if not _valid_scores[False](scores):
+            raise Error("Invalid BAM quality score")
+        return _Slice(self.qual, self.aux)
+
+    @inline(.always)
+    def _placeholder(self, d: Span[Byte, _]) -> Bool:
+        return (
+            self.seq - self.cigar == 8
+            and _le32(d, self.cigar) == ((self.aux - self.qual) << 4) + 4
+            and (d[self.cigar + 4] & 15) == 3
+        )
+
+    @inline(.always)
+    def logical_cigar[full: Bool](self, d: Span[Byte, _]) raises -> _Slice:
+        var cigar = _Slice(self.cigar, self.seq)
+        if self.aux < len(d):
+            var placeholder = self._placeholder(d)
+            if full or placeholder:
+                return _check_aux(d, self.aux, cigar, placeholder)
+        return cigar
+
+    @inline(.always)
+    def stats(self, d: Span[Byte, _], cigar: _Slice) raises -> _CigarStats:
+        var stats = _CigarStats(0, 0, 0)
+        for p in range(cigar.start, cigar.end, 4):
+            var op = _le32(d, p)
+            var code = op & 15
+            if code > 8:
+                raise Error("Invalid BAM CIGAR opcode")
+            stats.add(CigarKind._bam(code), op >> 4)
+        var n = self.aux - self.qual
+        if n and stats.count and stats.query != n:
+            raise Error("CIGAR and SEQ lengths differ")
+        return stats
+
+    @inline(.always)
+    def core(self, d: Span[Byte, _]) -> _Core:
+        return _Core(
+            _signed(d, 0),
+            _signed(d, 20),
+            Int32(_signed(d, 4)),
+            Int32(_signed(d, 24)),
             Int32(_signed(d, 28)),
-            AlignmentFlags(flags),
+            AlignmentFlags(UInt16(d[14]) | (UInt16(d[15]) << 8)),
             d[9],
-            storage,
-        ),
-    )
+            _Storage.bam_pending,
+        )
+
+    @inline(.always)
+    def checked(
+        self, d: Span[Byte, _], var core: _Core, reference: _Slice, mate: _Slice
+    ) raises -> _Layout:
+        _check_id(core.ref_id, reference)
+        _check_id(core.mate_id, mate)
+        _check_position(Int(core.pos))
+        _check_position(Int(core.mate_pos))
+        var name = self.name(d)
+        var cigar = self.logical_cigar[True](d)
+        var stats = self.stats(d, cigar)
+        var scores = self.scores(d)
+        core.storage = .bam
+        return _Layout(
+            name,
+            reference,
+            cigar,
+            stats,
+            mate,
+            _Slice(self.seq, self.qual),
+            scores,
+            _Slice(self.aux, len(d)),
+            self.aux - self.qual,
+            core,
+        )
+
+
+def _check_position(pos: Int) raises:
+    if pos < -1:
+        raise Error("Invalid BAM position or sequence length")
+
+
+def _check_id(id: Int, name: _Slice) raises:
+    # Every reference in a validated BAM dictionary has a nonempty name.
+    # An out-of-range ID keeps its original value and an empty slice on copy.
+    if id != -1 and name.start == name.end:
+        raise Error("Invalid BAM reference ID")

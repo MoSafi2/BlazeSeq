@@ -117,7 +117,10 @@ fn main() -> io::Result<()> {
         println!("0 {total}");
         return Ok(());
     }
-    if a[1].ends_with(".sam") {
+    if a[1].ends_with(".raw") {
+        let input = BufReader::with_capacity(256 * 1024, f);
+        scan!(bam::io::Reader::from(input), bam::Record, mode);
+    } else if a[1].ends_with(".sam") {
         scan!(sam::io::Reader::new(BufReader::new(f)), sam::Record, mode);
     } else {
         let src: Box<dyn io::BufRead> = if n.get() == 1 {

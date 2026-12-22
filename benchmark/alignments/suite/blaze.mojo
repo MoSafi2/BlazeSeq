@@ -212,6 +212,13 @@ def scan(var reader: BamReader, mode: String) raises:
     if mode == "access":
         var checked = 0
         while case .some(row) = reader.next_view():
+            _ = row.qname()
+            _ = row.reference_id()
+            _ = row.mate_reference_id()
+            _ = row.position()
+            _ = row.mate_position()
+            _ = row.cigar()
+            _ = row.quality()
             _ = row.tags()
             checked += 1
         print(checked, 0)

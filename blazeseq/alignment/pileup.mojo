@@ -15,6 +15,7 @@ struct _Active(Movable):
     var run: _Run
     var index: Int
     var end: Int
+    var quality_length: Int
 
     def __init__(out self):
         self.row = AlignmentRecord()
@@ -23,10 +24,15 @@ struct _Active(Movable):
         self.run = _Run(0, 0, CigarOp(0, CigarKind.MATCH))
         self.index = 0
         self.end = 0
+        self.quality_length = 0
 
-    def reset(mut self, mut incoming: AlignmentRecord, start: Int, end: Int):
+    def reset(
+        mut self, mut incoming: AlignmentRecord, start: Int, end: Int
+    ) raises:
         swap(self.row, incoming)
         self.row.cigar().decode_into(self.ops)
+        # Validate once per active row, never once per pileup column.
+        self.quality_length = len(self.row.quality())
         self.cursor = _Coordinates(0, start)
         self.index = 0
         self.end = end
@@ -89,8 +95,9 @@ struct PileupEntry[o: ImmOrigin](ImplicitlyCopyable):
     def quality(self) -> Optional[Byte]:
         """Return the numeric Phred score if aligned and available."""
         if case .some(q) = self.query_position():
-            var scores = self.record().quality()
-            if q < len(scores):
+            if q < self._slot[].quality_length:
+                ref row = self.record()
+                var scores = row._layout.quality_view(Span(row._data))
                 return scores._byte_at(q)
         return None
 
@@ -104,7 +111,7 @@ struct PileupEntry[o: ImmOrigin](ImplicitlyCopyable):
 
     def is_head(self) -> Bool:
         """Whether this is the alignment's first reference position."""
-        return self._position == self.record().position().or_else(-1)
+        return self._position == Int(self.record()._core().pos)
 
     def is_tail(self) -> Bool:
         """Whether this is the alignment's final reference position."""
@@ -167,7 +174,7 @@ struct _Sweep(Movable):
         self.active = List[Int]()
         self.free = List[Int]()
 
-    def add(mut self, mut row: AlignmentRecord, start: Int, end: Int):
+    def add(mut self, mut row: AlignmentRecord, start: Int, end: Int) raises:
         if not len(self.free):
             self.free.append(len(self.slots))
             self.slots.append(_Active())

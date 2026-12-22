@@ -36,7 +36,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
     """
 
     comptime Position = VirtualOffset
-    comptime _Row[o: MutOrigin] = AlignmentView[
+    comptime _Row[o: MutOrigin, decoded: Bool] = AlignmentView[
         type_of(Span[Self, o]()[0]._lines.buffer.view()).origin
     ]
 
@@ -161,13 +161,13 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
 
     def next_view[
         o: MutOrigin
-    ](ref[o] self,) raises ParseError -> Optional[Self._Row[o]]:
+    ](ref[o] self,) raises ParseError -> Optional[Self._Row[o, False]]:
         """Borrow an encoded row. Typed tag access checks deferred data."""
         return self._next_view[False]()
 
     def _next_view[
         decoded: Bool, o: MutOrigin
-    ](ref[o] self) raises ParseError -> Optional[Self._Row[o]]:
+    ](ref[o] self) raises ParseError -> Optional[Self._Row[o, decoded]]:
         var pos = Int64(self._lines.stream_position())
         var number = self._lines.get_line_number() + 1
         if self._failed:

@@ -1,6 +1,6 @@
 """Reusable, independently owned logical alignment fields."""
 
-from .record import _AlignmentScalars, _Core, AlignmentView, _Slice
+from .record import _AlignmentScalars, _Core, AlignmentView, _Slice, _Layout
 from .fields import (
     AlignmentSequence,
     AlignmentQuality,
@@ -137,27 +137,34 @@ struct DecodedAlignment(Movable, _AlignmentScalars):
         o: ImmOrigin, h: ImmOrigin, e: Int
     ](mut self, row: AlignmentView[o, h, e]) raises:
         """Validate before replacing any field of the previous alignment."""
-        var tags = row.tags()
-        self._replace(row, tags)
+        var layout = row._checked_layout()
+        self._replace[e](row._data, row._references, layout)
 
     def _replace[
-        o: ImmOrigin, h: ImmOrigin, e: Int
-    ](mut self, row: AlignmentView[o, h, e], tags: AlignmentTags[o]):
+        e: Int
+    ](
+        mut self,
+        data: Span[Byte, _],
+        references: Span[Byte, _],
+        layout: _Layout,
+    ):
         self._names.clear()
-        self._name = self._save(row.qname())
-        self._reference = self._save(row.reference_name())
+        self._name = self._save(layout.name.text(data))
+        self._reference = self._save(layout.reference.text(references))
         self._mate = (
-            self._reference if row._layout._same_reference() else self._save(
-                row.mate_reference_name()
+            self._reference if layout._same_reference() else self._save(
+                layout.mate.text(references)
             )
         )
-        self._scalars = row._core()
-        row.sequence().decode_into(self._bases)
-        row.quality().decode_into(self._scores)
-        row.cigar().decode_into(self._ops)
-        self._stats = row._cigar_stats()
+        self._scalars = layout.core
+        layout.sequence_view[e](data).decode_into(self._bases)
+        layout.quality_view(data).decode_into(self._scores)
+        layout.cigar_view(data).decode_into(self._ops)
+        self._stats = layout.stats
         self._tags.clear()
-        var expanded = row._uses_cg()
+        var packed = layout.core.storage.packed()
+        var expanded = packed and layout.cigar.start > layout.tags.start
+        var tags = AlignmentTags(_checked=layout.tags.get(data), packed=packed)
         for field in tags:
             if expanded and field.name() == "CG":
                 continue

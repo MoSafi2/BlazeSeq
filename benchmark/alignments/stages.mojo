@@ -18,6 +18,9 @@ def main() raises:
         while case .some(body) = reader._next_body():
             total += len(body)
             count += 1
+    elif mode == "scan":
+        while reader.next_view():
+            count += 1
     elif mode == "checked":
         while case .some(row) = reader.next_view():
             row.validate()

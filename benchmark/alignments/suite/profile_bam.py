@@ -16,6 +16,7 @@ from common import BIN, ROOT, command, digest, metadata, save
 STAGES = (
     "checked",
     "frame",
+    "scan",
     "encoded",
     "bases",
     "scores",
@@ -30,6 +31,8 @@ def validate(rows, aggregate):
     if any(row["records"] != aggregate["records"] for row in rows.values()):
         raise ValueError("Record counts differ")
     totals = {key: row["total"] for key, row in rows.items()}
+    if totals["scan"] != 0:
+        raise ValueError("A view scan only counts records")
     for a, b in (("frame", "checked"), ("encoded", "bases"), ("walk", "tags")):
         if totals[a] != totals[b]:
             raise ValueError(f"{a} and {b} disagree")
@@ -100,6 +103,8 @@ def main():
         "mojo",
         "build",
         "--Werror",
+        "-O3",
+        "-g1",
         "-I",
         ".",
         src,

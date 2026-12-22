@@ -18,7 +18,14 @@ def main() raises:
 
 Positions are zero-based. Unavailable positions and MAPQ return `None`. Sequence indexing returns ASCII bytes and quality indexing returns numeric Phred scores. Missing sequence and quality fields have length zero. `raw_tags()` exposes the original SAM or BAM auxiliary bytes.
 
-Use the checked loop above to propagate parse failures. The convenience `views()` and `records()` loops report errors and stop. Borrowed rows and their fields expire on advancement. Keep a row with `AlignmentRecord(row)` or `reader.next_record()`. The existing `row.to_record()` makes the same copy. Access retained fields directly with `record.qname()`, `record.sequence()` and `record.tags()`. For repeated reads into the same allocation, pass an `AlignmentRecord` to `reader.read_into(record)`.
+An encoded BAM read checks the record length and field boundaries through QUAL.
+Names, reference IDs, positions, CIGARs, qualities and tags can raise when
+accessed. You can filter on flags, MAPQ and sequence length before paying for
+those checks. Copying into an `AlignmentRecord` preserves deferred checks.
+To validate every field, call `row.validate()` on each encoded row or read
+directly into a `DecodedAlignment`.
+
+Use the loop above to propagate parse failures. The convenience `views()` and `records()` loops report errors and stop. Borrowed rows and their fields expire on advancement. Keep a row with `AlignmentRecord(row)` or `reader.next_record()`. The existing `row.to_record()` makes the same copy. Access retained fields directly with `record.qname()`, `record.sequence()` and `record.tags()`. For repeated reads into the same allocation, pass an `AlignmentRecord` to `reader.read_into(record)`.
 
 ## Reuse a decoded alignment
 
@@ -198,7 +205,13 @@ Use `op.kind.code` for the ASCII symbol. To walk coordinates, advance each curso
 | = | `EQUAL` | Yes | Yes |
 | X | `MISMATCH` | Yes | Yes |
 
-The reader computes `len(row.cigar())`, `row.query_length()` and `row.reference_span()` during validation. All three are constant-time lookups and return zero for a missing CIGAR. A BAM long CIGAR uses the operations in its resolved `CG` array. Use `row.sequence_length()` to count bases actually stored in SEQ, which can be absent even when the CIGAR consumes query bases.
+On an encoded BAM row, `row.cigar()` resolves a long CIGAR from `CG` when
+needed, checks the operations and computes both spans. Save the result to
+avoid repeating that work. For `var ops = row.cigar()`, the calls
+`len(ops)`, `ops.query_length()` and `ops.reference_span()` are constant time
+and return zero for a missing CIGAR. SAM and decoded alignments already
+store these statistics. Use `row.sequence_length()` to count bases actually
+stored in SEQ, which can be absent even when the CIGAR consumes query bases.
 
 Both end coordinates are zero-based and exclusive. For example, SAM POS 11 with `2S3M4N2M` starts at 10, consumes 7 query bases, spans 9 reference bases and ends at 19.
 
@@ -520,11 +533,13 @@ Without a dictionary, SAM names are available but their IDs are absent. Pass `re
 
 Use `row.reference_id()` and `row.mate_reference_id()` for zero-based IDs for `reader.header().reference(id)`. Owned records retain these indices and the resolved names. The header maps read group and program IDs to zero-based record positions through `read_groups` and `programs`.
 
-Checked alignment reads validate auxiliary field boundaries and reject duplicate tags. SAM checks integer and array ranges, decimal floats, character tags and hex bytes. BAM checks binary payload lengths, character tags and hex bytes. A matching BAM CIGAR placeholder with a valid `CG:B,I` array exposes the decoded operations through `cigar()`. The original bytes remain in `raw_tags()`.
+On an encoded row, `tags()` and `tag()` check the whole auxiliary section and reject duplicate tags. A malformed tag can raise even when the requested tag appears earlier. Reuse the collection returned by `tags()` for multiple lookups. Likewise, use `var scores = row.quality()` once before looping over scores. An accessor error leaves the reader usable. A failed decoded read stops the reader and preserves the previous destination.
+
+Full validation checks auxiliary field boundaries and rejects duplicate tags. SAM checks integer and array ranges, decimal floats, character tags and hex bytes. BAM checks binary payload lengths, character tags and hex bytes. A matching BAM CIGAR placeholder with a valid `CG:B,I` array exposes the decoded operations through `cigar()`. The original bytes remain in `raw_tags()`.
 
 ## Check completion
 
-Drive `next_view()` or `next_record()` to clean EOF for a complete scan. `has_more()` is a hint and can return false after failure. Ordinary loops report errors to standard error and stop.
+Drive `next_view()` or `next_record()` to clean EOF to check framing. Call `validate()` on every row to include fields you skip. `has_more()` is a hint and can return false after failure. Ordinary loops report errors to standard error and stop.
 
 After a clean BAM scan, `reader.missing_eof_marker()` reports whether the final empty BGZF member was absent. A missing marker can indicate a file cut between complete blocks. A truncated block or record raises an error during the scan.
 

@@ -205,6 +205,14 @@ struct AlignmentHeader(Movable):
         self._allow_duplicate_fields = False
         self._sam = True
 
+    def _dictionary(
+        self,
+    ) -> Tuple[
+        Span[Byte, origin_of(self._bytes[0], self._locations[0])],
+        Span[_Slice, origin_of(self._bytes[0], self._locations[0])],
+    ]:
+        return Span(self._bytes), Span(self._locations)
+
     def raw_text(self) -> Span[Byte, type_of(Span(self._bytes)).origin]:
         """Borrow original SAM header bytes or the exact BAM l_text payload.
 

@@ -16,10 +16,10 @@ from blazeseq.alignment.reader import _AlignmentReader, _IndexSource
 from blazeseq.alignment.cursor import _QuerySource, _Query
 from blazeseq.alignment.query import _PlanStorage, AlignmentQueryPlan
 from blazeseq.alignment import AlignmentView, AlignmentRecord, AlignmentHeader
-from blazeseq.alignment.record import _Slice
-from blazeseq.alignment.fields import BAM, _le32
+from blazeseq.alignment.record import _Slice, _Packed
+from blazeseq.alignment.fields import BAM, _CHECKED_BAM, _le32
 from blazeseq.errors import ParseError, _report_diagnostic
-from blazeseq.bam.decode import decode
+from blazeseq.bam.decode import _BamBounds
 from blazeseq.sam.scan import add_header_line
 from std.pathlib import Path
 
@@ -33,15 +33,19 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
 ):
     """Read BGZF-compressed BAM from a path or an injected compressed source.
 
-    Encoded rows defer ordinary auxiliary checks until typed access.
-    Long CIGAR resolution and decoded reads always check auxiliary data.
+    Encoded rows check field bounds and defer content checks to accessors.
+    Decoded reads validate the entire alignment before replacing the owner.
     """
 
     comptime Position = VirtualOffset
-    comptime _Row[o: MutOrigin] = AlignmentView[
+    comptime _HeaderOrigin[o: MutOrigin] = origin_of(
+        Span[Self, o]()[0]._header._bytes[0],
+        Span[Self, o]()[0]._header._locations[0],
+    )
+    comptime _Row[o: MutOrigin, decoded: Bool] = AlignmentView[
         type_of(Span[Self, o]()[0]._buffer.view()).origin,
-        type_of(Span(Span[Self, o]()[0]._header._bytes)).origin,
-        BAM,
+        Self._HeaderOrigin[o],
+        _CHECKED_BAM if decoded else BAM,
     ]
 
     var _buffer: BufferedReader[Self.R]
@@ -278,13 +282,13 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
 
     def next_view[
         o: MutOrigin
-    ](ref[o] self,) raises ParseError -> Optional[Self._Row[o]]:
-        """Borrow an encoded row. Typed tag access checks deferred data."""
+    ](ref[o] self,) raises ParseError -> Optional[Self._Row[o, False]]:
+        """Borrow a bounded row. Field access checks its contents."""
         return self._next_view[False]()
 
     def _next_view[
         decoded: Bool, o: MutOrigin
-    ](ref[o] self) raises ParseError -> Optional[Self._Row[o]]:
+    ](ref[o] self) raises ParseError -> Optional[Self._Row[o, decoded]]:
         var pos = Int64(self._buffer.stream_position())
         if self._failed:
             raise ParseError(
@@ -298,14 +302,24 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             guard case .some(data) = self._next_body() else:
                 self._failed = False
                 return None
-            var layout = decode[decoded](data, self._header)
+            var bounds = _BamBounds.scan(data)
+            var names, locations = self._header._dictionary()
+            var row = Self._Row[o, False](
+                data,
+                _Packed(bounds, locations),
+                names,
+            )
+            var result: Self._Row[o, decoded]
+            comptime if decoded:
+                var layout = row._checked_layout()
+                result = rebind[Self._Row[o, decoded]](
+                    Self._Row[o, True](data, layout, names)
+                )
+            else:
+                result = rebind[Self._Row[o, decoded]](row)
             self._number += 1
             self._failed = False
-            return AlignmentView[
-                type_of(data).origin,
-                type_of(Span(self._header._bytes)).origin,
-                BAM,
-            ](data, layout, Span(self._header._bytes))
+            return result
         except e:
             raise ParseError(String(e), self._number + 1, 0, pos)
 
@@ -341,11 +355,7 @@ struct _Views[R: Reader, o: MutOrigin](Movable):
 
     def __next__(
         mut self,
-    ) raises StopIteration -> AlignmentView[
-        type_of(self.src[]._buffer.view()).origin,
-        type_of(Span(self.src[]._header._bytes)).origin,
-        BAM,
-    ]:
+    ) raises StopIteration -> BamReader[Self.R]._Row[Self.o, False]:
         try:
             if case .some(row) = self.src[].next_view():
                 return row

@@ -110,7 +110,7 @@ trait _QueryRow(Alignment, Deinitable, ImplicitlyCopyable):
 trait _IndexSource(Movable):
     """Project the same interior origins as each concrete next_view()."""
 
-    comptime _Row[o: MutOrigin]: _QueryRow
+    comptime _Row[o: MutOrigin, decoded: Bool]: _QueryRow
 
     def header(ref[_] self) -> ref[self] AlignmentHeader:
         ...
@@ -123,5 +123,5 @@ trait _IndexSource(Movable):
 
     def next_view[
         o: MutOrigin
-    ](ref[o] self) raises ParseError -> Optional[Self._Row[o]]:
+    ](ref[o] self) raises ParseError -> Optional[Self._Row[o, False]]:
         ...
