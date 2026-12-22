@@ -234,9 +234,9 @@ def test_auxiliary_values() raises:
         "xx:B:",
     ]:
         var text = HEADER + ROW + "\t" + tag
-        var r = SamReader(MemoryReader(text), capacity=3, strict=True)
+        var r = SamReader(MemoryReader(text), capacity=3)
         with assert_raises():
-            _ = r.next_view()
+            _ = r.next_decoded()
         assert_true(not r.has_more())
         var ordinary = SamReader(MemoryReader(text), capacity=3)
         with assert_raises():

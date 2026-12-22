@@ -60,7 +60,7 @@ contracts. A reference formatter failure fails the comparison.
 
 Run `pixi run alignment-validation` after building the drivers. The
 [validation contract and results](deferred-validation.md) cover encoded
-views, encoded owners, tag access, explicit validation, strict reads and
+views, encoded owners, tag access, explicit validation and
 full decoding. The runner checks the rejection stage for each input and
 fails if either native peer rejects an input that BlazeSeq accepts at the
 corresponding boundary. It writes
@@ -115,9 +115,8 @@ LD_LIBRARY_PATH="$PWD/.pixi/envs/default/lib" pixi run alignment-scan-profile /p
 ```
 
 [Measured stage costs and allocations](phase2-scan/README.md) cover
-startup, header, BGZF delivery, BAM framing and strict reads. The
-BlazeSeq `strict` probe preserves that validation workload alongside
-the current default `scan`. The
+startup, header, BGZF delivery, BAM framing and eager validation in the
+original study. The current `scan` counts encoded views. The
 [driver](profile_scan.py) uses the same one-worker inputs on every path.
 It checks reference counts, inflated byte counts, record counts and
 decoded totals. The idle probe never opens the file and runs once per
@@ -139,9 +138,9 @@ pass checks the records before the internal framing benchmark. One warm-up
 round precedes shuffled timed rounds. Output defaults to
 `.pixi/alignment-suite/profile.json`.
 
-Each field workload starts from the same checked view. Compare its median
-with `checked` to estimate incremental work. The separate `frame` pass
-reads only record boundaries. `walk` visits tags, while `tags` also
+The `checked` workload calls `validate()` on every view. The separate
+`frame` pass reads only record boundaries. Field workloads use the
+ordinary encoded view. `walk` checks and visits tags, while `tags` also
 stores their typed values in the reusable tag store. The runner checks body
 bytes, counts and decoded field totals across workloads. Keep the
 field-by-field differential check separate. Differences include compiler

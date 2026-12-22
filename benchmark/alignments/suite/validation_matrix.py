@@ -16,7 +16,6 @@ DRIVERS = (
     ("blaze", "encoded"),
     ("blaze", "access"),
     ("blaze", "validate-encoded"),
-    ("blaze", "strict"),
     ("blaze", "full"),
     ("htslib", "scan"),
     ("htslib", "aux"),

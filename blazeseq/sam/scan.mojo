@@ -202,12 +202,9 @@ def _field_end[minimum: Byte = 33](d: Span[Byte, _], start: Int) raises -> Int:
     return i
 
 
-def scan(
-    d: Span[Byte, _],
-    header: AlignmentHeader,
-    required: Bool,
-    strict: Bool = True,
-) raises -> _Layout:
+def scan[
+    decoded: Bool
+](d: Span[Byte, _], header: AlignmentHeader, required: Bool,) raises -> _Layout:
     """Split only the required fields. Optional tags have no field count cap."""
     if not len(d) or d[0] == 64:
         raise Error("Expected SAM alignment")
@@ -242,10 +239,8 @@ def scan(
     var stats = _check_cigar(cigar.get(d), bases.end - bases.start)
     var storage = _Storage.sam
     if i < len(d):
-        if strict:
-            _check_tags[True](d[i:])
-        else:
-            _check_tags[False](d[i:])
+        _check_tags[decoded](d[i:])
+        comptime if not decoded:
             storage = .sam_pending
     var reference = _optional(d, f[2])
     var mate = _optional(d, f[6])

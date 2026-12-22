@@ -9,9 +9,7 @@ from std.sys import argv
 
 def main() raises:
     var args = argv()
-    var reader = BamReader[FileReader](
-        decoded=FileReader(Path(args[1])), strict=True
-    )
+    var reader = BamReader[FileReader](decoded=FileReader(Path(args[1])))
     var mode = args[2]
     var count = 0
     var total = 0
@@ -22,6 +20,7 @@ def main() raises:
             count += 1
     elif mode == "checked":
         while case .some(row) = reader.next_view():
+            row.validate()
             total += len(row._data)
             count += 1
     elif mode == "encoded":

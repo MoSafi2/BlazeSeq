@@ -134,7 +134,6 @@ class Reports(unittest.TestCase):
             "inflate": (0, 130),
             "frame": (3, 130),
             "scan": (3, 0),
-            "strict": (3, 0),
             "full": (3, 25),
         }
         rows = {}

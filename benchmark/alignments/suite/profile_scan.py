@@ -12,7 +12,7 @@ from common import BIN, READERS, command, digest, metadata, save
 CASES = [
     (reader, mode) for mode in ("scan", "full", "header", "bgzf") for reader in READERS
 ]
-CASES += [("blaze", "inflate"), ("blaze", "frame"), ("blaze", "strict")]
+CASES += [("blaze", "inflate"), ("blaze", "frame")]
 
 
 def validate(rows):
@@ -27,7 +27,6 @@ def validate(rows):
         "bgzf": (0, size),
         "frame": (records, size),
         "scan": (records, 0),
-        "strict": (records, 0),
         "full": (records, rows["htslib", "full"]["total"]),
     }
     for (reader, mode), row in rows.items():

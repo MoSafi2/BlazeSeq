@@ -7,7 +7,7 @@ from std.sys import argv
 
 
 def main() raises:
-    var reader = BamReader(argv()[1], strict=True)
+    var reader = BamReader(argv()[1])
     var buffer = List[Byte]()
     var offsets = List[Int]()
     offsets.append(0)
@@ -17,6 +17,7 @@ def main() raises:
         var next = reader.next_view()
         if not next:
             break
+        next.value().validate()
         buffer.extend(next.value()._data)
         offsets.append(len(buffer))
     var data = Span(buffer)
@@ -24,7 +25,7 @@ def main() raises:
         var start = perf_counter_ns()
         var hits = 0
         for i in range(len(offsets) - 1):
-            var layout = decode(
+            var layout = decode[True](
                 data[offsets[i] : offsets[i + 1]], reader.header()
             )
             if (layout.core.flags.bits & 2308) == 0 and layout.core.mapq >= 30:

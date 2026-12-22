@@ -678,7 +678,7 @@ struct AlignmentView[o: ImmOrigin, h: ImmOrigin = o, encoding: Int = SAM](
         record.replace(self)
 
     def _store_checked(self, mut record: DecodedAlignment):
-        # The reader requested a strict view, so failure is already contextual.
+        # Decoded reads check all tags before touching the destination.
         debug_assert(
             self._layout.core.storage == .bam
             or self._layout.core.storage == .sam

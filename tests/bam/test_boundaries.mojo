@@ -80,19 +80,17 @@ def frame(data: List[Byte]) -> List[Byte]:
     return result^
 
 
-def reader(
-    data: List[Byte], *, strict: Bool = False
-) raises -> BamReader[BgzfReader[MemoryReader]]:
+def reader(data: List[Byte]) raises -> BamReader[BgzfReader[MemoryReader]]:
     var stream = header()
     stream.extend(frame(data))
-    return BamReader(MemoryReader(member(stream)), capacity=1, strict=strict)
+    return BamReader(MemoryReader(member(stream)), capacity=1)
 
 
 def reject(data: List[Byte], reason: String) raises:
-    var r = reader(data, strict=True)
+    var r = reader(data)
     with assert_raises(contains=reason):
-        _ = r.next_view()
-    # The default may defer tags, but no malformed body may pass validate().
+        _ = r.next_decoded()
+    # Encoded rows may defer tags, but no malformed body may pass validate().
     var ordinary = reader(data)
     with assert_raises(contains=reason):
         ordinary.next_view().value().validate()
@@ -434,8 +432,8 @@ def test_auxiliary_validation() raises:
         var data = body()
         data.extend(Span(tags))
         with assert_raises():
-            var r = reader(data, strict=True)
-            _ = r.next_view()
+            var r = reader(data)
+            _ = r.next_decoded()
         var deferred = reader(data)
         var row = deferred.next_view().value()
         with assert_raises():

@@ -117,9 +117,9 @@ def _valid_scores[missing: Bool](scores: Span[Byte, _]) -> Bool:
     return True
 
 
-def decode(
-    d: Span[Byte, _], header: AlignmentHeader, strict: Bool = True
-) raises -> _Layout:
+def decode[
+    decoded: Bool
+](d: Span[Byte, _], header: AlignmentHeader) raises -> _Layout:
     """Check the layout and mandatory fields, resolving long CIGAR eagerly."""
     if len(d) < 32:
         raise Error("Short BAM core")
@@ -149,7 +149,7 @@ def decode(
         # A leading full soft clip can signal long CIGAR. Resolve the real
         # operations before any index, projection, or pileup observes the row.
         var soft_clip = op_count != 0 and _le32(d, name_end) == (n << 4) + 4
-        if strict or soft_clip:
+        if decoded or soft_clip:
             var placeholder = (
                 soft_clip and op_count == 2 and (d[name_end + 4] & 15) == 3
             )

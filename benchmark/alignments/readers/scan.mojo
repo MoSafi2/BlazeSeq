@@ -90,9 +90,7 @@ struct Decoded(Movable):
 
 def main() raises:
     var args = argv()
-    var reader = BamReader(
-        args[1], workers=Int(args[2]), backend=.libdeflate, strict=True
-    )
+    var reader = BamReader(args[1], workers=Int(args[2]), backend=.libdeflate)
     var count = 0
     var total = 0
     if args[3] == "raw":
@@ -110,6 +108,7 @@ def main() raises:
             count += 1
     elif args[3] == "checked":
         while case .some(row) = reader.next_view():
+            row.validate()
             total += len(row._data)
             count += 1
     elif args[3] == "full":

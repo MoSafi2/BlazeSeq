@@ -1,7 +1,6 @@
 # Phase 2 · Sequential SAM and BAM readers
 
 **Current API.** [Encoded reads defer auxiliary checks](../benchmark/alignments/suite/deferred-validation.md).
-Use `strict=True` to validate before publishing a view or encoded owner.
 `tags()` on encoded rows, `DecodedAlignment(row)` and `replace(row)` on a
 decoded owner can now raise. Direct decoded reads still validate every row.
 

@@ -1,4 +1,4 @@
-"""Time one checked alignment filter or raw BGZF drain, excluding compilation."""
+"""Time one encoded alignment filter or raw BGZF drain, excluding compilation."""
 
 from blazeseq import BamReader, BgzfBackend, BgzfReader, FileReader
 from blazeseq.io import read_into_span
@@ -24,7 +24,7 @@ def scan(
                 break
             count += got
     elif kind == "bam":
-        var bam = BamReader(path, backend=backend, workers=workers, strict=True)
+        var bam = BamReader(path, backend=backend, workers=workers)
         if bam.backend() != backend:
             raise Error("Unexpected BAM decoder")
         while case .some(row) = bam.next_view():

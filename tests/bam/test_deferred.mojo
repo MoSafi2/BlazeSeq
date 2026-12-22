@@ -76,12 +76,13 @@ def test_sam_reuse_and_lookup() raises:
     var tags = saved.tags()
     assert_equal(tags.get("NM").value().as_int(), 1)
     assert_true(not tags.get("ZZ"))
-    var strict = SamReader(MemoryReader(BAD), strict=True)
+    var decoded = DecodedAlignment(saved)
+    var bad = SamReader(MemoryReader(BAD))
     with assert_raises(contains="Duplicate alignment tag"):
-        _ = strict.read_into(saved)
-    assert_equal(saved.tag("NM").value().as_int(), 1)
+        _ = bad.read_into(decoded)
+    assert_equal(decoded.tag("NM").value().as_int(), 1)
     with assert_raises(contains="earlier failure"):
-        _ = strict.next_record()
+        _ = bad.next_record()
 
 
 def test_reader_error_context() raises:

@@ -258,8 +258,6 @@ def main() raises:
     var args = argv()
     var path = args[1]
     var workers = Int(args[3])
-    var strict = args[2] == "strict"
-    var mode = String("scan") if strict else args[2]
     if args[2] == "idle":
         print(0, 0)
     elif args[2] == "bgzf" or args[2] == "inflate":
@@ -267,8 +265,8 @@ def main() raises:
             raise Error("Delivery probes require one worker")
         drain(path, args[2])
     elif path.endswith(".bam"):
-        scan(BamReader(path, workers=workers, strict=strict), mode)
+        scan(BamReader(path, workers=workers), args[2])
     elif path.endswith(".bgz"):
-        scan(SamReader.open_bgzf(path, workers=workers, strict=strict), mode)
+        scan(SamReader.open_bgzf(path, workers=workers), args[2])
     else:
-        scan(SamReader(path, strict=strict), mode)
+        scan(SamReader(path), args[2])
