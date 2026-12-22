@@ -1,10 +1,14 @@
 """SAM field boundaries and checked integer decoding."""
+from std.memory import pack_bits
+from std.bit import count_trailing_zeros
+from blazeseq.CONSTS import simd_width
+from blazeseq.utils import memchr
 from blazeseq.alignment.fields import _valid_sequence, _CigarStats, CigarKind
 from blazeseq.alignment.tags import _TagNames, _hex
 from blazeseq.errors import ParseContext
 from blazeseq.io.fields import feature_score
 from blazeseq.alignment.header import AlignmentHeader
-from blazeseq.alignment.record import _Slice, _Layout, AlignmentFlags
+from blazeseq.alignment.record import _Slice, _Layout, _Core, AlignmentFlags
 
 
 def _unsigned(d: Span[Byte, _], limit: Int) raises -> Int:
@@ -37,11 +41,14 @@ def _check_cigar(data: Span[Byte, _], bases: Int) raises -> _CigarStats:
     var i = 0
     while i < len(data):
         var start = i
+        var count = 0
         while i < len(data) and 48 <= data[i] and data[i] <= 57:
+            count = count * 10 + Int(data[i]) - 48
+            if count > 2147483647:
+                raise Error("Integer outside SAM range")
             i += 1
         if start == i or i == len(data):
             raise Error("Incomplete CIGAR operation")
-        var count = _unsigned(data[start:i], 2147483647)
         var kind = CigarKind(data[i])
         if not (
             kind.consumes_query()
@@ -118,8 +125,9 @@ def _check_tags(data: Span[Byte, _]) raises:
         var kind = data[i + 3]
         i += 5
         var start = i
-        while i < len(data) and data[i] != 9:
-            i += 1
+        i = memchr(data, 9, start)
+        if i < 0:
+            i = len(data)
         var value = data[start:i]
         match kind:
             case 65:  # A
@@ -153,6 +161,27 @@ def _resolve(
     raise Error("Unknown SAM reference: ", key)
 
 
+@inline(.always)
+def _field_end(d: Span[Byte, _], start: Int) raises -> Int:
+    # Stop at the first non-printable byte. Later lanes may already be in
+    # another field, including optional text where spaces are significant.
+    var i = start
+    while i + simd_width <= len(d):
+        var v = d.unsafe_ptr().unsafe_load[width=simd_width](i)
+        var mask = pack_bits(v.lt(33) | v.gt(126))
+        if mask:
+            i += Int(count_trailing_zeros(mask))
+            if d[i] != 9:
+                raise Error("Invalid SAM field byte")
+            return i
+        i += simd_width
+    while i < len(d) and d[i] != 9:
+        if d[i] < 33 or d[i] > 126:
+            raise Error("Invalid SAM field byte")
+        i += 1
+    return i
+
+
 def scan(
     d: Span[Byte, _], header: AlignmentHeader, required: Bool
 ) raises -> _Layout:
@@ -163,11 +192,7 @@ def scan(
     var i = 0
     for j in range(11):
         var start = i
-        while i < len(d) and d[i] != 9:
-            # Required fields are printable ASCII without whitespace.
-            if d[i] < 33 or d[i] > 126:
-                raise Error("Invalid SAM field byte")
-            i += 1
+        i = _field_end(d, start)
         if start == i or (j < 10 and i == len(d)):
             raise Error("Expected 11 nonempty SAM fields")
         f[j] = _Slice(start, i)
@@ -192,7 +217,8 @@ def scan(
         raise Error("Invalid SEQ")
     var cigar = _optional(d, f[5])
     var stats = _check_cigar(cigar.get(d), bases.end - bases.start)
-    _check_tags(d[i:])
+    if i < len(d):
+        _check_tags(d[i:])
     var reference = _optional(d, f[2])
     var mate = _optional(d, f[6])
     var ref_id = _resolve(header, reference.get(d), required)
@@ -202,6 +228,9 @@ def scan(
     else:
         mate_id = _resolve(header, mate.get(d), required)
 
+    var flags = AlignmentFlags(UInt16(_unsigned(f[1].get(d), 65535)))
+    var pos = _unsigned(f[3].get(d), 2147483647) - 1
+    var mapq = Byte(_unsigned(f[4].get(d), 255))
     return _Layout(
         _optional(d, f[0]),
         reference,
@@ -211,15 +240,17 @@ def scan(
         bases,
         scores,
         _Slice(i, len(d)),
-        AlignmentFlags(UInt16(_unsigned(f[1].get(d), 65535))),
-        _unsigned(f[3].get(d), 2147483647) - 1,
-        Byte(_unsigned(f[4].get(d), 255)),
-        _unsigned(f[7].get(d), 2147483647) - 1,
-        _tlen(f[8].get(d)),
         bases.end - bases.start,
-        False,
-        ref_id,
-        mate_id,
+        _Core(
+            ref_id,
+            mate_id,
+            Int32(pos),
+            Int32(_unsigned(f[7].get(d), 2147483647) - 1),
+            Int32(_tlen(f[8].get(d))),
+            flags,
+            mapq,
+            False,
+        ),
     )
 
 

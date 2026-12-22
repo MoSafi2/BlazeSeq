@@ -181,9 +181,10 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         """Borrow the header and ordered reference dictionary."""
         return self._header
 
-    def _ensure(mut self, n: Int, limit: Int) raises:
-        if n > limit:
-            raise Error("BAM field exceeds capacity")
+    @inline(.never)
+    def _refill(mut self, n: Int, limit: Int) raises:
+        # Keep only the incomplete word or body. Grow geometrically, as bytes
+        # arrive, so an untrusted size prefix cannot force a large allocation.
         while len(self._buffer) < n:
             if self._buffer.is_eof():
                 raise Error("Truncated BAM input")
@@ -191,6 +192,14 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
                 self._buffer.grow_buffer(self._buffer.capacity(), limit)
             _ = self._buffer.compact_and_fill()
 
+    @inline(.always)
+    def _ensure(mut self, n: Int, limit: Int) raises:
+        if n > limit:
+            raise Error("BAM field exceeds capacity")
+        if len(self._buffer) < n:
+            self._refill(n, limit)
+
+    @inline(.always)
     def _word(mut self) raises -> Int:
         self._ensure(4, 4)
         return _le32(self._buffer.take(4), 0)
@@ -250,6 +259,19 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
                     _Slice(start, start + length - 1), bases
                 )
 
+    @inline(.always)
+    def _next_body(mut self) raises -> Optional[type_of(self._buffer.view())]:
+        """Frame one contiguous body. Only EOF before a length is clean."""
+        if not len(self._buffer):
+            if self._buffer.is_eof() or not self._buffer.compact_and_fill():
+                return None
+        var size = self._word()
+        if size < 32 or size > 2147483647:
+            raise Error("Invalid BAM record size")
+        # Consume the prefix separately so a body exactly at the limit fits.
+        self._ensure(size, self._maximum)
+        return self._buffer.take(size)
+
     def next_view[
         o: MutOrigin
     ](ref[o] self,) raises ParseError -> Optional[Self._Row[o]]:
@@ -264,16 +286,9 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             )
         self._failed = True
         try:
-            if not len(self._buffer) and not self._buffer.is_eof():
-                _ = self._buffer.compact_and_fill()
-            if not len(self._buffer):
+            guard case .some(data) = self._next_body() else:
                 self._failed = False
                 return None
-            var size = self._word()
-            if size < 32 or size > 2147483647:
-                raise Error("Invalid BAM record size")
-            self._ensure(size, self._maximum)
-            var data = self._buffer.take(size)
             var layout = decode(data, self._header)
             self._number += 1
             self._failed = False

@@ -1,5 +1,7 @@
 """Owned typed auxiliary values. Offsets survive list growth and owner moves."""
 
+from std.memory import bitcast
+from std.sys import size_of
 from .fields import _valid_tag_name
 from .tags import (
     TagValue,
@@ -22,12 +24,11 @@ comptime _DTYPES = (
 
 
 @fieldwise_init
-struct _Entry(ImplicitlyCopyable):
-    # The text arena holds the name, kind and optional subtype or string.
-    var key: Int
-    var value: Int  # integer, character, or offset in the corresponding pool
+struct _Entry(Movable):
+    # Keep fixed-size metadata inline. Only Z/H payloads use the text arena.
+    var header: Array[Byte, 4]  # name, kind, array subtype or zero
+    var value: Int  # scalar bits or offset into the corresponding pool
     var length: Int
-    var floating: Float64
 
 
 struct _TagStore(Movable):
@@ -75,24 +76,27 @@ struct _TagStore(Movable):
         comptime for i in range(len(_DTYPES)):
             self.pool[_DTYPES[i]]().clear()
 
+    # Keep seven typed array conversions out of the scalar tag loop.
+    @inline(.never)
+    def _append_array(mut self, field: AlignmentTag, mut entry: _Entry):
+        var subtype = field._value[0]
+        entry.header[3] = subtype
+        comptime for i in range(len(_DTYPES)):
+            comptime d = _DTYPES[i]
+            if subtype == _subtype[d]():
+                ref dst = self.pool[d]()
+                entry.value = len(dst)
+                var values = field._array[d]()
+                entry.length = len(values)
+                values._append_to(dst)
+                return
+
+    @inline(.always)
     def append(mut self, field: AlignmentTag):
-        var entry = _Entry(len(self.text), 0, 0, 0.0)
-        self.text.extend(field._name)
         var kind = field._kind[0]
-        self.text.append(kind)
+        var entry = _Entry([field._name[0], field._name[1], kind, 0], 0, 0)
         if kind == 66:  # B
-            var subtype = field._value[0]
-            self.text.append(subtype)
-            comptime for i in range(len(_DTYPES)):
-                comptime d = _DTYPES[i]
-                if subtype == _subtype[d]():
-                    ref dst = self.pool[d]()
-                    entry.value = len(dst)
-                    var values = field._array[d]()
-                    entry.length = len(values)
-                    dst.reserve(len(dst) + len(values))
-                    for v in values:
-                        dst.append(v)
+            self._append_array(field, entry)
         elif kind == 90 or kind == 72:  # Z, H
             entry.value = len(self.text)
             entry.length = len(field._value)
@@ -100,10 +104,11 @@ struct _TagStore(Movable):
         elif kind == 65:
             entry.value = Int(field._value[0])
         elif kind == 102 or kind == 100:
-            entry.floating = field._float()
+            comptime assert size_of[Int]() == size_of[Float64]()
+            entry.value = Int(bitcast[DType.int64](field._float()))
         else:
             entry.value = _integer(kind, field._value, field._packed)
-        self.entries.append(entry)
+        self.entries.append(entry^)
 
 
 @fieldwise_init
@@ -111,36 +116,40 @@ struct DecodedTag[o: ImmOrigin](TagValue):
     """Borrow one materialized auxiliary value from a DecodedAlignment."""
 
     var _store: Pointer[_TagStore, Self.o]
-    comptime Text = StringSpan[
-        origin=type_of(Span(Span[_TagStore, Self.o]()[0].text)).origin
-    ]
-    var _entry: _Entry
+    var _index: Int
+    # A tag can expose text from the inline header or the payload arena.
+    # Both are interior borrows of the store, never of the iterator.
+    comptime _TextOrigin = origin_of(
+        Span[_TagStore, Self.o]()[0].entries[0].header,
+        Span[_TagStore, Self.o]()[0].text[0],
+    )
+    comptime Text = StringSpan[origin=Self._TextOrigin]
+
+    def _header(self) -> Span[Byte, Self._TextOrigin]:
+        return Span(self._store[].entries[self._index].header)
+
+    def _payload(self) -> Span[Byte, Self._TextOrigin]:
+        ref entry = self._store[].entries[self._index]
+        return Span(self._store[].text)[
+            entry.value : entry.value + entry.length
+        ]
 
     def _code(self) -> Byte:
-        return self._store[].text[self._entry.key + 2]
+        return self._store[].entries[self._index].header[2]
 
-    def name(
-        self,
-    ) -> StringSpan[origin=type_of(Span(self._store[].text)).origin]:
+    def name(self) -> Self.Text:
         """Return the two-character key."""
-        var i = self._entry.key
-        return StringSpan(unsafe_from_utf8=Span(self._store[].text)[i : i + 2])
+        return Self.Text(unsafe_from_utf8=self._header()[:2])
 
-    def kind(
-        self,
-    ) -> StringSpan[origin=type_of(Span(self._store[].text)).origin]:
+    def kind(self) -> Self.Text:
         """Return the original scalar or container type code."""
-        var i = self._entry.key + 2
-        return StringSpan(unsafe_from_utf8=Span(self._store[].text)[i : i + 1])
+        return Self.Text(unsafe_from_utf8=self._header()[2:3])
 
-    def subtype(
-        self,
-    ) raises -> StringSpan[origin=type_of(Span(self._store[].text)).origin]:
+    def subtype(self) raises -> Self.Text:
         """Return the element code for a B array."""
         if self._code() != 66:
             raise Error("Expected array tag")
-        var i = self._entry.key + 3
-        return StringSpan(unsafe_from_utf8=Span(self._store[].text)[i : i + 1])
+        return Self.Text(unsafe_from_utf8=self._header()[3:])
 
     def as_int(self) raises -> Int:
         """Return the signed or unsigned integer as a machine integer."""
@@ -154,19 +163,21 @@ struct DecodedTag[o: ImmOrigin](TagValue):
             and k != 73
         ):
             raise Error("Expected integer tag")
-        return self._entry.value
+        return self._store[].entries[self._index].value
 
     def as_float(self) raises -> Float64:
         """Return an f or d value."""
         if self._code() != 102 and self._code() != 100:
             raise Error("Expected floating-point tag")
-        return self._entry.floating
+        return bitcast[DType.float64](
+            Int64(self._store[].entries[self._index].value)
+        )
 
     def as_char(self) raises -> Byte:
         """Return the ASCII byte for an A tag."""
         if self._code() != 65:
             raise Error("Expected character tag")
-        return Byte(self._entry.value)
+        return Byte(self._store[].entries[self._index].value)
 
     def _with_z_bytes[
         T: Movable, E: Movable & Deinitable
@@ -175,32 +186,19 @@ struct DecodedTag[o: ImmOrigin](TagValue):
     ) raises E -> T:
         if self._code() != 90:
             raise wrong_type^
-        var i = self._entry.value
-        return consume(Span(self._store[].text)[i : i + self._entry.length])
+        return consume(self._payload())
 
-    def as_string(
-        self,
-    ) raises -> StringSpan[origin=type_of(Span(self._store[].text)).origin]:
+    def as_string(self) raises -> Self.Text:
         """Borrow Z text, validating UTF-8 at text access."""
         if self._code() != 90:
             raise Error("Expected string tag")
-        var i = self._entry.value
-        return StringSpan(
-            from_utf8=Span(self._store[].text)[i : i + self._entry.length]
-        )
+        return Self.Text(from_utf8=self._payload())
 
-    def as_hex(
-        self,
-    ) raises -> StringSpan[origin=type_of(Span(self._store[].text)).origin]:
+    def as_hex(self) raises -> Self.Text:
         """Borrow the validated hex digits of an H tag."""
         if self._code() != 72:
             raise Error("Expected hex tag")
-        var i = self._entry.value
-        return StringSpan(
-            unsafe_from_utf8=Span(self._store[].text)[
-                i : i + self._entry.length
-            ]
-        )
+        return Self.Text(unsafe_from_utf8=self._payload())
 
     def decode_array_into[d: DType](self, mut dst: List[Scalar[d]]) raises:
         """Copy the matching B array into reusable typed storage."""
@@ -217,8 +215,10 @@ struct DecodedTag[o: ImmOrigin](TagValue):
         """
         if self.subtype().as_bytes()[0] != _subtype[d]():
             raise Error("Wrong alignment array dtype")
-        var i = self._entry.value
-        return Span(self._store[].pool[d]())[i : i + self._entry.length]
+        ref entry = self._store[].entries[self._index]
+        return Span(self._store[].pool[d]())[
+            entry.value : entry.value + entry.length
+        ]
 
 
 @fieldwise_init
@@ -242,9 +242,11 @@ struct DecodedTags[o: ImmOrigin](Sized, TagCollection):
         var key = name.as_bytes()
         if len(key) != 2 or not _valid_tag_name(key[0], key[1]):
             raise Error("Invalid alignment tag name")
-        for field in self:
-            if field.name() == name:
-                return field
+        ref entries = self._store[].entries
+        for i in range(len(entries)):
+            ref h = entries[i].header
+            if h[0] == key[0] and h[1] == key[1]:
+                return DecodedTag(self._store, i)
         return None
 
 
@@ -258,4 +260,4 @@ struct _DecodedTagIter[o: ImmOrigin](Iterator, TagIterator):
         if self.index >= len(self.store[].entries):
             raise StopIteration()
         self.index += 1
-        return Self.Element(self.store, self.store[].entries[self.index - 1])
+        return Self.Element(self.store, self.index - 1)

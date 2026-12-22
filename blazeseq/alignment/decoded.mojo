@@ -1,6 +1,6 @@
 """Reusable, independently owned logical alignment fields."""
 
-from .record import Alignment, AlignmentFlags, AlignmentView, _Slice
+from .record import _AlignmentScalars, _Core, AlignmentView, _Slice
 from .fields import (
     AlignmentSequence,
     AlignmentQuality,
@@ -50,6 +50,11 @@ struct DecodedCigar[o: ImmOrigin](CigarOperations, ImplicitlyCopyable):
         """Yield operations in stored order."""
         return Self.Iter(self._ops, 0)
 
+    def decode_into(self, mut dst: List[CigarOp]):
+        """Copy already materialized operations into reusable storage."""
+        dst.clear()
+        dst.extend(self._ops)
+
     def query_length(self) -> Int:
         """Count query bases consumed, including soft clips."""
         return self._stats.query
@@ -64,7 +69,7 @@ struct DecodedCigar[o: ImmOrigin](CigarOperations, ImplicitlyCopyable):
             writer.write(op)
 
 
-struct DecodedAlignment(Alignment, Movable):
+struct DecodedAlignment(Movable, _AlignmentScalars):
     """Own decoded fields, reusing storage across successful reads.
 
     A new owner represents an unmapped read with missing fields. Borrowed
@@ -95,13 +100,7 @@ struct DecodedAlignment(Alignment, Movable):
     var _name: _Slice
     var _reference: _Slice
     var _mate: _Slice
-    var _flags: AlignmentFlags
-    var _ref_id: Optional[Int]
-    var _mate_id: Optional[Int]
-    var _position: Optional[Int]
-    var _mate_position: Optional[Int]
-    var _mapq: Optional[Byte]
-    var _tlen: Int
+    var _scalars: _Core
     var _bases: List[Byte]
     var _scores: List[Byte]
     var _ops: List[CigarOp]
@@ -114,13 +113,7 @@ struct DecodedAlignment(Alignment, Movable):
         self._name = _Slice(0, 0)
         self._reference = _Slice(0, 0)
         self._mate = _Slice(0, 0)
-        self._flags = AlignmentFlags.UNMAPPED
-        self._ref_id = None
-        self._mate_id = None
-        self._position = None
-        self._mate_position = None
-        self._mapq = None
-        self._tlen = 0
+        self._scalars = _Core.missing()
         self._bases = List[Byte]()
         self._scores = List[Byte]()
         self._ops = List[CigarOp]()
@@ -146,14 +139,12 @@ struct DecodedAlignment(Alignment, Movable):
         self._names.clear()
         self._name = self._save(row.qname())
         self._reference = self._save(row.reference_name())
-        self._mate = self._save(row.mate_reference_name())
-        self._flags = row.flags()
-        self._ref_id = row.reference_id()
-        self._mate_id = row.mate_reference_id()
-        self._position = row.position()
-        self._mate_position = row.mate_position()
-        self._mapq = row.mapping_quality()
-        self._tlen = row.template_length()
+        self._mate = (
+            self._reference if row._layout._same_reference() else self._save(
+                row.mate_reference_name()
+            )
+        )
+        self._scalars = row._core()
         row.sequence().decode_into(self._bases)
         row.quality().decode_into(self._scores)
         row.cigar().decode_into(self._ops)
@@ -193,33 +184,8 @@ struct DecodedAlignment(Alignment, Movable):
         """Borrow the resolved mate reference name."""
         return StringSpan(unsafe_from_utf8=self._mate.get(Span(self._names)))
 
-    def flags(self) -> AlignmentFlags:
-        """Return the original flags."""
-        return self._flags
-
-    def reference_id(self) -> Optional[Int]:
-        """Return the dictionary index when available."""
-        return self._ref_id
-
-    def mate_reference_id(self) -> Optional[Int]:
-        """Return the mate dictionary index when available."""
-        return self._mate_id
-
-    def position(self) -> Optional[Int]:
-        """Return the zero-based start when available."""
-        return self._position
-
-    def mate_position(self) -> Optional[Int]:
-        """Return the zero-based mate start when available."""
-        return self._mate_position
-
-    def mapping_quality(self) -> Optional[Byte]:
-        """Return MAPQ, absent for 255."""
-        return self._mapq
-
-    def template_length(self) -> Int:
-        """Return signed TLEN."""
-        return self._tlen
+    def _core(ref[_] self) -> ref[self] _Core:
+        return self._scalars
 
     def sequence_length(self) -> Int:
         """Count stored bases."""

@@ -15,16 +15,8 @@ def main() raises:
     var total = 0
     if mode == "frame":
         # Internal lower bound, only after an independent checked read.
-        while True:
-            if not len(reader._buffer):
-                _ = reader._buffer.compact_and_fill()
-                if not len(reader._buffer):
-                    break
-            var size = reader._word()
-            if size < 32 or size > 2147483647:
-                raise Error("Bad BAM size")
-            reader._ensure(size, reader._maximum)
-            total += len(reader._buffer.take(size))
+        while case .some(body) = reader._next_body():
+            total += len(body)
             count += 1
     elif mode == "checked":
         while case .some(row) = reader.next_view():

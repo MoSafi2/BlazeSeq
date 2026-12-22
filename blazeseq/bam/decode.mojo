@@ -4,7 +4,7 @@ from blazeseq.CONSTS import simd_width
 from blazeseq.utils import memchr
 from blazeseq.alignment.fields import _le32, _CigarStats, CigarKind
 from blazeseq.alignment.tags import _TagNames, _hex, _width
-from blazeseq.alignment.record import _Slice, _Layout, AlignmentFlags
+from blazeseq.alignment.record import _Slice, _Layout, _Core, AlignmentFlags
 from blazeseq.alignment import AlignmentHeader
 
 
@@ -139,7 +139,9 @@ def decode(d: Span[Byte, _], header: AlignmentHeader) raises -> _Layout:
         and _le32(d, name_end) == (n << 4) + 4
         and (d[name_end + 4] & 15) == 3
     )
-    var cigar = _check_aux(d, aux, _Slice(name_end, seq), placeholder)
+    var cigar = _Slice(name_end, seq)
+    if aux < len(d):
+        cigar = _check_aux(d, aux, cigar, placeholder)
     var stats = _CigarStats(0, 0, 0)
     for p in range(cigar.start, cigar.end, 4):
         var op = _le32(d, p)
@@ -166,13 +168,15 @@ def decode(d: Span[Byte, _], header: AlignmentHeader) raises -> _Layout:
         _Slice(seq, qual),
         scores,
         _Slice(aux, len(d)),
-        AlignmentFlags(flags),
-        pos,
-        d[9],
-        mate_pos,
-        _signed(d, 28),
         n,
-        True,
-        ref_id,
-        mate_id,
+        _Core(
+            ref_id,
+            mate_id,
+            Int32(pos),
+            Int32(mate_pos),
+            Int32(_signed(d, 28)),
+            AlignmentFlags(flags),
+            d[9],
+            True,
+        ),
     )

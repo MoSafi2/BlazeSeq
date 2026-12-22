@@ -1,17 +1,25 @@
 """Shared validation and borrowed access for SAM and BAM auxiliary fields."""
 
 from std.builtin.globals import global_constant
-from std.memory import bitcast
+from std.memory import bitcast, unsafe_memcpy
+from std.sys import Endian, size_of
+from blazeseq.utils import memchr
 from std.os import abort
 from .fields import _valid_tag_name, _le32
 
 
-def _index(c: Byte) -> Int:
-    if c >= 97:
-        return Int(c) - 97
-    if c >= 65:
-        return Int(c) - 65 + 26
-    return Int(c) - 48 + 52
+def _tag_indices() -> Array[Byte, 256]:
+    # The same table checks both columns. Only the second permits digits.
+    var indices = Array[Byte, 256](fill=255)
+    for i in range(26):
+        indices[65 + i] = Byte(i)
+        indices[97 + i] = Byte(26 + i)
+    for i in range(10):
+        indices[48 + i] = Byte(52 + i)
+    return indices^
+
+
+comptime _TAG_INDICES = _tag_indices()
 
 
 struct _TagNames(Movable):
@@ -27,10 +35,12 @@ struct _TagNames(Movable):
 
     def mark(mut self, a: Byte, b: Byte) raises -> Bool:
         """Validate a key and return whether it was already present."""
-        if not _valid_tag_name(a, b):
+        ref indices = global_constant[_TAG_INDICES]()
+        var i = Int(indices[Int(a)])
+        var j = indices[Int(b)]
+        if i >= 52 or j >= 62:
             raise Error("Invalid alignment tag name")
-        var i = _index(a)
-        var bit = UInt64(1) << UInt64(_index(b))
+        var bit = UInt64(1) << UInt64(j)
         var duplicate = (self.seen[i] & bit) != 0
         self.seen[i] |= bit
         return duplicate
@@ -147,6 +157,31 @@ struct AlignmentArray[d: DType, o: ImmOrigin](ImplicitlyCopyable, Sized):
             A forward iterator over typed scalar values.
         """
         return _ArrayIter[Self.d, Self.o](self, 0)
+
+    def _append_to(self, mut dst: List[Scalar[Self.d]]):
+        if not self._count:
+            return
+        comptime if Endian.native() == Endian.little:
+            if self._packed:
+                # The payload may be unaligned. Copy bytes to aligned list
+                # storage without forming a typed pointer into the source.
+                var offset = len(dst)
+                var n = self._count * size_of[Scalar[Self.d]]()
+                debug_assert(
+                    n == len(self._data), "Invalid packed array extent"
+                )
+                dst.resize(offset + self._count, 0)
+                unsafe_memcpy(
+                    dest=dst.unsafe_ptr()
+                    .unsafe_offset(offset)
+                    .unsafe_bitcast[Byte](),
+                    src=self._data.unsafe_ptr(),
+                    count=n,
+                )
+                return
+        dst.reserve(len(dst) + self._count)
+        for value in self:
+            dst.append(value)
 
     def _read(self, mut offset: Int) -> Scalar[Self.d]:
         comptime code = _subtype[Self.d]()
@@ -427,9 +462,7 @@ struct AlignmentTag[o: ImmOrigin](TagValue):
         """Decode a B array into reusable typed storage."""
         var values = self.as_array[d]()
         dst.clear()
-        dst.reserve(len(values))
-        for value in values:
-            dst.append(value)
+        values._append_to(dst)
 
     def _array[d: DType](self) -> AlignmentArray[d, Self.o]:
         if self._packed:
@@ -493,6 +526,7 @@ struct _TagIter[o: ImmOrigin](Iterator, TagIterator):
     var packed: Bool
     var offset: Int
 
+    @inline(.always)
     def __next__(mut self) raises StopIteration -> Self.Element:
         var d = self.data
         var i = self.offset
@@ -503,12 +537,12 @@ struct _TagIter[o: ImmOrigin](Iterator, TagIterator):
         var start = i + (3 if self.packed else 5)
         var end = start
         if not self.packed:
-            while end < len(d) and d[end] != 9:
-                end += 1
+            end = memchr(d, 9, start)
+            if end < 0:
+                end = len(d)
             self.offset = end + 1
         elif d[k] == 90 or d[k] == 72:
-            while d[end] != 0:
-                end += 1
+            end = memchr(d, 0, start)
             self.offset = end + 1
         else:
             if d[k] == 66:

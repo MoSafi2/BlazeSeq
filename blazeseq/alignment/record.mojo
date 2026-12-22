@@ -20,6 +20,7 @@ from .fields import (
     _CigarStats,
     AlignmentQuality,
     SAM,
+    BAM,
     OWNED,
 )
 
@@ -396,6 +397,24 @@ struct _Slice(ImplicitlyCopyable):
 
 
 @fieldwise_init
+struct _Core(ImplicitlyCopyable):
+    # Both parsers check signed coordinates and TLEN before narrowing.
+    # Dictionary indices stay machine-sized for headerless and text SAM.
+    var ref_id: Int
+    var mate_id: Int
+    var pos: Int32
+    var mate_pos: Int32
+    var tlen: Int32
+    var flags: AlignmentFlags
+    var mapq: Byte
+    var packed: Bool
+
+    @staticmethod
+    def missing() -> Self:
+        return Self(-1, -1, -1, -1, 0, AlignmentFlags.UNMAPPED, 255, False)
+
+
+@fieldwise_init
 struct _Layout(ImplicitlyCopyable):
     # Reference offsets address the name dictionary for borrowed BAM rows.
     # Other offsets are relative to the record, never to its input buffer.
@@ -407,15 +426,16 @@ struct _Layout(ImplicitlyCopyable):
     var bases: _Slice
     var scores: _Slice
     var tags: _Slice
-    var flags: AlignmentFlags
-    var pos: Int
-    var mapq: Byte
-    var mate_pos: Int
-    var tlen: Int
     var length: Int
-    var packed: Bool
-    var ref_id: Int
-    var mate_id: Int
+    var core: _Core
+
+    def _same_reference(self) -> Bool:
+        # Equal *unresolved* SAM IDs can name distinct references. Use the
+        # actual slices, which also handle RNEXT "=" without string compares.
+        return (
+            self.reference.start == self.mate.start
+            and self.reference.end == self.mate.end
+        )
 
     def sequence_view[
         encoding: Int, o: ImmOrigin
@@ -423,7 +443,7 @@ struct _Layout(ImplicitlyCopyable):
         return AlignmentSequence[o, encoding](
             self.bases.get(data),
             self.length,
-            self.packed,
+            self.core.packed,
         )
 
     def quality_view[
@@ -431,7 +451,7 @@ struct _Layout(ImplicitlyCopyable):
     ](self, data: Span[Byte, o]) -> AlignmentQuality[o]:
         return AlignmentQuality(
             self.scores.get(data),
-            Byte(0 if self.packed else 33),
+            Byte(0 if self.core.packed else 33),
         )
 
     def cigar_view[
@@ -439,7 +459,7 @@ struct _Layout(ImplicitlyCopyable):
     ](self, data: Span[Byte, o]) -> AlignmentCigar[o]:
         return AlignmentCigar(
             self.cigar.get(data),
-            self.packed,
+            self.core.packed,
             self.stats,
         )
 
@@ -456,11 +476,47 @@ def _mapq(value: Byte) -> Optional[Byte]:
     return value
 
 
-trait _EncodedAlignment(Alignment):
+trait _AlignmentScalars(Alignment):
+    def _core(ref[_] self) -> ref[self] _Core:
+        ...
+
+    def flags(self) -> AlignmentFlags:
+        """Return the complete SAM flag mask."""
+        return self._core().flags
+
+    def reference_id(self) -> Optional[Int]:
+        """Zero-based dictionary index, absent for * or headerless SAM."""
+        return _position(self._core().ref_id)
+
+    def mate_reference_id(self) -> Optional[Int]:
+        """Zero-based mate dictionary index when available."""
+        return _position(self._core().mate_id)
+
+    def position(self) -> Optional[Int]:
+        """Return the zero-based alignment start if available."""
+        return _position(Int(self._core().pos))
+
+    def mate_position(self) -> Optional[Int]:
+        """Return the zero-based mate start if available."""
+        return _position(Int(self._core().mate_pos))
+
+    def mapping_quality(self) -> Optional[Byte]:
+        """Return MAPQ, treating 255 as unavailable."""
+        return _mapq(self._core().mapq)
+
+    def template_length(self) -> Int:
+        """Return the signed template length."""
+        return Int(self._core().tlen)
+
+
+trait _EncodedAlignment(_AlignmentScalars):
     """Read scalar fields from the validated record layout."""
 
     def _metadata(ref[_] self) -> ref[self] _Layout:
         ...
+
+    def _core(ref[_] self) -> ref[self] _Core:
+        return self._metadata().core
 
     def _cigar_stats(self) -> _CigarStats:
         return self._metadata().stats
@@ -468,7 +524,7 @@ trait _EncodedAlignment(Alignment):
     def _uses_cg(self) -> Bool:
         # Only expanded BAM CIGARs point inside the auxiliary payload.
         ref layout = self._metadata()
-        return layout.packed and layout.cigar.start > layout.tags.start
+        return layout.core.packed and layout.cigar.start > layout.tags.start
 
     def sequence_length(self) -> Int:
         """Count stored bases, returning zero for missing sequence."""
@@ -476,35 +532,7 @@ trait _EncodedAlignment(Alignment):
 
     def is_bam(self) -> Bool:
         """Return whether the backing record uses BAM encoding."""
-        return self._metadata().packed
-
-    def flags(self) -> AlignmentFlags:
-        """Return the complete SAM flag mask."""
-        return self._metadata().flags
-
-    def reference_id(self) -> Optional[Int]:
-        """Zero-based dictionary index, absent for * or headerless SAM."""
-        return _position(self._metadata().ref_id)
-
-    def mate_reference_id(self) -> Optional[Int]:
-        """Zero-based mate dictionary index when available."""
-        return _position(self._metadata().mate_id)
-
-    def position(self) -> Optional[Int]:
-        """Return the zero-based alignment start if available."""
-        return _position(self._metadata().pos)
-
-    def mate_position(self) -> Optional[Int]:
-        """Return the zero-based mate start if available."""
-        return _position(self._metadata().mate_pos)
-
-    def mapping_quality(self) -> Optional[Byte]:
-        """Return MAPQ, treating 255 as unavailable."""
-        return _mapq(self._metadata().mapq)
-
-    def template_length(self) -> Int:
-        """Return the signed template length."""
-        return self._metadata().tlen
+        return self._metadata().core.packed
 
 
 @fieldwise_init
@@ -588,7 +616,10 @@ struct AlignmentView[o: ImmOrigin, h: ImmOrigin = o, encoding: Int = SAM](
         Returns:
             An iterable view over the original SAM or BAM fields.
         """
-        return AlignmentTags(self.raw_tags(), self.is_bam())
+        comptime if Self.encoding == OWNED:
+            return AlignmentTags(self.raw_tags(), self.is_bam())
+        else:
+            return AlignmentTags(self.raw_tags(), Self.encoding == BAM)
 
     def raw_tags(self) -> Span[Byte, Self.o]:
         """Native BAM auxiliary bytes or tab-delimited SAM tags."""
@@ -649,15 +680,8 @@ struct AlignmentRecord(Movable, _EncodedAlignment):
             bases=missing,
             scores=missing,
             tags=missing,
-            flags=AlignmentFlags.UNMAPPED,
-            pos=-1,
-            mapq=255,
-            mate_pos=-1,
-            tlen=0,
             length=0,
-            packed=False,
-            ref_id=-1,
-            mate_id=-1,
+            core=_Core.missing(),
         )
 
     def __init__[
@@ -674,14 +698,18 @@ struct AlignmentRecord(Movable, _EncodedAlignment):
         self._data.clear()
         self._data.extend(row._data)
         var layout = row._layout
-        if layout.packed:
+        if layout.core.packed:
             # The reader's header can disappear while this owner is retained.
+            var same = layout._same_reference()
             var start = len(self._data)
             self._data.extend(layout.reference.get(row._references))
             layout.reference = _Slice(start, len(self._data))
-            start = len(self._data)
-            self._data.extend(layout.mate.get(row._references))
-            layout.mate = _Slice(start, len(self._data))
+            if same:
+                layout.mate = layout.reference
+            else:
+                start = len(self._data)
+                self._data.extend(layout.mate.get(row._references))
+                layout.mate = _Slice(start, len(self._data))
         self._layout = layout
 
     def view(

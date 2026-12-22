@@ -27,6 +27,6 @@ def main() raises:
             var layout = decode(
                 data[offsets[i] : offsets[i + 1]], reader.header()
             )
-            if (layout.flags.bits & 2308) == 0 and layout.mapq >= 30:
+            if (layout.core.flags.bits & 2308) == 0 and layout.core.mapq >= 30:
                 hits += 1
         print(len(offsets) - 1, hits, perf_counter_ns() - start)

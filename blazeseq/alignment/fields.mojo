@@ -1,5 +1,8 @@
 """Borrowed logical fields over ASCII or packed alignment data."""
 
+from std.builtin.globals import global_constant
+from blazeseq.CONSTS import simd_width
+
 comptime SAM = 0
 """Text alignment encoding."""
 comptime BAM = 1
@@ -14,7 +17,14 @@ def _letter(c: Byte) -> Bool:
 
 def _valid_sequence(data: Span[Byte, _]) -> Bool:
     """Check SAM sequence content after handling the missing-field marker."""
-    for ch in data:
+    var i = 0
+    while i + simd_width <= len(data):
+        var v = data.unsafe_ptr().unsafe_load[width=simd_width](i)
+        var lower = v | 32
+        if ((lower.lt(97) | lower.gt(122)) & v.ne(61) & v.ne(46)).reduce_or():
+            return False
+        i += simd_width
+    for ch in data[i:]:
         if not _letter(ch) and ch != 61 and ch != 46:
             return False
     return True
@@ -74,6 +84,21 @@ struct _ByteIter[Field: AlignmentBytes](Iterator):
         return self.field._byte_at(self.index - 1)
 
 
+comptime _ALPHABET = "=ACMGRSVTWYHKDBN"
+
+
+def _base_pairs() -> Array[SIMD[DType.uint8, 2], 256]:
+    # One packed byte selects two ASCII bases in storage order.
+    var alphabet = StringSpan(_ALPHABET).as_bytes()
+    var pairs = Array[SIMD[DType.uint8, 2], 256](fill=0)
+    for i in range(256):
+        pairs[i] = SIMD[DType.uint8, 2](alphabet[i >> 4], alphabet[i & 15])
+    return pairs^
+
+
+comptime _PAIRS = _base_pairs()
+
+
 @fieldwise_init
 struct AlignmentSequence[o: ImmOrigin, encoding: Int](
     AlignmentBases, ImplicitlyCopyable
@@ -94,15 +119,34 @@ struct AlignmentSequence[o: ImmOrigin, encoding: Int](
             raise Error("Invalid base index")
         return self._byte_at(i)
 
+    @inline(.always)
+    def _is_packed(self) -> Bool:
+        comptime if Self.encoding == OWNED:
+            return self._packed
+        else:
+            return Self.encoding == BAM
+
     def _byte_at(self, i: Int) -> Byte:
-        var packed = (
-            self._packed if Self.encoding == OWNED else Self.encoding == BAM
-        )
-        if packed:
+        if self._is_packed():
             var x = Int(self._bytes[i // 2])
-            var alphabet = StringSpan("=ACMGRSVTWYHKDBN")
-            return alphabet.as_bytes()[(x >> ((1 - i % 2) * 4)) & 15]
+            return StringSpan(_ALPHABET).as_bytes()[
+                (x >> ((1 - i % 2) * 4)) & 15
+            ]
         return self._bytes[i]
+
+    def decode_into(self, mut dst: List[Byte]):
+        """Replace dst with ASCII bases, ignoring the odd BAM padding nibble."""
+        if not self._is_packed():
+            dst.clear()
+            dst.extend(self._bytes)
+            return
+        dst.resize(self._size, 0)
+        ref pairs = global_constant[_PAIRS]()
+        for i in range(self._size // 2):
+            # Two output lanes fit because only complete pairs enter the loop.
+            dst.unsafe_ptr().unsafe_store(2 * i, pairs[Int(self._bytes[i])])
+        if self._size & 1:
+            dst[self._size - 1] = self._byte_at(self._size - 1)
 
     def write_to[w: Writer](self, mut writer: w):
         """Write bases as ASCII text."""
@@ -129,6 +173,22 @@ struct AlignmentQuality[o: ImmOrigin](AlignmentBytes, ImplicitlyCopyable):
 
     def _byte_at(self, i: Int) -> Byte:
         return self._bytes[i] - self._offset
+
+    def decode_into(self, mut dst: List[Byte]):
+        """Copy numeric scores or remove the SAM offset in full vectors."""
+        if self._offset == 0:
+            dst.clear()
+            dst.extend(self._bytes)
+            return
+        dst.resize(len(self), 0)
+        var i = 0
+        while i + simd_width <= len(self):
+            var v = self._bytes.unsafe_ptr().unsafe_load[width=simd_width](i)
+            dst.unsafe_ptr().unsafe_store(i, v - self._offset)
+            i += simd_width
+        while i < len(self):
+            dst[i] = self._byte_at(i)
+            i += 1
 
     def write_to[w: Writer](self, mut writer: w):
         """Write quality scores as Phred+33 text."""
