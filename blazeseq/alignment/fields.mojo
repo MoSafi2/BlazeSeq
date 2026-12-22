@@ -1,5 +1,6 @@
 """Borrowed logical fields over ASCII or packed alignment data."""
 
+from std.os import abort
 from std.builtin.globals import global_constant
 from blazeseq.CONSTS import simd_width
 
@@ -36,6 +37,10 @@ def _valid_tag_name(first: Byte, second: Byte) -> Bool:
 
 @inline(.always)
 def _le32(data: Span[Byte, _], p: Int) -> Int:
+    # Callers validate the field before access. Check the complete range
+    # here so inlining does not leave four separate span bounds checks.
+    if p < 0 or p > len(data) - 4:
+        abort("Internal error: incomplete 32-bit alignment field")
     return Int(
         UInt32.from_bytes[endian=.little](
             [data[p], data[p + 1], data[p + 2], data[p + 3]]

@@ -3,6 +3,8 @@ from blazeseq.io import (
     BgzfBackend,
     BgzfReader,
     MemoryReader,
+    Reader,
+    ByteSink,
     read_into_span,
 )
 from blazeseq.io.bgzf_backend import _Decoder
@@ -400,6 +402,64 @@ def test_parallel_failure_order() raises:
             assert_equal(read_into_span(reader, Span(buf), 64), UInt64(3))
             assert_equal(read_into_span(reader, Span(buf), 64), UInt64(0))
             assert_true(reader.missing_eof_marker())
+
+
+@fieldwise_init
+struct _ForwardOnly(Reader):
+    comptime requires_init = False
+    var calls: Int
+
+    def read_into(mut self, mut dst: Some[ByteSink]) raises:
+        self.calls += 1
+        if self.calls == 1:
+            var chunk = abc()
+            dst.extend(Span(chunk))
+        else:
+            raise Error("next input requested")
+
+
+def test_forward_reader_does_not_probe_future_members() raises:
+    var r = BgzfReader(_ForwardOnly(0), workers=4)
+    var buf = List[Byte](length=3, fill=0)
+    assert_equal(read_into_span(r, Span(buf), 3), UInt64(3))
+    assert_equal(r._input.source.calls, 1)
+    with assert_raises(contains="next input requested"):
+        _ = read_into_span(r, Span(buf), 3)
+
+
+def test_rolling_backpressure_and_partial_reads() raises:
+    for mode in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
+        var data = List[Byte]()
+        for _ in range(31):
+            data.extend(abc())
+        var r = BgzfReader(MemoryReader(data^), backend=mode, workers=3)
+        var buf = List[Byte](length=3, fill=0)
+        for i in range(31):
+            assert_equal(read_into_span(r, Span(buf), 1), UInt64(1))
+            assert_true(r.tell() == VirtualOffset(31 * i, 1))
+            # The compressed cursor runs ahead by a bounded window. A
+            # completed slot still consumes capacity until it is retired.
+            var ahead = 31 * min(31, i + 6)
+            assert_equal(r._input.stream_position(), ahead)
+            assert_equal(read_into_span(r, Span(buf), 2), UInt64(2))
+            assert_equal(r._input.stream_position(), ahead)
+            assert_true(r.tell() == VirtualOffset(31 * (i + 1), 0))
+        assert_equal(read_into_span(r, Span(buf), 1), UInt64(0))
+        assert_true(r.missing_eof_marker())
+
+
+def test_rolling_move_seek_and_early_drop() raises:
+    var data = List[Byte]()
+    for _ in range(25):
+        data.extend(full())
+    var buf = List[Byte](length=1, fill=0)
+    for _ in range(12):
+        var r = BgzfReader(MemoryReader(data.copy()), workers=4)
+        assert_equal(read_into_span(r, Span(buf), 1), UInt64(1))
+        var moved = r^
+        moved.seek(VirtualOffset(len(full()) * 10, 0))
+        assert_equal(read_into_span(moved, Span(buf), 1), UInt64(1))
+        assert_true(moved.tell() == VirtualOffset(len(full()) * 10, 1))
 
 
 def main() raises:

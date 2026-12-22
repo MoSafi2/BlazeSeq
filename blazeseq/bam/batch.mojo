@@ -9,7 +9,7 @@ from blazeseq.errors import ParseError, _report_diagnostic
 from blazeseq.io import Reader, FileReader, MemoryReader
 from blazeseq.io.readers import read_into_span
 from blazeseq.io.bgzf import _BgzfSource, _Slot
-from blazeseq.io._pool import _Pool, _Task
+from blazeseq.io._pool import _Pool, _Ring, _Task
 from .decode import _BamBounds
 from .reader import BamReader
 
@@ -254,7 +254,7 @@ struct _Job(_Task):
 
     def run(mut self):
         if self.member:
-            self.member.value().inflate()
+            self.member.value().run()
             return
         var batch = self.input.take()
         for i in range(len(batch)):
@@ -270,24 +270,6 @@ struct _Job(_Task):
                 var pos = batch._window[].rows[batch._start + i].position
                 self.error = ParseError(String(e), self.first + i, 0, pos)
                 return
-
-
-@fieldwise_init
-struct _Ring(ImplicitlyCopyable):
-    var base: Int
-    var width: Int
-    var head: Int
-    var count: Int
-
-    def next(self) -> Int:
-        return self.base + (self.head + self.count) % self.width
-
-    def front(self) -> Int:
-        return self.base + self.head
-
-    def pop(mut self):
-        self.head = (self.head + 1) % self.width
-        self.count -= 1
 
 
 struct _Batches[R: Reader, decoded: Bool](Movable):

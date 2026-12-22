@@ -18,8 +18,10 @@ A flag-only filter can stop at an encoded view. A caller requesting
 **Implementation status.** The [consuming BAM traversal](../blazeseq/bam/batch.mojo)
 runs inflation and full decoding through one [bounded pool](../blazeseq/io/_pool.mojo).
 The caller frames records and can claim the next required job. Both batch
-modes retain their data independently of the stream. Scalar traversal
-continues to use the previous BGZF path. See the [benchmark report](../benchmark/alignments/suite/batches.md)
+modes retain their data independently of the stream. Scalar traversal and
+header startup use the same pool implementation with
+an inflation-only queue. [Four-core workflow results](../benchmark/alignments/workflows/README.md)
+cover both traversals. See the [benchmark report](../benchmark/alignments/suite/batches.md)
 for whole-file and post-inflation comparisons.
 
 [Current implementation and evidence](#starting-point) ·
@@ -58,7 +60,7 @@ without the previous record once the header is available. The [SAM/BAM
 specification](https://github.com/samtools/hts-specs/blob/master/SAMv1.tex#L909-L946)
 defines the member and virtual-offset rules.
 
-## Integrated benchmarks
+## Integrated benchmarks before the rolling BGZF change
 
 [Measurements and reproduction](../benchmark/alignments/suite/batches.md) · [Trial data](../benchmark/alignments/suite/batches.csv)
 
@@ -74,9 +76,10 @@ medians were already lower than the eight-core medians.
 ### Scalar path and header startup
 
 ```text
-BgzfReader._batch          copy compressed members into 4 × workers slots
-  parallelize              inflate independently, then join the entire group
-  _advance                 drain slots in order by swapping output buffers
+BgzfReader._admit          submit members until 2 × workers slots are occupied
+  _Pool[_Slot]             inflate independently while the caller consumes
+  _retire                  wait only for the next member in stream order
+  _advance                 swap verified output and recycle its slot
   read_into                copy verified bytes into BamReader._buffer
 
 BamReader._next_body       read little-endian size, ensure body, take span
@@ -88,11 +91,20 @@ BamReader._next_body       read little-endian size, ensure body, take span
 
 The [BGZF reader](../blazeseq/io/bgzf.mojo) has a distinct one-worker
 path. With multiple workers each slot owns a decoder, a 65,536-byte
-compressed buffer and 65,537 output bytes. At eight workers the 32 slots
-alone reserve about 4 MiB of payload. A slow member delays the whole
-group. The next group starts after the current group drains. These are
-source-level opportunities to overlap work. Their individual costs have
-yet to be isolated in Mojo.
+compressed buffer and 65,537 output bytes. At four workers eight slots
+reserve about 1 MiB of payload. The caller reads and submits compressed
+members. Three background workers can keep inflating during application
+work. The caller may claim a queued head before sleeping. Completed members
+still occupy slots until ordered retirement, so a paused consumer bounds
+read-ahead without requiring a second input thread. A generic forward-only
+source is read on demand to avoid blocking on a future member.
+
+The compressed input cursor may lead the virtual offset. Only retirement
+advances the published address. A seek drains the old outstanding jobs
+before their storage is reused. A consuming traversal first takes the
+buffered prefix and any already admitted members, then releases the BGZF
+pool and continues with its own jobs. During handoff both pools may exist
+briefly. The old pool owns no work after transfer.
 
 The [BAM reader](../blazeseq/bam/reader.mojo) owns a
 [BufferedReader](../blazeseq/io/buffered.mojo) and header. Its current
@@ -476,7 +488,7 @@ Future experiments can vary the source read size, members
 per inflation job, members visited before yielding the framer, rows or
 bytes per field job, and rows or bytes per public batch. One BGZF member holds
 up to 64 KiB of output. Four members per job in the old probe and
-`4 × workers` slots in the current reader are different quantities.
+`2 × workers` slots in the current reader are different quantities.
 Neither fixes the public batch size.
 
 ## D3. Framing
@@ -769,8 +781,8 @@ one ordered framer. If the caller consumes slowly, test a separate framer
 so the caller can consume concurrently. Charge that lane against `P`.
 A bounded queue absorbs bursts, never sustained excess demand.
 
-**Runtime boundary.** `parallelize` joins before returning, so it remains
-in header startup and the scalar path. The rolling batch pool uses POSIX
+**Runtime boundary.** Both traversals and header startup use rolling
+inflation when multiple workers are requested. The pool uses POSIX
 threads on a stable heap allocation. Its only untracked pointer is scoped
 to worker lifetime by mandatory join. Linux x86-64 is tested. The Darwin
 ABI path requires independent verification.

@@ -308,5 +308,28 @@ def test_batches_after_seek() raises:
     assert_true(not s.next_batch())
 
 
+def test_rolling_view_to_batch_handoff() raises:
+    for mode in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
+        for prefix in [0, 1, 7, 8, 17, 39, 40]:
+            var r = BamReader(
+                MemoryReader(_members(40)), workers=4, backend=mode, capacity=4
+            )
+            for i in range(prefix):
+                assert_equal(
+                    String(r.next_view().value().qname()),
+                    String(chr(65 + i % 26)),
+                )
+            var s = r^.batches()
+            var seen = prefix
+            while case .some(var batch) = s.next_batch():
+                for row in batch:
+                    assert_equal(
+                        String(row.qname()), String(chr(65 + seen % 26))
+                    )
+                    seen += 1
+            assert_equal(seen, 40)
+            assert_true(not s.missing_eof_marker())
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

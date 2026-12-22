@@ -1,5 +1,6 @@
 """Checked BAM core and variable-field boundaries over a complete record."""
 
+from std.os import abort
 from blazeseq.CONSTS import simd_width
 from blazeseq.utils import memchr
 from blazeseq.alignment.fields import _le32, _CigarStats, CigarKind
@@ -196,6 +197,10 @@ struct _BamBounds(ImplicitlyCopyable):
 
     @inline(.always)
     def core(self, d: Span[Byte, _]) -> _Core:
+        # Both framers reject short records. Restate that invariant here
+        # so a single-field accessor can discard unrelated core reads.
+        if len(d) < 32:
+            abort("Internal error: incomplete BAM core")
         return _Core(
             _signed(d, 0),
             _signed(d, 20),

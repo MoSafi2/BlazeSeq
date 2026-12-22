@@ -205,6 +205,58 @@ def test_record_truncation_and_failure_state() raises:
         raise Error("Accepted partial BAM record at byte ", i)
 
 
+def test_short_core_and_cigar_in_both_framers() raises:
+    for size in range(32):
+        var data = header()
+        put(data, size)
+        data.extend(List[Byte](length=size, fill=0))
+        var scalar = BamReader(decoded=MemoryReader(data.copy()))
+        with assert_raises(contains="record size"):
+            _ = scalar.next_view()
+        var batches = BamReader(decoded=MemoryReader(data^)).batches()
+        with assert_raises(contains="record size"):
+            _ = batches.next_batch()
+
+    for n in range(4):
+        var data = body()
+        data[12] = 1
+        data.extend(List[Byte](length=n, fill=0))
+        reject(data, "record layout")
+        var raw = header()
+        raw.extend(frame(data))
+        var batches = BamReader(decoded=MemoryReader(raw^)).batches()
+        with assert_raises(contains="record layout"):
+            _ = batches.next_batch()
+
+
+def test_deferred_array_word_across_members() raises:
+    # A complete, unaligned CIGAR followed by an incomplete B:I count
+    # or value. A malformed tag must not prevent ordinary CIGAR iteration.
+    for n in range(8):
+        var data = body()
+        data[12] = 1
+        put(data, 16)
+        data.extend("XYBI".as_bytes())
+        var words = List[Byte]()
+        put(words, 1)
+        put(words, 42)
+        data.extend(words[:n])
+        var raw = header()
+        raw.extend(frame(data))
+        var split = len(raw) - n
+        var compressed = member(List(Span(raw)[:split]))
+        compressed.extend(member(List(Span(raw)[split:])))
+        var r = BamReader(MemoryReader(compressed^), workers=4, capacity=1)
+        var row = r.next_view().value()
+        var length = 0
+        for op in row.cigar():
+            length += op.length
+        assert_equal(length, 1)
+        with assert_raises(contains="Truncated BAM"):
+            _ = row.tags()
+        reject(data, "Truncated BAM")
+
+
 def test_every_member_split() raises:
     var data = header("", 1)
     data.extend(frame(body()))

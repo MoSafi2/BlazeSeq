@@ -17,6 +17,24 @@ trait _Task(Deinitable, Movable):
 comptime _Opaque = Array[UInt64, 16]
 
 
+@fieldwise_init
+struct _Ring(ImplicitlyCopyable):
+    var base: Int
+    var width: Int
+    var head: Int
+    var count: Int
+
+    def next(self) -> Int:
+        return self.base + (self.head + self.count) % self.width
+
+    def front(self) -> Int:
+        return self.base + self.head
+
+    def pop(mut self):
+        self.head = (self.head + 1) % self.width
+        self.count -= 1
+
+
 struct _Lane(Movable):
     var ids: List[Int]
     var head: Int
@@ -69,7 +87,7 @@ comptime _Handle[T: _Task] = Pointer[_State[T], MutUntrackedOrigin]
 def _check(rc: Int32):
     # Cannot safely free storage after a failed join or broken mutex.
     if rc != 0:
-        abort("BAM worker synchronization failed")
+        abort("reader worker synchronization failed")
 
 
 def _lock[T: _Task](p: _Handle[T]):
@@ -138,7 +156,7 @@ struct _Pool[T: _Task](Movable):
         if external_call["pthread_mutex_init", Int32](
             Pointer(to=p[].mutex), Int(0)
         ):
-            raise Error("Cannot initialize BAM worker mutex")
+            raise Error("Cannot initialize reader worker mutex")
         if external_call["pthread_cond_init", Int32](
             Pointer(to=p[].work), Int(0)
         ):
@@ -147,7 +165,7 @@ struct _Pool[T: _Task](Movable):
                     Pointer(to=p[].mutex)
                 )
             )
-            raise Error("Cannot initialize BAM work condition")
+            raise Error("Cannot initialize reader work condition")
         if external_call["pthread_cond_init", Int32](
             Pointer(to=p[].completion), Int(0)
         ):
@@ -161,7 +179,7 @@ struct _Pool[T: _Task](Movable):
                     Pointer(to=p[].mutex)
                 )
             )
-            raise Error("Cannot initialize BAM completion condition")
+            raise Error("Cannot initialize reader completion condition")
         self._active = True
         for _ in range(workers - 1):
             var t = 0
@@ -169,7 +187,7 @@ struct _Pool[T: _Task](Movable):
                 Pointer(to=t), Int(0), _worker[Self.T], p
             ):
                 self.close()
-                raise Error("Cannot start BAM worker")
+                raise Error("Cannot start reader worker")
             self._threads.append(t)
 
     def _ptr(mut self) -> _Handle[Self.T]:
