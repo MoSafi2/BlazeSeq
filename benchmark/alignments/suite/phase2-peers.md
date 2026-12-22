@@ -68,9 +68,9 @@ BlazeSeq and noodles, leaving most of their full-decode difference in
 the scan. Across the six inputs, BlazeSeq used more peak process memory.
 The measurement includes runtime and library overhead.
 
-The next useful comparison is to separate the cost of BGZF delivery,
-record framing and structural checks on the same bytes. These timings
-alone cannot assign the scan gap to any one of them.
+The [follow-up measurements](phase2-scan/README.md) separate BGZF
+delivery, record framing and structural checks. The [validation
+matrix](validation-matrix.md) compares when each reader rejects a record.
 
 ## What the drivers measure
 

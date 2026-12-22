@@ -14,6 +14,7 @@ import bench
 import datasets
 import differential as diff
 import profile_bam
+import profile_scan
 import report
 
 ROW = b"q\t0\tref\t1\t30\t1M4N1M\t=\t10\t-5\tAC\t!!\tNM:i:1\tXB:B:s,-1,2\n"
@@ -96,6 +97,29 @@ class Reports(unittest.TestCase):
                 profile_bam.validate({**rows, key: dict(records=3, total=0)}, oracle)
         with self.assertRaises(ValueError):
             profile_bam.validate(rows, dict(records=4, total=20))
+
+    def test_scan_stage_totals(self):
+        expected = {
+            "idle": (0, 0),
+            "header": (0, 2),
+            "bgzf": (0, 130),
+            "inflate": (0, 130),
+            "frame": (3, 130),
+            "scan": (3, 0),
+            "full": (3, 25),
+        }
+        rows = {}
+        for reader, mode in profile_scan.CASES:
+            records, total = expected[mode]
+            rows[reader, mode] = dict(records=records, total=total)
+        self.assertEqual(profile_scan.validate(rows), expected)
+        rows["blaze", "idle"] = dict(records=0, total=0)
+        for key, row in rows.items():
+            for field in ("records", "total"):
+                with self.subTest(case=key, field=field), self.assertRaises(ValueError):
+                    bad = dict(row)
+                    bad[field] += 1
+                    profile_scan.validate({**rows, key: bad})
 
     def test_summary(self):
         trials = [

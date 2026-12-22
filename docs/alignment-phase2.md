@@ -90,6 +90,10 @@ previous record on a late error. No unchecked public fast path was added.
 
 For the three-reader comparison on these same inputs, see
 [Phase 2 against HTSlib and noodles](../benchmark/alignments/suite/phase2-peers.md).
+The [BAM scan profile](../benchmark/alignments/suite/phase2-scan/README.md)
+breaks down BGZF delivery, framing, checks and memory. The
+[validation matrix](../benchmark/alignments/suite/validation-matrix.md)
+compares rejection during native scans, field access and full decoding.
 The paired trials below measure the effect of changes within BlazeSeq.
 
 [Paired trials](../benchmark/alignments/suite/phase2.csv) on Linux x86-64,

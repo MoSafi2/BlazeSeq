@@ -12,10 +12,39 @@ use std::{
     num::NonZeroUsize,
 };
 
+// Exercise the lazy APIs without adding our own cross-field checks.
+fn access(row: &dyn sam::alignment::Record, header: &sam::Header) -> io::Result<()> {
+    use sam::alignment::record_buf::data::field::Value;
+    let _ = row.name();
+    row.flags()?;
+    row.reference_sequence(header).transpose()?;
+    row.alignment_start().transpose()?;
+    row.mapping_quality().transpose()?;
+    row.mate_reference_sequence(header).transpose()?;
+    row.mate_alignment_start().transpose()?;
+    row.template_length()?;
+    for op in row.cigar().iter() {
+        op?;
+    }
+    let _ = row.sequence().iter().count();
+    for score in row.quality_scores().iter() {
+        score?;
+    }
+    for field in row.data().iter() {
+        let (_, value) = field?;
+        Value::try_from(value)?;
+    }
+    Ok(())
+}
+
 macro_rules! scan {
     ($reader:expr, $record:ty, $mode:expr) => {{
         let mut reader = $reader;
         let header = reader.read_header()?;
+        if $mode == "header" {
+            println!("0 {}", header.reference_sequences().len());
+            return Ok(());
+        }
         let mut count = 0u64;
         let mut total = 0u64;
         if matches!($mode, "dump" | "full") {
@@ -45,7 +74,9 @@ macro_rules! scan {
             let mut row = <$record>::default();
             while reader.read_record(&mut row)? != 0 {
                 count += 1;
-                if $mode == "filter" {
+                if $mode == "access" {
+                    access(&row, &header)?;
+                } else if $mode == "filter" {
                     let flag = sam::alignment::Record::flags(&row)?.bits();
                     let mq = sam::alignment::Record::mapping_quality(&row)
                         .transpose()?
@@ -64,7 +95,28 @@ fn main() -> io::Result<()> {
     let a: Vec<_> = env::args().collect();
     let mode = a[2].as_str();
     let n: NonZeroUsize = a[3].parse().unwrap();
+    if mode == "idle" {
+        println!("0 0");
+        return Ok(());
+    }
     let f = File::open(&a[1])?;
+    if mode == "bgzf" {
+        if n.get() != 1 {
+            return Err(io::Error::other("delivery probes require one worker"));
+        }
+        let mut input = bgzf::io::Reader::new(f);
+        let mut buf = [0; 65536];
+        let mut total = 0u64;
+        loop {
+            let got = io::Read::read(&mut input, &mut buf)?;
+            if got == 0 {
+                break;
+            }
+            total += got as u64;
+        }
+        println!("0 {total}");
+        return Ok(());
+    }
     if a[1].ends_with(".sam") {
         scan!(sam::io::Reader::new(BufReader::new(f)), sam::Record, mode);
     } else {

@@ -1,5 +1,6 @@
 // Reusable decoded adapter. Only dump formats SAM.
 #include <htslib/sam.h>
+#include <htslib/bgzf.h>
 #include <cerrno>
 #include <climits>
 #include <cstdint>
@@ -122,12 +123,34 @@ int main(int argc, char **argv) {
     if (argc != 4) return 2;
     const int workers = std::atoi(argv[2]);
     const std::string mode(argv[3]);
+    if (mode == "idle") {
+        std::cout << "0 0\n";
+        return 0;
+    }
+    if (mode == "bgzf") {
+        if (workers != 1) return 2;
+        auto file = bgzf_open(argv[1], "r");
+        if (!file) return 3;
+        uint8_t buffer[65536];
+        uint64_t bytes = 0;
+        ssize_t n;
+        while ((n = bgzf_read(file, buffer, sizeof(buffer))) > 0) bytes += n;
+        if (bgzf_close(file) || n < 0) return 4;
+        std::cout << "0 " << bytes << '\n';
+        return 0;
+    }
     const bool full = mode == "full" || mode == "decode";
     const bool dump = mode == "dump", filter = mode == "filter", raw = mode == "raw";
-    if (!full && !dump && !filter && !raw && mode != "scan" && mode != "pileup") return 2;
+    if (!full && !dump && !filter && !raw && mode != "scan"
+        && mode != "pileup" && mode != "header" && mode != "aux") return 2;
     auto fp = sam_open(argv[1], "r");
     if (!fp || (workers > 1 && hts_set_threads(fp, workers) != 0)) return 3;
     auto header = sam_hdr_read(fp);
+    if (header && mode == "header") {
+        std::cout << "0 " << sam_hdr_nref(header) << '\n';
+        sam_hdr_destroy(header);
+        return sam_close(fp) ? 5 : 0;
+    }
     if (header && mode == "pileup") {
         const bool ok = pileup(fp, header);
         sam_hdr_destroy(header);
@@ -156,6 +179,13 @@ int main(int argc, char **argv) {
         } else if (dump) {
             if (sam_format1(header, r, &line) < 0) return 6;
             std::cout << line.s << '\n';
+        } else if (mode == "aux") {
+            // Observe errors from native tag traversal without the C++ adapter.
+            for (auto s = bam_aux_first(r); s; s = bam_aux_next(r, s)) ++total;
+            if (errno != ENOENT) {
+                rc = -2;
+                break;
+            }
         } else if (raw) {
             total += 32 + r->l_data - r->core.l_extranul;
         }

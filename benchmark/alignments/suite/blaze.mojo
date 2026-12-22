@@ -5,10 +5,13 @@ from blazeseq import (
     AlignmentRecord,
     AlignmentHeader,
     BamReader,
+    BgzfReader,
+    FileReader,
     DecodedAlignment,
     SamReader,
 )
-from blazeseq.io import Reader
+from blazeseq.io import BufferedReader, Reader
+from std.pathlib import Path
 from blazeseq.alignment.reader import _AlignmentReader
 from blazeseq.alignment.tags import TagValue
 from std.sys import argv
@@ -176,6 +179,18 @@ def scan[R: Reader](var reader: SamReader[R], mode: String) raises:
 
 
 def scan(var reader: BamReader, mode: String) raises:
+    if mode == "header":
+        print(0, reader.header().reference_count())
+        return
+    if mode == "frame":
+        # Include the header and size words to check the entire inflated length.
+        var count = 0
+        var total = reader._buffer.stream_position()
+        while case .some(body) = reader._next_body():
+            count += 1
+            total += 4 + len(body)
+        print(count, total)
+        return
     if mode == "pileup":
         pileup(reader^)
         return
@@ -201,11 +216,33 @@ def scan(var reader: BamReader, mode: String) raises:
         print(count, total)
 
 
+def drain(path: String, mode: String) raises:
+    var source = BgzfReader(FileReader(Path(path)))
+    var total = 0
+    if mode == "inflate":
+        # Private lower bound. Stop at each verified member before publishing.
+        while source._advance():
+            total += source._end
+    else:
+        # Same buffer and read_into path as BamReader, without BAM parsing.
+        var buffer = BufferedReader(source^)
+        while len(buffer):
+            total += buffer.consume(len(buffer))
+            _ = buffer.compact_and_fill()
+    print(0, total)
+
+
 def main() raises:
     var args = argv()
     var path = args[1]
     var workers = Int(args[3])
-    if path.endswith(".bam"):
+    if args[2] == "idle":
+        print(0, 0)
+    elif args[2] == "bgzf" or args[2] == "inflate":
+        if workers != 1:
+            raise Error("Delivery probes require one worker")
+        drain(path, args[2])
+    elif path.endswith(".bam"):
         scan(BamReader(path, workers=workers), args[2])
     elif path.endswith(".bgz"):
         scan(SamReader.open_bgzf(path, workers=workers), args[2])

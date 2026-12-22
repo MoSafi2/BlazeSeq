@@ -72,9 +72,11 @@ jobs:
       - name: Compare checked reads and indexed queries
         run: |
           pixi run alignment-diff
+          pixi run alignment-validation
           pixi run alignment-data --records 1000 --rich
           pixi run alignment-diff --workers 2 --suite records --out .pixi/alignment-suite/generated.json .pixi/alignment-suite/data/synthetic.{sam,sam.bgz,bam}
       - name: Verify workload totals without a speed threshold
         run: |
           pixi run alignment-bench --warmups 1 --trials 1
           pixi run alignment-profile .pixi/alignment-suite/data/synthetic.bam --cpu "$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')" --trials 1
+          pixi run alignment-scan-profile .pixi/alignment-suite/data/synthetic.bam --cpu "$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')" --trials 1

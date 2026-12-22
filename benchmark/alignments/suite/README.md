@@ -56,6 +56,14 @@ bitwise float equality, raw header preservation, MM interpretation or
 physical encoding identity. Keep the existing Mojo unit tests for those
 contracts. A reference formatter failure fails the comparison.
 
+## Validation timing
+
+Run `pixi run alignment-validation` after building the drivers. The
+[validation matrix](validation-matrix.md) separates native scan behavior
+from explicit field access and decoding. The runner checks BlazeSeq's
+view and decoded results and records peer behavior independently. It writes
+`.pixi/alignment-suite/validation-matrix.csv`.
+
 ## Performance
 
 The [Phase 2 report](../../../docs/alignment-phase2.md) compares the
@@ -97,6 +105,20 @@ input hashes, toolchain versions and build metadata. The comparison command
 requires matching input hashes, workload matrix, CPU model, affinity and
 platform. Positive deltas mean longer elapsed time. Treat small differences
 relative to trial dispersion as inconclusive. CI checks totals only.
+
+## Compressed BAM scan profiling
+
+```bash
+LD_LIBRARY_PATH="$PWD/.pixi/envs/default/lib" pixi run alignment-scan-profile /path/to/chr11.bam --cpu 8 --trials 5
+```
+
+[Measured stage costs and allocations](phase2-scan/README.md) cover
+startup, header, BGZF delivery, BAM framing and checked reads. The
+[driver](profile_scan.py) uses the same one-worker inputs on every path.
+It checks reference counts, inflated byte counts, record counts and
+decoded totals. The idle probe never opens the file and runs once per
+reader per round. It is listed under the first path in the JSON file.
+The output defaults to `.pixi/alignment-suite/scan-profile.json`.
 
 ## BAM stage profiling
 
