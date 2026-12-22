@@ -1,9 +1,0 @@
-[package]
-name="compare-bam"
-default-run="compare-bam"
-edition="2024"
-version="0.1.0"
-[dependencies]
-noodles-bam="=0.101.0"
-noodles-sam="=0.96.0"
-noodles-bgzf={version="=0.55.0",features=["libdeflate"]}

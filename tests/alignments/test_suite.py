@@ -2,20 +2,11 @@
 
 import io
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[2] / "benchmark/alignments/suite")
-)
-
-import bench
 import datasets
 import differential as diff
-import profile_bam
-import profile_scan
-import report
 import validation_matrix as matrix
 
 ROW = b"q\t0\tref\t1\t30\t1M4N1M\t=\t10\t-5\tAC\t!!\tNM:i:1\tXB:B:s,-1,2\n"
@@ -129,68 +120,3 @@ class Validation(unittest.TestCase):
         for driver in [("noodles", "access"), ("noodles", "full"), ("htslib", "aux")]:
             with self.subTest(driver=driver), self.assertRaises(ValueError):
                 matrix.check("bam", "zero_length_op", {**results, driver: "reject"})
-
-
-class Reports(unittest.TestCase):
-    def test_stage_totals(self):
-        rows = {k: dict(records=3, total=5) for k in profile_bam.STAGES}
-        rows["scan"]["total"] = 0
-        rows["full"]["total"] = 20
-        oracle = dict(records=3, total=20)
-        profile_bam.validate(rows, oracle)
-        for key in rows:
-            with self.subTest(stage=key), self.assertRaises(ValueError):
-                bad = dict(records=3, total=1 if key == "scan" else 0)
-                profile_bam.validate({**rows, key: bad}, oracle)
-        with self.assertRaises(ValueError):
-            profile_bam.validate(rows, dict(records=4, total=20))
-
-    def test_scan_stage_totals(self):
-        expected = {
-            "idle": (0, 0),
-            "header": (0, 2),
-            "bgzf": (0, 130),
-            "inflate": (0, 130),
-            "frame": (3, 130),
-            "scan": (3, 0),
-            "full": (3, 25),
-        }
-        rows = {}
-        for reader, mode in profile_scan.CASES:
-            records, total = expected[mode]
-            rows[reader, mode] = dict(records=records, total=total)
-        self.assertEqual(profile_scan.validate(rows), expected)
-        rows["blaze", "idle"] = dict(records=0, total=0)
-        for key, row in rows.items():
-            for field in ("records", "total"):
-                with self.subTest(case=key, field=field), self.assertRaises(ValueError):
-                    bad = dict(row)
-                    bad[field] += 1
-                    profile_scan.validate({**rows, key: bad})
-
-    def test_summary(self):
-        trials = [
-            dict(
-                path="p",
-                mode="full",
-                workers=1,
-                reader="blaze",
-                seconds=t,
-                cpu_seconds=t,
-                rss_mib=2,
-                records_s=6 / t,
-                input_mib_s=10 / t,
-            )
-            for t in (1, 2, 9)
-        ]
-        (row,) = bench.summarize(trials)
-        self.assertEqual(row["seconds"], 2)
-        self.assertEqual(row["mad_seconds"], 1)
-        base = dict(
-            cpu="CPU", cpus=[1], platform="Linux", hashes={"p": "abc"}, summary=[row]
-        )
-        candidate = dict(base, summary=[dict(row, seconds=3)])
-        self.assertEqual(list(report.compare(base, candidate))[0][2], 50)
-        for changed in [dict(hashes={"p": "bad"}), dict(cpus=[1, 2])]:
-            with self.assertRaises(ValueError):
-                list(report.compare(base, dict(candidate, **changed)))

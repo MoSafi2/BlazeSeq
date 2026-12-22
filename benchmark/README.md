@@ -6,7 +6,6 @@ This document describes all benchmarking options for BlazeSeq. Benchmark numbers
 
 | Benchmark | Command | Description |
 |-----------|---------|-------------|
-| **[BAM and BGZF](alignments/README.md)** | Single-core libdeflate and zlib comparison against samtools and HTSlib on two real BAMs |
 | **BlazeSeq throughput** (file) | `pixi run -e benchmark benchmark-throughput` | ~3 GB on tmpfs/ramfs, batches/records/views with hyperfine |
 | **BlazeSeq throughput** (validation regimes) | `pixi run -e benchmark benchmark-throughput-validation` | 3x3 comparison: mode (`batches`/`records`/`views`) vs validation (`none`/`ascii`/`ascii_quality`) |
 | **BlazeSeq throughput** (memory) | `pixi run -e benchmark benchmark-throughput-memory` | In-process FASTQ, parse-only timing, JSON + plots |

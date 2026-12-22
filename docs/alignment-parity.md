@@ -5,7 +5,7 @@ See the [agreed SAM/BAM work backlog](alignment-backlog.md) for approved follow-
 The comparison uses [noodles-sam 0.96.0](https://docs.rs/crate/noodles-sam/0.96.0/source/src/),
 [noodles-bam 0.101.0](https://docs.rs/crate/noodles-bam/0.101.0/source/src/)
 and [noodles-csi 0.65.0](https://docs.rs/crate/noodles-csi/0.65.0/source/src/).
-The [benchmark lockfile](../benchmark/alignments/readers/Cargo.lock) pins these versions.
+The [test lockfile](../tests/alignments/readers/Cargo.lock) pins these versions.
 Paths in the first column are relative to the relevant crate's src directory.
 Test paths are relative to [tests](../tests). Existing coverage establishes
 specific cases. Full differential coverage is still open.
@@ -19,7 +19,7 @@ specific cases. Full differential coverage is still open.
 | SAM alignment/record/flags.rs | AlignmentFlags, twelve named masks and predicates, contains, intersects, bitwise operations | sam/test_reader and bam/test_fields cover the standard bits. BlazeSeq retains reserved bits. |
 | SAM alignment/record/cigar.rs | CigarOperations, query_length, reference_span, decode_into | bam/test_cigar covers all nine operations, empty fields and logical long CIGARs. The record comparator checks logical long CIGARs against noodles and HTSlib. |
 | SAM alignment/record/sequence.rs and quality_scores.rs | Iteration and decode_into on sequence and quality | bam/test_fields covers retained and borrowed rows, missing fields, odd lengths, Phred limits and stored orientation. |
-| SAM alignment/record/data.rs | tags, tag, typed access and borrowed arrays | [Deferred checks](../benchmark/alignments/suite/deferred-validation.md) apply to views and encoded owners. bam/test_deferred checks error timing and rollback. bam/test_tags covers native fields and decoded scalar, text, hex and array values for all seven array subtypes. |
+| SAM alignment/record/data.rs | tags, tag, typed access and borrowed arrays | [Deferred checks](../tests/bam/test_deferred.mojo) apply to views and encoded owners. bam/test_deferred checks error timing and rollback. bam/test_tags covers native fields and decoded scalar, text, hex and array values for all seven array subtypes. |
 | SAM alignment/record_buf.rs and both io/reader.rs, read_record_buf and record_bufs | DecodedAlignment, read_into, next_decoded, decoded_records | bam/test_decoded covers ownership after reader destruction, storage reuse, EOF, failures, long CIGARs and indexed queries. Compile-failure tests check stale sequence and array borrows. |
 | SAM record/data/field/value/base_modifications.rs | Alignment.base_modifications, parse_base_modifications and BaseModificationGroup | bam/test_modifications covers ordered MM groups, strands, skipped-base status, multiple codes, ChEBI IDs, reverse reads, missing and malformed tags and invalid positions. |
 | SAM header.rs and header/record | AlignmentHeader metadata, ordered collections, field lookup and byte access | bam/test_header and sam/test_reader cover dictionaries, version-dependent repeated keys, duplicate IDs, missing fields, ordered comments and invalid UTF-8. |
@@ -134,7 +134,7 @@ specific cases. Full differential coverage is still open.
 ## Phase 1 verification
 
 Run `pixi run alignment-build` then `pixi run alignment-diff` for the
-[repeatable comparison](../benchmark/alignments/suite/README.md#correctness).
+[repeatable comparison](../tests/alignments/README.md).
 The eight pileup fixtures produced 125,614 ordered entries. The default
 record suite includes both 65,535 inline CIGAR operations and 65,536
 logical operations encoded via CG. The query suite compared 119 selections.
