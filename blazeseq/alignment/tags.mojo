@@ -74,6 +74,26 @@ def _width(kind: Byte) -> Int:
     return Int(global_constant[_TAG_WIDTHS]()[Int(kind)])
 
 
+def _require_integer(kind: Byte) raises:
+    # SAM i and all six BAM integer encodings.
+    if (
+        kind != 99
+        and kind != 67
+        and kind != 115
+        and kind != 83
+        and kind != 105
+        and kind != 73
+    ):
+        raise Error("Expected integer tag")
+
+
+def _tag_key(name: StringSpan) raises -> Tuple[Byte, Byte]:
+    var key = name.as_bytes()
+    if len(key) != 2 or not _valid_tag_name(key[0], key[1]):
+        raise Error("Invalid alignment tag name")
+    return key[0], key[1]
+
+
 def _integer(kind: Byte, data: Span[Byte, _], packed: Bool) -> Int:
     if packed:
         if kind == 67:
@@ -347,15 +367,7 @@ struct AlignmentTag[o: ImmOrigin](TagValue):
             If the tag has a non-integer type.
         """
         var k = self._kind[0]
-        if (
-            k != 99
-            and k != 67
-            and k != 115
-            and k != 83
-            and k != 105
-            and k != 73
-        ):
-            raise Error("Expected integer tag")
+        _require_integer(k)
         return _integer(k, self._value, self._packed)
 
     def as_float(self) raises -> Float64:
@@ -530,11 +542,9 @@ struct AlignmentTags[o: ImmOrigin](TagCollection):
         Raises:
             If the name fails the SAM tag naming rules.
         """
-        var key = name.as_bytes()
-        if len(key) != 2 or not _valid_tag_name(key[0], key[1]):
-            raise Error("Invalid alignment tag name")
+        var first, second = _tag_key(name)
         for field in self:
-            if field._name[0] == key[0] and field._name[1] == key[1]:
+            if field._name[0] == first and field._name[1] == second:
                 return field
         return None
 

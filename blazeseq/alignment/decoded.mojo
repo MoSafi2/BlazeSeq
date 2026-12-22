@@ -15,8 +15,19 @@ from .tags import AlignmentTags
 from .decoded_tags import DecodedTag, DecodedTags, _TagStore
 
 
+def _append_tags(mut store: _TagStore, data: Span[Byte, _], layout: _Layout):
+    # Suppress the physical CG only when it supplied the logical CIGAR.
+    var packed = layout.core.storage.packed()
+    var expanded = packed and layout.cigar.start > layout.tags.start
+    var tags = AlignmentTags(_checked=layout.tags.get(data), packed=packed)
+    for field in tags:
+        if expanded and field.name() == "CG":
+            continue
+        store.append(field)
+
+
 @fieldwise_init
-struct _Ops[o: ImmOrigin](_CheckedOps, IterableOwned, Iterator):
+struct _Ops[o: ImmOrigin](IterableOwned, Iterator, _CheckedOps):
     comptime Element = CigarOp
     comptime IteratorOwnedType = Self
 
@@ -200,13 +211,7 @@ struct DecodedAlignment(Movable, _AlignmentScalars):
         layout.cigar_view[e](data).decode_into(self._ops)
         self._stats = layout.stats
         self._tags.clear()
-        var packed = layout.core.storage.packed()
-        var expanded = packed and layout.cigar.start > layout.tags.start
-        var tags = AlignmentTags(_checked=layout.tags.get(data), packed=packed)
-        for field in tags:
-            if expanded and field.name() == "CG":
-                continue
-            self._tags.append(field)
+        _append_tags(self._tags, data, layout)
 
     def qname[
         borrow: ImmOrigin
@@ -346,12 +351,7 @@ struct _DecodedPool(Movable):
         self.scores.extend(l.scores.get(data))
         for op in l.cigar_view[BAM](data):
             self.ops.append(op)
-        var expanded = l.cigar.start > l.tags.start
-        var tags = AlignmentTags(_checked=l.tags.get(data), packed=True)
-        for field in tags:
-            if expanded and field.name() == "CG":
-                continue
-            self.tags.append(field)
+        _append_tags(self.tags, data, l)
         self.index.append(
             _RowEnds(
                 l.core,

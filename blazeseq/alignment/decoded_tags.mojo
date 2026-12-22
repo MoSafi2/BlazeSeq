@@ -2,13 +2,14 @@
 
 from std.memory import bitcast
 from std.sys import size_of
-from .fields import _valid_tag_name
 from .tags import (
     TagValue,
     TagIterator,
     TagCollection,
     AlignmentTag,
     _subtype,
+    _tag_key,
+    _require_integer,
     _integer,
 )
 
@@ -172,15 +173,7 @@ struct DecodedTag[o: ImmOrigin](TagValue):
     def as_int(self) raises -> Int:
         """Return the signed or unsigned integer as a machine integer."""
         var k = self._code()
-        if (
-            k != 99
-            and k != 67
-            and k != 115
-            and k != 83
-            and k != 105
-            and k != 73
-        ):
-            raise Error("Expected integer tag")
+        _require_integer(k)
         return self._store[].entries[self._index].value
 
     def as_float(self) raises -> Float64:
@@ -266,13 +259,11 @@ struct DecodedTags[o: ImmOrigin](Sized, TagCollection):
 
     def get(self, name: StringSpan) raises -> Optional[DecodedTag[Self.o]]:
         """Look up a case-sensitive two-character tag."""
-        var key = name.as_bytes()
-        if len(key) != 2 or not _valid_tag_name(key[0], key[1]):
-            raise Error("Invalid alignment tag name")
+        var first, second = _tag_key(name)
         ref entries = self._store[].entries
         for i in range(self._start, self._end):
             ref h = entries[i].header
-            if h[0] == key[0] and h[1] == key[1]:
+            if h[0] == first and h[1] == second:
                 return DecodedTag(self._store, i)
         return None
 
