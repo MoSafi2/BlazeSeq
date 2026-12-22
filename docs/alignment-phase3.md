@@ -2,10 +2,20 @@
 
 **Implementation notes · 22 December 2026 · baseline · [BlazeSeq c8f5447a](https://github.com/MoSafi2/BlazeSeq/commit/c8f5447a3f55900b4d2cd66e4e625a43b307d346)**
 
-**Selected architecture — B, shared workers.** Keep one ordered BAM length cursor. Let
-the same workers inflate BGZF members and process complete records.
-A flag-only filter can stop at an encoded view. A caller requesting
-`DecodedAlignment` gets complete validation and materialization.
+**Implemented reader.** The grouped BGZF feeder (variant C in the input
+experiment) is the only parallel input path. It feeds the shared compute
+pool (design B in the original alternatives below). The separate fixed
+field pool in the original design C remains an unimplemented alternative.
+The pre-grouping implementation is preserved in commit `6fb850b3`.
+
+```text
+1 feeder                P−1 shared workers               1 caller
+compressed bytes ──→ [inflate group + verify] ──→ ordered member cursor
+                       ↑                                  │
+                       └── [decode field range] ←── BAM lengths + bounds
+                                    │                     │
+                             decoded batches       views / encoded batches
+```
 
 | Choose | If the main requirement is | What changes | Main risk |
 |---|---|---|---|
@@ -60,6 +70,33 @@ without the previous record once the header is available. The [SAM/BAM
 specification](https://github.com/samtools/hts-specs/blob/master/SAMv1.tex#L909-L946)
 defines the member and virtual-offset rules.
 
+## Grouped input measurements
+
+On the i7-13700K, each process used the same four or eight physical cores,
+including the feeder. Three interleaved full-file passes per cell used
+warm ATAC, RNA and ONT BAMs. Each workflow verified its output against
+a saved reference. Ratios below compare elapsed time, using the geometric
+mean of six ratios of medians. Negative changes mean less time.
+
+| Cores | Traversal | vs 6fb850b3 | vs HTSlib 1.25 | vs noodles-bam 0.101.0 |
+|---:|---|---:|---:|---:|
+| 4 | Views | −0.4% | −18.7% | −3.6% |
+| 4 | Encoded batches | +2.6% | −15.8% | −0.1% |
+| 8 | Views | −9.0% | −20.1% | −2.9% |
+| 8 | Encoded batches | −18.5% | −17.5% | +0.3% |
+
+The gains concentrate on short reads at eight cores. ONT HP1 and yield
+both took slightly longer than the previous reader at eight cores.
+Four-core batches regressed on all six tasks. Small differences are
+uncertain with three trials. Decoded batches were tested separately for
+correctness.
+
+Eight-core MAPQ illustrates the cost. View time fell from 1.140 to
+1.003 s. Voluntary context switches fell from 217,807 to 19,806 while
+involuntary switches rose from 104 to 5,682. Peak RSS increased from
+13.9 to 36.3 MiB. The median time to the first RNA view increased from
+1.70 to 2.61 ms over five separate warm trials.
+
 ## Integrated benchmarks before the rolling BGZF change
 
 [Measurements and reproduction](../benchmark/alignments/suite/batches.md) · [Trial data](../benchmark/alignments/suite/batches.csv)
@@ -76,10 +113,9 @@ medians were already lower than the eight-core medians.
 ### Scalar path and header startup
 
 ```text
-BgzfReader._admit          submit members until 2 × workers slots are occupied
-  _Pool[_Slot]             inflate independently while the caller consumes
-  _retire                  wait only for the next member in stream order
-  _advance                 swap verified output and recycle its slot
+_feed                      acquire capacity and frame compressed groups
+  _Group.run               inflate all members up to the first error
+  BgzfReader._advance      wait once per group, swap out one member at a time
   read_into                copy verified bytes into BamReader._buffer
 
 BamReader._next_body       read little-endian size, ensure body, take span
@@ -89,22 +125,20 @@ BamReader._next_body       read little-endian size, ensure body, take span
   read_into(decoded)       check full layout, then fill reusable owned fields
 ```
 
-The [BGZF reader](../blazeseq/io/bgzf.mojo) has a distinct one-worker
-path. With multiple workers each slot owns a decoder, a 65,536-byte
-compressed buffer and 65,537 output bytes. At four workers eight slots
-reserve about 1 MiB of payload. The caller reads and submits compressed
-members. Three background workers can keep inflating during application
-work. The caller may claim a queued head before sleeping. Completed members
-still occupy slots until ordered retirement, so a paused consumer bounds
-read-ahead without requiring a second input thread. A generic forward-only
-source is read on demand to avoid blocking on a future member.
+The [BGZF reader](../blazeseq/io/bgzf.mojo) reads inline with one worker,
+a nonseekable file or a custom source. Otherwise the feeder is the sole
+owner of compressed reads. It publishes at most `2 × (P−1)` groups, each
+with at most 128 KiB compressed and 64 members. The member cap limits
+expansion on highly compressible input. A group owns a decoder and
+reusable output lists. Its verified prefix precedes any framing or CRC
+failure. The caller releases its slot only after consuming that prefix.
+If all slots are occupied, the feeder sleeps until retirement or stop.
 
-The compressed input cursor may lead the virtual offset. Only retirement
-advances the published address. A seek drains the old outstanding jobs
-before their storage is reused. A consuming traversal first takes the
-buffered prefix and any already admitted members, then releases the BGZF
-pool and continues with its own jobs. During handoff both pools may exist
-briefly. The old pool owns no work after transfer.
+The compressed cursor can lead the virtual offset. Only publication of
+each verified member advances the logical address. Consuming traversal
+takes the reader, including its cursor, buffered suffix and active pool.
+It transfers remaining member buffers into stable windows. The feeder
+can then reuse the slot without waiting for user batches to be dropped.
 
 The [BAM reader](../blazeseq/bam/reader.mojo) owns a
 [BufferedReader](../blazeseq/io/buffered.mojo) and header. Its current
@@ -232,10 +266,11 @@ print(reader.header().reference_count())
 | `backend()`, `workers()`, `missing_eof_marker()` | Available for BGZF sources. Check the marker after clean exhaustion. |
 | `tell()`, `seek(position)` | Conditional on source capabilities. Positions are virtual offsets at record boundaries. |
 
-`workers` accepts 1–64. In batch traversal `N` means up to `N−1`
-background workers plus the caller. One runs inline. In scalar traversal
-it retains the original BGZF decoder task limit. For already inflated
-bytes, scalar reads and encoded batches both run inline.
+`workers=P` accepts 1–64. The compute budget includes the caller.
+Parallel BGZF uses one additional feeder, so `workers=4` uses five
+pipeline threads. The caller handles BAM framing and may help with field
+jobs. One worker runs inline. Already inflated bytes need no feeder and
+only decoded batches use a pool.
 
 #### Read one row at a time
 
@@ -399,9 +434,8 @@ is proposed here.
 
 #### Execution and storage
 
-1. Transfer the reader. Drain unread header or scalar bytes, the current
-   member suffix and any verified slots left by the existing BGZF reader.
-2. The caller admits complete BGZF envelopes in order. Workers verify CRC,
+1. Transfer the reader and drain unread header or scalar bytes.
+2. Continue the same ordered member cursor. Pool workers verify CRC,
    trailer size and payload consumption. Already inflated sources use
    256 KiB reads after the initial buffer.
 3. Move verified output into a stable window. Assemble a split record
@@ -483,13 +517,9 @@ or use an independently stoppable source owner. Generic
 operation. Keep arbitrary blocking readers on demand unless the source
 has an explicit interruption contract. No background task may outlive it.
 
-**Sizing.** The current batch path dispatches one member per inflation job.
-Future experiments can vary the source read size, members
-per inflation job, members visited before yielding the framer, rows or
-bytes per field job, and rows or bytes per public batch. One BGZF member holds
-up to 64 KiB of output. Four members per job in the old probe and
-`2 × workers` slots in the current reader are different quantities.
-Neither fixes the public batch size.
+**Sizing.** One internal group is one inflate job. Neither its compressed
+byte limit nor its member limit fixes the public batch size. A public
+batch has a row limit and borrows or owns its own storage.
 
 ## D3. Framing
 
@@ -609,8 +639,8 @@ complete `Alignment` surface.
 ## D5. Capacity
 
 **Implemented soft limit.** The scheduler bounds input and field slots
-separately. Each ring has one slot inline or `2 × workers` slots in
-parallel. A decoded range reserves the sum of `128 + 8 × body_bytes +
+separately. Parallel input uses `2 × (P−1)` groups. Decoded ranges have
+one slot inline or `2 × P` slots in parallel. A decoded range reserves the sum of `128 + 8 × body_bytes +
 resolved_name_bytes` per row. The factor budgets for small typed tags
 expanding into entries. The caller stops admitting ranges at 64 MiB of
 estimated in-flight field work. An oversized row runs alone and still
@@ -621,9 +651,10 @@ the header, compressed member slots, split storage, thread stacks and
 user-retained output. Measured peak RSS is in the trial CSV. The stricter
 accounting rules below are design constraints for a future hard cap.
 
-**Capacity example.** Eight separate input slots with space for one
-maximum-sized compressed and inflated member each require
-`8 × (65,536 + 65,537) = 1,048,584` bytes before metadata. A batch of
+**Capacity example.** At four workers the six input groups can contain
+768 KiB compressed and up to 24 MiB of inflated payload, excluding
+spare bytes, buffers transferred out, allocator capacity and decoder state.
+Actual sizes depend on member counts and ISIZE. A batch of
 4,096 decoded owners requires 1,703,936 inline bytes. For the same count
 the pooled metadata uses 360,448 bytes and encoded descriptors
 use 131,072 bytes. These exclude payloads, pinned members and range
@@ -665,8 +696,8 @@ a smaller bulk budget to scalar calls would reject previously valid input.
 
 ## D6. Ordering
 
-Publication has two independent orderings. Inflation completes by member
-ordinal. The framer consumes only the next verified member. Field jobs
+Publication has two independent orderings. Inflation groups can complete
+out of order. The framer consumes only the next verified member. Field jobs
 complete by range ordinal. The caller receives only the next contiguous
 sequence of rows. A failed range carries its valid prefix and the earliest
 local error. Never choose the first worker to report an error.
@@ -699,26 +730,17 @@ separate from `VirtualOffset`. Never add a length to a packed virtual
 offset. Track both the start of a split length and the position after
 the last delivered body.
 
-**Seek and restart.** Preserve existing conditional `Seekable` and
-`Tellable` conformance. If A replaces the BGZF path used for seeks,
-quiesce workers, discard read-ahead, reset the source, increment a
-generation and reject stale completions. Preserve existing record-number
-reset on seek. The batch path is forward-only. Leave indexed
-queries on the scalar path until separately designed.
-
-**Slot transitions**
+**Seek and restart.** Stop admission, wake the feeder, join it and close
+the worker pool before repositioning the source. Reset the ring cursor
+and resolve a nonzero within-member offset inline. The next refill starts
+a new pool. Nothing from the old pool can publish into it. Consuming
+batches remain forward-only.
 
 ```text
-member    free → filling → inflating → verified → referenced → free
-range     free → reserved → processing → ready → delivered → free
+group   free → filling → inflating → verified prefix → retired → free
+range   free → reserved → processing → ready → delivered → free
 failure                    worker error → ordered failure → release
 ```
-
-Only the coordinator recycles a slot. Workers send completion status and
-the input IDs they finished reading. The coordinator counts references per
-range, keeping a framer reference until the member is fully traversed. An
-encoded batch keeps its input references. Decoded output owns its fields.
-A worker finishing one range cannot release a member still used by another.
 
 **Synchronization.** A slot has one writer at a time. Publish data
 and status together under a lock or by a release store paired with an
@@ -747,13 +769,12 @@ application processing. No dedicated consumer is required.
 
 The batch setting counts the caller once, whether it frames, waits,
 helps or processes a result. Benchmark affinity limits the whole process,
-including runtime and peer-library threads. The source stays on the caller.
-Generic forward-only sources admit input on demand. File and memory
-readers enable lookahead.
+including runtime and peer-library threads. Generic forward-only
+sources admit input on demand. Seekable files and memory use a feeder.
 
 | Runnable work | A | B | C |
 |---|---|---|---|
-| Admit compressed members | Caller | Ordered framer | Ordered framer or one source owner |
+| Admit compressed members | Caller | Dedicated feeder | Ordered framer or one source owner |
 | Inflate and verify | Inflaters | Shared pool | Inflaters |
 | Walk lengths and assemble fragments | Caller | Ordered framer | Ordered framer |
 | Scan bounds or decode ranges | Caller | Shared pool and waiting caller | Inline or field workers |
@@ -768,9 +789,9 @@ admitted jobs. Only a separate framer can advance new ranges during that
 pause.
 
 **B scheduling.** Two bounded FIFO queues alternate when both have
-work. The waiting caller checks the head of the requested queue before
+work. The waiting caller checks the head of the field queue before
 parking. The pool mutex guards claim, completion and shutdown, with one
-condition for new work and one for the waiting caller. Workers never wait
+condition for new work and one shared by the caller and feeder. Workers never wait
 for another worker. Range results stay in their reserved slots until
 ordered delivery. Terminal errors and destruction cancel queued work,
 wake sleepers and join active workers before freeing the pool.
@@ -781,11 +802,12 @@ one ordered framer. If the caller consumes slowly, test a separate framer
 so the caller can consume concurrently. Charge that lane against `P`.
 A bounded queue absorbs bursts, never sustained excess demand.
 
-**Runtime boundary.** Both traversals and header startup use rolling
-inflation when multiple workers are requested. The pool uses POSIX
-threads on a stable heap allocation. Its only untracked pointer is scoped
-to worker lifetime by mandatory join. Linux x86-64 is tested. The Darwin
-ABI path requires independent verification.
+**Runtime boundary.** The POSIX worker pool stores a typed callback
+and an untracked address for each submitted job. Input groups and field
+slots live in fixed allocations that survive reader moves. The consuming
+traversal joins workers before freeing its field slots. The reader joins
+the feeder and workers before freeing the source or groups. Linux x86-64
+is tested. The Darwin ABI path requires independent verification.
 
 ## D8. Sizing
 

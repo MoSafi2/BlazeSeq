@@ -1,4 +1,4 @@
-"""Bounded two-lane pool. One producer also retires slots in input order."""
+"""Bounded two-lane pool. A feeder submits input and the caller submits field work."""
 
 from std.ffi import external_call
 from std.os import abort
@@ -56,32 +56,49 @@ struct _Lane(Movable):
         return i
 
 
-struct _State[T: _Task](Movable):
+# Work borrows a stable slot until wait() or close(). This lets the BGZF
+# layer share its workers with field decoding without depending on BAM.
+comptime _Address = Pointer[Byte, MutUntrackedOrigin]
+
+
+def _invoke[T: _Task](address: _Address):
+    address.unsafe_bitcast[T]()[].run()
+
+
+@fieldwise_init
+struct _Work(ImplicitlyCopyable):
+    var address: _Address
+    var run: def(_Address) thin -> None
+
+
+struct _State(Movable):
     var mutex: _Opaque
     var work: _Opaque
     var completion: _Opaque
-    var jobs: List[Self.T]
+    var jobs: List[Optional[_Work]]
     var input: _Lane
     var fields: _Lane
-    var pending: List[Bool]
+    var admitted: Int
     var prefer_input: Bool
     var waiting: Int
+    var active: Bool
     var stop: Bool
 
-    def __init__(out self, var jobs: List[Self.T]):
+    def __init__(out self, capacity: Int):
         self.mutex = _Opaque(fill=0)
         self.work = _Opaque(fill=0)
         self.completion = _Opaque(fill=0)
-        self.input = _Lane(len(jobs))
-        self.fields = _Lane(len(jobs))
-        self.pending = List[Bool](length=len(jobs), fill=False)
-        self.jobs = jobs^
+        self.input = _Lane(capacity)
+        self.fields = _Lane(capacity)
+        self.admitted = 0
+        self.jobs = List[Optional[_Work]](length=capacity, fill=None)
         self.prefer_input = True
         self.waiting = -1
+        self.active = False
         self.stop = False
 
 
-comptime _Handle[T: _Task] = Pointer[_State[T], MutUntrackedOrigin]
+comptime _Handle = Pointer[_State, MutUntrackedOrigin]
 
 
 def _check(rc: Int32):
@@ -90,30 +107,31 @@ def _check(rc: Int32):
         abort("reader worker synchronization failed")
 
 
-def _lock[T: _Task](p: _Handle[T]):
+def _lock(p: _Handle):
     _check(external_call["pthread_mutex_lock", Int32](Pointer(to=p[].mutex)))
 
 
-def _unlock[T: _Task](p: _Handle[T]):
+def _unlock(p: _Handle):
     _check(external_call["pthread_mutex_unlock", Int32](Pointer(to=p[].mutex)))
 
 
-def _execute[T: _Task](p: _Handle[T], i: Int):
+def _execute(p: _Handle, i: Int):
     # Claimed under the mutex. The list is never resized and a slot is
-    # exclusively owned until pending[i] is cleared under the same mutex.
-    p[].jobs.unsafe_ptr().unsafe_offset(i)[].run()
+    # exclusively owned until jobs[i] is cleared under the same mutex.
+    var job = p[].jobs.unsafe_ptr().unsafe_offset(i)[].value()
+    job.run(job.address)
     _lock(p)
-    p[].pending[i] = False
+    p[].jobs[i] = None
     if p[].waiting == i:
         _check(
-            external_call["pthread_cond_signal", Int32](
+            external_call["pthread_cond_broadcast", Int32](
                 Pointer(to=p[].completion)
             )
         )
     _unlock(p)
 
 
-def _worker[T: _Task](p: _Handle[T]) -> Int:
+def _worker(p: _Handle) -> Int:
     while True:
         _lock(p)
         while not p[].stop and not (p[].input.count or p[].fields.count):
@@ -136,20 +154,38 @@ def _worker[T: _Task](p: _Handle[T]) -> Int:
         _execute(p, i)
 
 
-struct _Pool[T: _Task](Movable):
-    """Fixed slots and two FIFO queues. The waiting caller is one worker."""
+def _submit[T: _Task](p: _Handle, i: Int, mut task: T, input: Bool):
+    if not p[].active:
+        task.run()
+        return
+    var addr = (
+        Pointer(to=task)
+        .unsafe_bitcast[Byte]()
+        .unsafe_origin_cast[MutUntrackedOrigin]()
+    )
+    _lock(p)
+    p[].jobs[i] = _Work(addr, _invoke[T])
+    if input:
+        p[].admitted += 1
+        p[].input.push(i)
+    else:
+        p[].fields.push(i)
+    _check(external_call["pthread_cond_signal", Int32](Pointer(to=p[].work)))
+    _unlock(p)
 
-    var _state: OwnedPointer[_State[Self.T]]
+
+struct _Pool(Movable):
+    """Fixed slots and two FIFO queues. The caller may help decode fields."""
+
+    var _state: OwnedPointer[_State]
     var _threads: List[Int]
-    var _active: Bool
 
-    def __init__(out self, var jobs: List[Self.T], workers: Int) raises:
+    def __init__(out self, capacity: Int, workers: Int) raises:
         comptime assert (
             CompilationTarget.is_linux() or CompilationTarget.is_macos()
         )
-        self._state = OwnedPointer(_State[Self.T](jobs^))
+        self._state = OwnedPointer(_State(capacity))
         self._threads = List[Int]()
-        self._active = False
         if workers == 1:
             return
         var p = self._ptr()
@@ -180,79 +216,24 @@ struct _Pool[T: _Task](Movable):
                 )
             )
             raise Error("Cannot initialize reader completion condition")
-        self._active = True
+        p[].active = True
         for _ in range(workers - 1):
             var t = 0
             if external_call["pthread_create", Int32](
-                Pointer(to=t), Int(0), _worker[Self.T], p
+                Pointer(to=t), Int(0), _worker, p
             ):
                 self.close()
                 raise Error("Cannot start reader worker")
             self._threads.append(t)
 
-    def _ptr(mut self) -> _Handle[Self.T]:
+    def _ptr(mut self) -> _Handle:
         # Only this object exports the pointer, and joins before freeing it.
         return Pointer(to=self._state[]).unsafe_origin_cast[
             MutUntrackedOrigin
         ]()
 
-    def slot(mut self, i: Int) -> ref[origin_of(self._state[].jobs[0])] Self.T:
-        return self._state[].jobs[i]
-
-    def submit(mut self, i: Int, input: Bool):
-        if not self._active:
-            self._state[].jobs[i].run()
-            return
-        var p = self._ptr()
-        _lock(p)
-        p[].pending[i] = True
-        if input:
-            p[].input.push(i)
-        else:
-            p[].fields.push(i)
-        _check(
-            external_call["pthread_cond_signal", Int32](Pointer(to=p[].work))
-        )
-        _unlock(p)
-
-    def ready(mut self, i: Int) -> Bool:
-        if not self._active:
-            return True
-        var p = self._ptr()
-        _lock(p)
-        var done = not p[].pending[i]
-        _unlock(p)
-        return done
-
-    def wait(mut self, i: Int):
-        if not self._active:
-            return
-        var p = self._ptr()
-        _lock(p)
-        while p[].pending[i]:
-            # Claim the requested job if it is still queued. Each lane
-            # retires in FIFO order, so it can only be at the head.
-            if p[].input.count and p[].input.ids[p[].input.head] == i:
-                _ = p[].input.pop()
-                _unlock(p)
-                _execute(p, i)
-                return
-            if p[].fields.count and p[].fields.ids[p[].fields.head] == i:
-                _ = p[].fields.pop()
-                _unlock(p)
-                _execute(p, i)
-                return
-            p[].waiting = i
-            _check(
-                external_call["pthread_cond_wait", Int32](
-                    Pointer(to=p[].completion), Pointer(to=p[].mutex)
-                )
-            )
-            p[].waiting = -1
-        _unlock(p)
-
     def close(mut self):
-        if not self._active:
+        if not self._state[].active:
             return
         var p = self._ptr()
         _lock(p)
@@ -274,7 +255,41 @@ struct _Pool[T: _Task](Movable):
         _check(
             external_call["pthread_mutex_destroy", Int32](Pointer(to=p[].mutex))
         )
-        self._active = False
+        p[].active = False
 
     def __deinit__(deinit self):
         self.close()
+
+
+def _ready(p: _Handle, i: Int) -> Bool:
+    if not p[].active:
+        return True
+    _lock(p)
+    var done = not p[].jobs[i]
+    _unlock(p)
+    return done
+
+
+def _wait(p: _Handle, i: Int, *, input: Bool = False):
+    if not p[].active:
+        return
+    _lock(p)
+    while (input and not p[].admitted) or p[].jobs[i]:
+        # Only help with field jobs. Input belongs to the inflaters.
+        if (
+            not input
+            and p[].fields.count
+            and p[].fields.ids[p[].fields.head] == i
+        ):
+            _ = p[].fields.pop()
+            _unlock(p)
+            _execute(p, i)
+            return
+        p[].waiting = i
+        _check(
+            external_call["pthread_cond_wait", Int32](
+                Pointer(to=p[].completion), Pointer(to=p[].mutex)
+            )
+        )
+        p[].waiting = -1
+    _unlock(p)

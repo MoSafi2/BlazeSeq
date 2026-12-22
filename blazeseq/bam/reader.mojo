@@ -78,7 +78,8 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             max_capacity: Maximum BAM record body size in bytes.
             max_header_bytes: Header limit including the reference dictionary.
             backend: BGZF decoder choice. Automatic selection prefers libdeflate.
-            workers: Maximum parallel BGZF decoder tasks, from 1 to 64.
+            workers: Compute budget including the caller, from 1 to 64.
+                Parallel BGZF input uses one additional feeder thread.
 
         Raises:
             On invalid limits, decoder initialization failure or header errors.
@@ -146,7 +147,8 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             max_capacity: Maximum BAM record body size in bytes.
             max_header_bytes: Header limit including the reference dictionary.
             backend: BGZF decoder choice. Automatic selection prefers libdeflate.
-            workers: Maximum parallel BGZF decoder tasks, from 1 to 64.
+            workers: Compute budget including the caller, from 1 to 64.
+                Parallel BGZF input uses one additional feeder thread.
 
         Raises:
             On invalid limits, decoder initialization failure or header errors.
@@ -363,7 +365,8 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         Use reader^.batches() for encoded views or
         reader^.batches[decoded=True]() for fully decoded rows.
         max_records is a positive upper bound. Batches may be shorter.
-        A count of N workers includes the caller and N-1 pool threads.
+        N workers includes the caller and N-1 pool threads. Parallel
+        BGZF input uses one additional feeder thread.
         Retain whole batches by moving them. Each row borrows its batch.
         """
         return _Batches[Self.R, decoded](self^, max_records)

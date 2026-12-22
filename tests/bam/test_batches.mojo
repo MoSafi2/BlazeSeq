@@ -308,11 +308,11 @@ def test_batches_after_seek() raises:
     assert_true(not s.next_batch())
 
 
-def test_rolling_view_to_batch_handoff() raises:
+def test_grouped_view_to_batch_handoff() raises:
     for mode in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
-        for prefix in [0, 1, 7, 8, 17, 39, 40]:
+        for prefix in [0, 1, 62, 63, 64, 385, 400]:
             var r = BamReader(
-                MemoryReader(_members(40)), workers=4, backend=mode, capacity=4
+                MemoryReader(_members(400)), workers=4, backend=mode, capacity=4
             )
             for i in range(prefix):
                 assert_equal(
@@ -327,8 +327,33 @@ def test_rolling_view_to_batch_handoff() raises:
                         String(row.qname()), String(chr(65 + seen % 26))
                     )
                     seen += 1
-            assert_equal(seen, 40)
+            assert_equal(seen, 400)
             assert_true(not s.missing_eof_marker())
+
+
+def test_grouped_compressed_boundary_and_decoded_handoff() raises:
+    # Each stored member occupies exactly 64 KiB including its envelope.
+    # This splits records across both member and 128 KiB job boundaries.
+    var raw = header()
+    var record = frame(body())
+    for _ in range(12000):
+        raw.extend(Span(record))
+    var data = List[Byte]()
+    for i in range(0, len(raw), 65505):
+        data.extend(member(List(Span(raw)[i : min(len(raw), i + 65505)])))
+    data.extend(member(List[Byte]()))
+    for backend in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
+        var r = BamReader(MemoryReader(data.copy()), workers=2, backend=backend)
+        _ = r.next_view()
+        var pos = r.tell()
+        r.seek(pos)
+        var s = r^.batches[decoded=True](max_records=73)
+        var seen = 1
+        while case .some(var batch) = s.next_batch():
+            assert_true(0 < len(batch) <= 73)
+            seen += len(batch)
+        assert_equal(seen, 12000)
+        assert_true(not s.missing_eof_marker())
 
 
 def main() raises:

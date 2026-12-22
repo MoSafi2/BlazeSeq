@@ -422,35 +422,36 @@ def test_forward_reader_does_not_probe_future_members() raises:
     var r = BgzfReader(_ForwardOnly(0), workers=4)
     var buf = List[Byte](length=3, fill=0)
     assert_equal(read_into_span(r, Span(buf), 3), UInt64(3))
-    assert_equal(r._input.source.calls, 1)
+    assert_equal(r._stream[].input.source.calls, 1)
     with assert_raises(contains="next input requested"):
         _ = read_into_span(r, Span(buf), 3)
 
 
-def test_rolling_backpressure_and_partial_reads() raises:
+def test_grouped_backpressure_and_partial_reads() raises:
     for mode in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
         var data = List[Byte]()
-        for _ in range(31):
+        for _ in range(777):
             data.extend(abc())
         var r = BgzfReader(MemoryReader(data^), backend=mode, workers=3)
         var buf = List[Byte](length=3, fill=0)
-        for i in range(31):
+        for i in range(777):
             assert_equal(read_into_span(r, Span(buf), 1), UInt64(1))
             assert_true(r.tell() == VirtualOffset(31 * i, 1))
-            # The compressed cursor runs ahead by a bounded window. A
-            # completed slot still consumes capacity until it is retired.
-            var ahead = 31 * min(31, i + 6)
-            assert_equal(r._input.stream_position(), ahead)
+            # No lock-free inspection of the feeder's live source cursor.
+            # The caller owns a single group until its last member retires.
+            assert_equal(len(r._stream[].groups), 4)
+            assert_equal(r._group, (i // 64) % 4)
+            assert_equal(r._frame_index, i % 64 + 1)
             assert_equal(read_into_span(r, Span(buf), 2), UInt64(2))
-            assert_equal(r._input.stream_position(), ahead)
+            assert_equal(r._frame_index, i % 64 + 1)
             assert_true(r.tell() == VirtualOffset(31 * (i + 1), 0))
         assert_equal(read_into_span(r, Span(buf), 1), UInt64(0))
         assert_true(r.missing_eof_marker())
 
 
-def test_rolling_move_seek_and_early_drop() raises:
+def test_grouped_move_seek_and_early_drop() raises:
     var data = List[Byte]()
-    for _ in range(25):
+    for _ in range(525):
         data.extend(full())
     var buf = List[Byte](length=1, fill=0)
     for _ in range(12):
@@ -460,6 +461,29 @@ def test_rolling_move_seek_and_early_drop() raises:
         moved.seek(VirtualOffset(len(full()) * 10, 0))
         assert_equal(read_into_span(moved, Span(buf), 1), UInt64(1))
         assert_true(moved.tell() == VirtualOffset(len(full()) * 10, 1))
+
+
+def test_grouped_error_after_wrap_and_seek() raises:
+    for mode in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
+        var data = List[Byte]()
+        for _ in range(131):
+            data.extend(abc())
+        var bad = abc()
+        bad[23] ^= 1
+        data.extend(bad^)
+        data.extend(abc())
+        data.append(31)
+        var r = BgzfReader(MemoryReader(data^), backend=mode, workers=2)
+        var buf = List[Byte](length=3, fill=0)
+        for _ in range(131):
+            assert_equal(read_into_span(r, Span(buf), 3), UInt64(3))
+        # The CRC error wins over the truncated tail in the same group.
+        with assert_raises(contains="compressed byte 4061"):
+            _ = read_into_span(r, Span(buf), 3)
+        r.seek(VirtualOffset(132 * 31, 1))
+        assert_equal(read_into_span(r, Span(buf), 3), UInt64(2))
+        with assert_raises(contains="compressed byte 4123"):
+            _ = read_into_span(r, Span(buf), 3)
 
 
 def main() raises:

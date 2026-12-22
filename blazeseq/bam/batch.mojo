@@ -8,8 +8,16 @@ from blazeseq.alignment.record import _Packed
 from blazeseq.errors import ParseError, _report_diagnostic
 from blazeseq.io import Reader, FileReader, MemoryReader
 from blazeseq.io.readers import read_into_span
-from blazeseq.io.bgzf import _BgzfSource, _Slot
-from blazeseq.io._pool import _Pool, _Ring, _Task
+from blazeseq.io.bgzf import _BgzfSource
+from blazeseq.io._pool import (
+    _Pool,
+    _Ring,
+    _Task,
+    _Handle,
+    _ready,
+    _wait,
+    _submit,
+)
 from .decode import _BamBounds
 from .reader import BamReader
 
@@ -233,10 +241,6 @@ struct _DecodedRows[o: ImmOrigin](Movable):
 
 
 struct _Job(_Task):
-    # Slots in the first ring own a BGZF decoder. A slot in the second
-    # ring receives an immutable range and writes its private field pool.
-    var member: Optional[_Slot]
-    var offset: Int
     var input: Optional[AlignmentBatch]
     var output: _DecodedPool
     var error: Optional[ParseError]
@@ -244,8 +248,6 @@ struct _Job(_Task):
     var first: Int
 
     def __init__(out self):
-        self.member = None
-        self.offset = 0
         self.input = None
         self.output = _DecodedPool()
         self.error = None
@@ -253,9 +255,6 @@ struct _Job(_Task):
         self.first = 0
 
     def run(mut self):
-        if self.member:
-            self.member.value().run()
-            return
         var batch = self.input.take()
         for i in range(len(batch)):
             try:
@@ -282,44 +281,35 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
     var _pending: Optional[ParseError]
     var _done: Bool
     var _framer: _Framer
-    var _pool: _Pool[_Job]
-    var _members: _Ring
+    var _plain: Optional[_Pool]
+    var _jobs: List[_Job]
     var _ranges: _Ring
     var _charged: Int
     var _prefetch: Bool
-    var _input_done: Bool
     var _frame_done: Bool
     var _last_empty: Bool
-    var _input_error: String
 
     def __init__(out self, var src: BamReader[Self.R], limit: Int) raises:
         if limit < 1:
             raise Error("max_records must be positive")
         var workers = src._batch_workers
         var width = 1 if workers == 1 else 2 * workers
-        var jobs = List[_Job]()
-        var prefetch: Bool
+        self._plain = None
+        self._jobs = List[_Job]()
+        var base = 0
         comptime if conforms_to(Self.R, _BgzfSource):
-            prefetch = src._buffer.source._batch_prefetch()
-            for _ in range(width):
-                var job = _Job()
-                job.member = _Slot(src.backend())
-                jobs.append(job^)
+            self._prefetch = src._buffer.source._batch_prefetch()
+            base = src._buffer.source._width()
         else:
-            prefetch = Self.R == FileReader or Self.R == MemoryReader
-            comptime if not Self.decoded:
-                workers = 1
-        self._members = _Ring(0, len(jobs), 0, 0)
-        self._ranges = _Ring(len(jobs), width, 0, 0)
+            self._prefetch = Self.R == FileReader or Self.R == MemoryReader
+            comptime if Self.decoded:
+                self._plain = _Pool(width, workers)
+        self._ranges = _Ring(base, width, 0, 0)
         comptime if Self.decoded:
             for _ in range(width):
-                jobs.append(_Job())
-        self._pool = _Pool[_Job](jobs^, workers)
-        self._prefetch = prefetch
+                self._jobs.append(_Job())
         self._charged = 0
         self._frame_done = False
-        self._input_done = False
-        self._input_error = String()
         comptime if conforms_to(Self.R, _BgzfSource):
             self._last_empty = (
                 src._buffer.source.exhausted() and not src.missing_eof_marker()
@@ -347,30 +337,21 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
         """Check the final member only after clean exhaustion."""
         return self._done and not self._src._failed and not self._last_empty
 
-    def _admit(mut self) where conforms_to(Self.R, _BgzfSource):
-        while (
-            not self._input_done and self._members.count < self._members.width
-        ):
-            if self._members.count and not self._prefetch:
-                return
-            var i = self._members.next()
-            try:
-                ref job = self._pool.slot(i)
-                var offset, state = self._src._buffer.source._batch_member(
-                    job.member.value()
-                )
-                job.offset = offset
-                if state == 0:
-                    self._input_done = True
-                    return
-                self._members.count += 1
-                if state == 2:
-                    self._pool.submit(i, True)
-            except e:
-                self._input_error = String(e)
-                if not self._input_error:
-                    self._input_error = "BGZF input failure"
-                self._input_done = True
+    def _executor(mut self) -> _Handle:
+        comptime if conforms_to(Self.R, _BgzfSource):
+            return self._src._buffer.source._executor()
+        else:
+            return self._plain.value()._ptr()
+
+    def _close(mut self):
+        comptime if conforms_to(Self.R, _BgzfSource):
+            self._src._buffer.source._close()
+        elif Self.decoded:
+            self._plain.value().close()
+
+    def __deinit__(deinit self):
+        # The worker queue borrows fixed slots in _jobs.
+        self._close()
 
     def _read(mut self) raises -> Optional[List[Byte]]:
         # Respect unread bytes after the header, seek or scalar traversal.
@@ -380,28 +361,10 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
             # descriptor offset range. Bound the handoff like any raw read.
             return List(buffer.take(min(len(buffer), _RAW)))
         comptime if conforms_to(Self.R, _BgzfSource):
-            while True:
-                self._admit()
-                if not self._members.count:
-                    if self._input_error:
-                        raise Error(self._input_error)
-                    return None
-                var i = self._members.front()
-                self._pool.wait(i)
-                self._members.pop()
-                ref job = self._pool.slot(i)
-                ref slot = job.member.value()
-                if slot.error:
-                    raise Error(
-                        "BGZF at compressed byte ", job.offset, ": ", slot.error
-                    )
-                self._last_empty = slot.size == 0
-                if self._last_empty:
-                    continue
-                var data = List[Byte]()
-                swap(data, slot.output)
-                data.resize(slot.size, 0)
-                return data^
+            var member = buffer.source._batch_member()
+            if not member:
+                self._last_empty = not buffer.source.missing_eof_marker()
+            return member^
         else:
             var data = List[Byte](length=_RAW, fill=0)
             var n = Int(read_into_span(buffer.source, Span(data), _RAW))
@@ -451,7 +414,7 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
             if self._ranges.count:
                 if not self._prefetch or self._charged >= _BUDGET:
                     return
-                if self._pool.ready(self._ranges.front()):
+                if _ready(self._executor(), self._ranges.front()):
                     return
             self._fill()
             if not self._window:
@@ -472,13 +435,14 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
             var first = self._framer.number - len(w.rows) + self._index + 1
             var batch = self._take(n)
             var k = self._ranges.next()
-            ref job = self._pool.slot(k)
+            var executor = self._executor()
+            ref job = self._jobs[k - self._ranges.base]
             job.input = batch^
             job.first = first
             job.charge = charge
             self._charged += charge
             self._ranges.count += 1
-            self._pool.submit(k, False)
+            _submit(executor, k, job, False)
 
     def _some(self, var item: Self.Element) -> Optional[Self.Element]:
         return item^
@@ -493,16 +457,18 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
             while self._ranges.count:
                 var k = self._ranges.front()
                 if len(batch):
-                    if len(batch) == self._limit or not self._pool.ready(k):
-                        break
-                    if len(self._pool.slot(k).output.index) > self._limit - len(
-                        batch
+                    if len(batch) == self._limit or not _ready(
+                        self._executor(), k
                     ):
                         break
+                    if len(
+                        self._jobs[k - self._ranges.base].output.index
+                    ) > self._limit - len(batch):
+                        break
                 else:
-                    self._pool.wait(k)
+                    _wait(self._executor(), k)
                 self._ranges.pop()
-                ref job = self._pool.slot(k)
+                ref job = self._jobs[k - self._ranges.base]
                 self._charged -= job.charge
                 if len(job.output.index):
                     var fields = _DecodedPool()
@@ -515,7 +481,7 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
                     self._frame_done = True
                     self._ranges.count = 0
                     self._window = None
-                    self._pool.close()
+                    self._close()
             if len(batch):
                 var result: Self.Element = batch^
                 return self._some(result^)
@@ -528,7 +494,7 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
                 var result: Self.Element = self._take(n)
                 return self._some(result^)
         self._done = True
-        self._pool.close()
+        self._close()
         if self._pending:
             self._src._failed = True
             raise self._pending.take()
