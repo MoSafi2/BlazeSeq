@@ -58,6 +58,10 @@ contracts. A reference formatter failure fails the comparison.
 
 ## Performance
 
+The [Phase 2 report](../../../docs/alignment-phase2.md) compares the
+sequential readers before and after the layout and decoding changes.
+It includes [paired trials](phase2.csv) and [time to first view](phase2-open.csv).
+
 ```bash
 # Pin to available logical CPUs on the host. Pass paths before list options.
 pixi run alignment-bench /path/to/chr11.bam --cpus 8 --workers 1 --out /tmp/base.json
