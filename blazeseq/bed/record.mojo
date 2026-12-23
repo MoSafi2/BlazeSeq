@@ -267,13 +267,18 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
         return Position(self.chrom_start() + 1, True)
 
     def end_position(self) raises ParseError -> Optional[Position]:
-        return position_try_from(self.chrom_end())
+        var (lo, hi) = self._bounds()
+        if lo == hi:
+            return None
+        return Position(hi, True)
 
     def interval(self) raises ParseError -> Optional[Interval]:
         var (lo, hi) = self._bounds()
         return interval_try_from_start_end(lo + 1, hi)
 
     def thick_interval(self) raises ParseError -> Optional[Interval]:
+        var (lo, hi) = self._bounds()
+        self._check_thick(lo, hi)
         var start = self.thick_start()
         var end = self.thick_end()
         if not start or not end or start.value() >= end.value():
@@ -428,7 +433,7 @@ struct BedRecord(Copyable, Movable, Writable):
         return Position(self.ChromStart + 1, True)
 
     def end_position(self) -> Optional[Position]:
-        """1-based end position (ChromEnd). None for zero-length BED records (ChromEnd == 0).
+        """1-based end position (ChromEnd). None for zero-length BED records (ChromEnd == ChromStart).
         """
         if self.ChromEnd == self.ChromStart:
             return None
@@ -436,7 +441,7 @@ struct BedRecord(Copyable, Movable, Writable):
 
     def interval(self) -> Optional[Interval]:
         """Feature extent as 1-based closed [ChromStart+1, ChromEnd].
-        Returns None for zero-length BED records (ChromEnd == 0).
+        Returns None for zero-length BED records (ChromEnd == ChromStart).
         BED 0-based half-open [s, e) → 1-based closed [s+1, e].
         """
         if self.ChromEnd == self.ChromStart:

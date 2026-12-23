@@ -659,7 +659,7 @@ def main() raises:
 
 
 def test_checked_annotation_records() raises:
-    var gtf = '1\tsource\texon\t1\t12\t.\t+\t.\tgene_id "g"; transcript_id "t"\n'
+    var gtf = '1\tsource\texon\t1\t12\t.\t+\t.\tgene_id "g"; transcript_id "t";\n'
     var gff = "1\tsource\tgene\t1\t12\t.\t-\t.\tID=g\n"
     var a = GtfReader[MemoryReader](MemoryReader(gtf))
     var b = Gff3Reader[MemoryReader](MemoryReader(gff))

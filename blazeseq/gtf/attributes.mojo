@@ -89,6 +89,7 @@ struct GtfAttributes(Copyable, Movable, Sized, Writable):
         """
         if not len(self):
             writer.write(".")
+            return
         if self._has_gene:
             writer.write('gene_id "')
             _write_gtf_escaped(self.gene_id, writer)
@@ -106,6 +107,7 @@ struct GtfAttributes(Copyable, Movable, Sized, Writable):
             writer.write(' "')
             _write_gtf_escaped(self._extras[i][1], writer)
             writer.write('"')
+        writer.write(";")
 
 
 # ---------------------------------------------------------------------------

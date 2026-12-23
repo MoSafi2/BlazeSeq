@@ -5,7 +5,7 @@ from blazeseq.io.compression import GzipReader
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
 
 from blazeseq.errors import FastxErrorCode
-from blazeseq.utils import _check_ascii, _strip_spaces, memchr
+from blazeseq.utils import _check_ascii, _strip_spaces, memchr, is_posix_space
 from blazeseq.fasta.record import FastaRecord, FastaView
 from blazeseq.io.buffered import LineIterator
 from std.collections.string import StringSpan
@@ -128,11 +128,33 @@ struct FastaReader[
             except err:
                 raise field_error(ctx, String(err))
 
+    def _indented_header(mut self) raises -> Bool:
+        """Look past indentation without consuming any sequence bytes."""
+        var i = 1
+        while True:
+            var raw = self.lines.buffer.view()
+            while i < len(raw):
+                if raw[i] == 10 or not is_posix_space(raw[i]):
+                    return raw[i] == 62
+                i += 1
+            if self.lines.buffer.is_eof():
+                return False
+            if i == self.lines.buffer.capacity():
+                if i == self.limit:
+                    raise Error("FASTA indentation exceeds max_capacity")
+                self.lines.buffer.grow_buffer(i, self.limit)
+            _ = self.lines.buffer.compact_and_fill()
+
     def next_chunk(
         mut self,
     ) raises ParseError -> Optional[type_of(self.lines.buffer.view())]:
         """Borrow sequence bytes up to the next line ending or buffer boundary.
         """
+        return self._next_chunk(self.limit)
+
+    def _next_chunk(
+        mut self, remaining: Int
+    ) raises ParseError -> Optional[type_of(self.lines.buffer.view())]:
         if self.failed:
             raise self._error("Input previously failed")
         if not self.active:
@@ -155,6 +177,8 @@ struct FastaReader[
                             "Unexpected carriage return in FASTA sequence"
                         )
                     else:
+                        if not remaining:
+                            raise self._capacity_error()
                         self.seen = True
                         self.failed = False
                         # The literal outlives every possible buffer borrow.
@@ -165,7 +189,19 @@ struct FastaReader[
                             .unsafe_origin_cast[O](),
                             length=1,
                         )
-            if not len(raw) or (self.at_start and raw[0] == 62):
+            var done = not len(raw) or (self.at_start and raw[0] == 62)
+            if (
+                not done
+                and self.at_start
+                and raw[0] != 10
+                and is_posix_space(raw[0])
+            ):
+                try:
+                    done = self._indented_header()
+                except err:
+                    raise self._error(String(err))
+                raw = self.lines.buffer.view()
+            if done:
                 if not self.seen:
                     raise self._error("FASTA record has empty sequence")
                 self.active = False
@@ -187,6 +223,8 @@ struct FastaReader[
                             "Invalid whitespace or control byte in FASTA"
                             " sequence"
                         )
+            if end > remaining:
+                raise self._capacity_error()
             self.at_start = lf >= 0
             if self.at_start:
                 self.lines._current_line_number += 1
@@ -195,6 +233,12 @@ struct FastaReader[
                 self.seen = True
                 self.failed = False
                 return chunk
+
+    def _capacity_error(self) -> ParseError:
+        return self._error(
+            "FASTA sequence exceeds max_capacity. Use next_chunk() for"
+            " streaming"
+        )
 
     def skip_sequence(mut self) raises ParseError:
         """Consume unread sequence bytes without storing them."""
@@ -209,13 +253,9 @@ struct FastaReader[
         if not self.next_header():
             return None
         var split = len(self.scratch)
-        while case .some(chunk) = self.next_chunk():
-            if len(chunk) > self.limit - (len(self.scratch) - split):
-                self.failed = True
-                raise self._error(
-                    "FASTA sequence exceeds max_capacity. Use next_chunk() for"
-                    " streaming"
-                )
+        while case .some(chunk) = self._next_chunk(
+            self.limit - (len(self.scratch) - split)
+        ):
             self.scratch.extend(chunk)
         var raw = Span(self.scratch)
         return FastaView(

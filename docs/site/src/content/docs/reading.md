@@ -154,7 +154,7 @@ sources in `GzipReader`. Opening can fail before the first read.
 | Delimited | `DelimitedReader("table.csv", delimiter=44, has_header=True)` | Use `header()` for the owned header. This is unquoted single-byte splitting. Blank lines are skipped. Empty fields, trailing separators and columns beyond inline capacity survive conversion. |
 | FAI | `var index = FaiReader("ref.fa.fai")` then `var entries = index.collect()` | Five columns for FASTA or six with a quality offset. Accessors such as `length()` check signed 64-bit bounds. Full checks include nonempty names and line geometry. |
 | BED | `BedReader("sites.bed")` or `BedReader[12]("genes.bed")` | Select 3–9 or 12 standard columns at compile time. The default reads BED3. Use `extra(0)` for the first opaque extra. BED6+4 uses `BedReader[6]`. Coordinates are zero-based and half-open. Empty intervals have no closed extent. |
-| GFF3 | `Gff3Reader("genes.gff3")` then `row.attributes().get("ID")` | Nine columns. Version and sequence-region directives are consumed as metadata. `sequence_regions()` exposes regions seen so far. A standalone `##FASTA` or a sequence header ends feature reads permanently. CDS requires phase 0, 1 or 2. |
+| GFF3 | `Gff3Reader("genes.gff3")` then `row.attributes().get("ID")` | Nine columns. Version and sequence-region directives are consumed as metadata. `sequence_regions()` exposes regions seen so far. A standalone `##FASTA` or a sequence header ends feature reads permanently. CDS (including `SO:0000316`) requires phase 0, 1 or 2. |
 | GTF | `GtfReader("genes.gtf")` then `row.attributes().get_all("tag")` | Nine columns. Gene records can omit transcript IDs. Repeated tags, quoted semicolons, escaped characters and unquoted values are supported. |
 | FASTA | `FastaReader("ref.fa")` then `row.definition()` | `id()` includes the description. `definition()` splits at whitespace. Contiguous sequences use reusable storage and omit line endings. Ambiguous bases and protein symbols are accepted. |
 
@@ -163,8 +163,13 @@ data row. Use `BedReader[6, flexible=True]` or `DelimitedReader[flexible=True]`
 for varying widths. A BED6 row still needs six columns. Tabs preserve spaces
 inside a BED name. Rows without tabs can use spaces as separators.
 
-Both annotation formats use one-based inclusive coordinates. Attribute
-`get()` stops at the first matching value. A malformed suffix can remain
+Both annotation formats use one-based inclusive coordinates. The position and
+interval accessors on a default GFF3 or GTF record raise until a successful
+read supplies coordinates. GFF3 `seqid()` returns the decoded string used by
+owned records and sequence-region declarations. Use `raw_seqid()` on a view
+to borrow the original field without decoding it.
+
+Attribute `get()` stops at the first matching value. A malformed suffix can remain
 unread. Use `get_all(key).next_value()` or `items().next_item()` on a mutable
 cursor for checked traversal. Ordinary cursor loops have the same diagnostic
 behavior as reader loops. GFF3 splits lists before decoding percent escapes.
@@ -175,9 +180,11 @@ independent `AttributeIndex` for repeated `get()` and `get_all()` calls.
 ### Strict profiles
 
 Use the compile-time `strict=True` option for additional local checks.
-GFF3 requires an initial version 3 directive and rejects repeated versions.
+GFF3 requires an initial version 3 directive and rejects repeated versions
+and duplicate sequence-region identifiers.
 GTF requires nonempty gene and transcript IDs on every feature, including
-genes. Both reject empty required text fields. FAI rejects whitespace in names
+genes. Strict GTF also requires a frame on `CDS`, `start_codon` and `stop_codon`
+features. Both reject empty required text fields. FAI rejects whitespace in names
 and zero line geometry. BED checks printable chromosome names. FASTA checks
 identifiers, ASCII and sequence whitespace. `check_ascii=True` selects just
 the FASTA ASCII check. These profiles do not check reference consistency,
@@ -203,6 +210,7 @@ def main() raises:
 
 Consume chunks through `None` or call `skip_sequence()` before advancing.
 A premature advance raises and leaves the unread sequence available.
-Skipping still checks input errors. The header must fit the configured line
-limit. Streaming handles unwrapped sequences longer than that limit.
+Skipping still checks input errors. Headers, including any leading
+indentation, must fit the configured line limit. Streaming handles unwrapped
+sequences longer than that limit.
 Contiguous reads require the entire sequence to fit `max_capacity`.

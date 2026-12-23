@@ -9,10 +9,12 @@ from std.collections import List
 from std.collections.string import String, StringSpan
 from blazeseq.byte_string import BString
 from blazeseq.io.writers import Writer
+from blazeseq.utils import memchr
 from blazeseq.features import Position, Interval
 from blazeseq.gff.attributes import (
     Gff3Attributes,
     _write_encoded,
+    _target_id_end,
 )
 
 
@@ -96,7 +98,15 @@ struct Gff3View[O: ImmOrigin](Copyable, Movable):
     var row: DelimitedView[Self.O, 9]
     var strict: Bool
 
-    def seqid(self) -> StringSpan[origin=Self.O]:
+    def seqid(self) raises ParseError -> String:
+        """Return the decoded identifier used by owned records and directives.
+        """
+        var raw = self.row.get_span(0)
+        if memchr(haystack=raw, chr=37) < 0:
+            return String(self.raw_seqid())
+        return decode[False](raw, self.row.ctx).to_string()
+
+    def raw_seqid(self) -> StringSpan[origin=Self.O]:
         return StringSpan[origin=Self.O](unsafe_from_utf8=self.row.get_span(0))
 
     def source(self) -> StringSpan[origin=Self.O]:
@@ -143,7 +153,10 @@ struct Gff3View[O: ImmOrigin](Copyable, Movable):
         var data = self.row.get_span(7)
         if len(data) == 1:
             if data[0] == 46:
-                if self.feature_type() == "CDS":
+                if (
+                    self.feature_type() == "CDS"
+                    or self.feature_type() == "SO:0000316"
+                ):
                     raise field_error(self.row.ctx, "CDS requires phase")
                 return None
             if 48 <= data[0] <= 50:
@@ -261,18 +274,14 @@ struct Gff3Record(Copyable, Movable, Writable):
     def feature_type(ref self) -> String:
         return self.Type.to_string()
 
-    def start_position(self) -> Position:
-        return Position(self.Start, True)
+    def start_position(self) raises -> Position:
+        return Position(self.Start)
 
-    def end_position(self) -> Position:
-        return Position(self.End, True)
+    def end_position(self) raises -> Position:
+        return Position(self.End)
 
-    def interval(self) -> Interval:
-        return Interval(
-            Position(self.Start, True),
-            Position(self.End, True),
-            True,
-        )
+    def interval(self) raises -> Interval:
+        return Interval(self.start_position(), self.end_position())
 
     def get_attribute(ref self, key: String) -> Optional[BString]:
         return self.Attributes.get(key)
@@ -284,7 +293,7 @@ struct Gff3Record(Copyable, Movable, Writable):
 
     def write_to[w: Writer](self, mut writer: w):
         """Write one tab-delimited GFF3 line."""
-        _write_encoded(self.Seqid, writer)
+        _write_encoded(self.Seqid, writer, seqid=True)
         writer.write("\t")
         writer.write(self.Source.to_string())
         writer.write("\t")
@@ -357,29 +366,13 @@ def _parse_uint64_span(span: Span[UInt8, _]) raises -> UInt64:
 
 
 def parse_target_attribute(value: BString) raises -> TargetAttribute:
-    """Parse a GFF3 Target attribute value: 'target_id start end [strand]'.
-
-    Coordinates are 1-based. Strand (+ or -) is optional.
-    Single-pass over the span; never builds an intermediate token list.
-    """
+    """Parse a decoded Target value, including spaces in the identifier."""
     var span = value.as_span()
     var n = len(span)
-    var i: Int = 0
-
-    # Skip leading spaces
-    while i < n and span[i] == UInt8(ord(" ")):
-        i += 1
-
-    # Token 1: target_id
-    var id_start = i
-    while i < n and span[i] != UInt8(ord(" ")):
-        i += 1
-    if i == id_start:
-        raise Error(
-            "GFF3 Target: expected 'target_id start end [strand]', got fewer"
-            " fields"
-        )
-    var target_id = BString(span[id_start:i])
+    var i = _target_id_end(span)
+    if not i:
+        raise Error("GFF3 Target: expected target_id start end [strand]")
+    var target_id = BString(span[:i])
 
     # Skip space(s)
     while i < n and span[i] == UInt8(ord(" ")):
@@ -424,6 +417,14 @@ def parse_target_attribute(value: BString) raises -> TargetAttribute:
         else:
             raise Error("GFF3 Target: strand must be + or -")
 
+        i += 1
+        while i < n and span[i] == 32:
+            i += 1
+        if i != n:
+            raise Error("GFF3 Target: trailing text after strand")
+
+    if not start or not end:
+        raise Error("GFF3 Target: coordinates must be >= 1")
     if start > end:
         raise Error("GFF3 Target: start must be <= end")
     return TargetAttribute(
