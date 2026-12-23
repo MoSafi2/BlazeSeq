@@ -1,6 +1,13 @@
 """Streaming SAM/BAM columns, operation boundaries and indexed clipping."""
 
-from blazeseq import BamReader, Index, MemoryReader, Region, SamReader
+from blazeseq import (
+    DecodedAlignment,
+    BamReader,
+    Index,
+    MemoryReader,
+    Region,
+    SamReader,
+)
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
 comptime ROOT = "tests/test_data/alignment/"
@@ -173,6 +180,35 @@ def test_long_cigar() raises:
             assert_equal(e.indel(), 1)
         count += 1
     assert_equal(count, 32768)
+
+
+def test_repeat_column_and_tag_iteration() raises:
+    var input = HD + "q\t0\tr\t1\t60\t1M\t*\t0\t0\tA\t!\tNM:i:1\tZZ:Z:test\n"
+    var source = SamReader(MemoryReader(input))
+    var pileup = source^.pileup()
+    var column = pileup.next_column().value()
+    var reader = SamReader(MemoryReader(input))
+    var encoded = reader.next_record()
+    var tags = encoded.value().tags()
+    var decoded = DecodedAlignment(encoded.value().view())
+    var fields = decoded.tags()
+    for _ in range(2):
+        var names = String()
+        for tag in tags:
+            names.write(tag.name())
+        assert_equal(names, "NMZZ")
+        names = String()
+        for field in fields:
+            names.write(field.name())
+        assert_equal(names, "NMZZ")
+        var count = 0
+        for _ in column:
+            count += 1
+        assert_equal(count, 1)
+        assert_equal(len(column), 1)
+        assert_equal(len(fields), 2)
+        assert_equal(tags.get("NM").value().as_int(), 1)
+        assert_equal(fields.get("NM").value().as_int(), 1)
 
 
 def main() raises:

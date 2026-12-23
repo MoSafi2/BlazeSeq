@@ -529,13 +529,6 @@ trait _EncodedAlignment(Alignment):
 
 
 @fieldwise_init
-struct _NameBounds(ImplicitlyCopyable):
-    # The body ends at end. RNAME follows it, then RNEXT if the IDs differ.
-    var end: Int
-    var mate_start: Int
-
-
-@fieldwise_init
 struct _Packed[Names: ImplicitlyCopyable & Deinitable](ImplicitlyCopyable):
     """Borrow dictionary locations or keep only the retained name offsets."""
 
@@ -576,7 +569,7 @@ struct AlignmentView[
     """Borrowed CIGAR type."""
 
     comptime _LayoutType = _Packed[
-        _NameBounds if Self.retained else Span[_Slice, Self.h]
+        _Slice if Self.retained else Span[_Slice, Self.h]
     ] if Self.encoding == BAM else _Layout
     var _data: Span[Byte, Self.o]
     var _layout: Self._LayoutType
@@ -617,8 +610,8 @@ struct AlignmentView[
             var names = self._layout.names
             comptime if Self.retained:
                 if mate and self._core().mate_id != self._core().ref_id:
-                    return _Slice(names.mate_start, len(self._references))
-                return _Slice(names.end, names.mate_start)
+                    return _Slice(names.end, len(self._references))
+                return names
             else:
                 var id = self._core().mate_id if mate else self._core().ref_id
                 if id < 0 or id >= len(names):
@@ -763,9 +756,7 @@ struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
     infer the encoding from a view. Replacement requires the same encoding.
     """
 
-    comptime _LayoutType = _Packed[
-        _NameBounds
-    ] if Self.encoding == BAM else _Layout
+    comptime _LayoutType = _Packed[_Slice] if Self.encoding == BAM else _Layout
 
     # Project the list element origin from a hypothetical borrow of the owner.
     comptime _DataOrigin[borrow: ImmOrigin] = type_of(
@@ -803,9 +794,7 @@ struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
             self._data[9] = 255
             self._data[14] = 4
             self._data[32] = 42
-            self._layout = _Packed(
-                _BamBounds(34, 34, 34, 34), _NameBounds(34, 34)
-            )
+            self._layout = _Packed(_BamBounds(34, 34, 34, 34), _Slice(34, 34))
         else:
             self._data = List[Byte]()
             var missing = _Slice(0, 0)
@@ -854,7 +843,8 @@ struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
             dst.extend(row._data)
             dst.extend(reference)
             dst.extend(mate.get(row._references))
-            return _Packed(row._layout.bounds, _NameBounds(end, split))
+            # RNAME follows the body. A distinct RNEXT occupies the tail.
+            return _Packed(row._layout.bounds, _Slice(end, split))
         else:
             dst.extend(row._data)
             return row._layout
@@ -872,7 +862,7 @@ struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
         var layout: V._LayoutType = self._layout
         var end = len(data)
         comptime if Self.encoding == BAM:
-            end = self._layout.names.end
+            end = self._layout.names.start
         return V(data[:end], layout, data)
 
     def _core(self) -> _Core:

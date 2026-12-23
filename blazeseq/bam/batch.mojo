@@ -208,54 +208,6 @@ struct _Window(Movable):
         return n, charge
 
 
-struct _Framer(Movable):
-    var partial: List[Byte]
-    var position: Int64
-    var number: Int
-    var maximum: Int
-
-    def __init__(out self, position: Int64, number: Int, maximum: Int):
-        self.partial = List[Byte]()
-        self.position = position
-        self.number = number
-        self.maximum = maximum
-
-    def frame(mut self, mut window: _Window) raises:
-        var data = Span(window.storage.data)
-        var i = 0
-        if len(self.partial):
-            if len(self.partial) < 4:
-                i = min(4 - len(self.partial), len(data))
-                self.partial.extend(data[:i])
-                if len(self.partial) < 4:
-                    return
-            var size = _body_size(_le32(Span(self.partial), 0), self.maximum)
-            var n = min(len(data) - i, 4 + size - len(self.partial))
-            self.partial.extend(data[i : i + n])
-            i += n
-            if len(self.partial) < size + 4:
-                return
-            swap(self.partial, window.storage.split)
-            var bounds = _BamBounds.scan(Span(window.storage.split)[4:])
-            window.storage.rows.append(_Body(self.position, -1, 0, bounds))
-            self.position += Int64(size + 4)
-            self.number += 1
-        while i + 4 <= len(data):
-            var size = _body_size(_le32(data, i), self.maximum)
-            var end = i + 4 + size
-            if end > len(data):
-                break
-            var bounds = _BamBounds.scan(data[i + 4 : end])
-            window.storage.rows.append(
-                _Body(self.position, Int32(i + 4), Int32(end), bounds)
-            )
-            self.position += Int64(size + 4)
-            self.number += 1
-            i = end
-        if i < len(data):
-            self.partial.extend(data[i:])
-
-
 @fieldwise_init
 struct AlignmentBatch(Movable, Sized):
     """Retainable encoded BAM rows. Views borrow this batch."""
@@ -280,19 +232,13 @@ struct AlignmentBatch(Movable, Sized):
         return _AlignmentRows(Pointer(to=self), 0)
 
 
-@fieldwise_init
-struct _Group(Movable):
-    var end: Int
-    var pool: _DecodedPool
-
-
 struct DecodedBatch(Movable, Sized):
     """Retainable ordered groups of pooled fields. Rows borrow their group."""
 
-    var _groups: List[_Group]
+    var _groups: List[_DecodedPool]
 
     def __init__(out self):
-        self._groups = List[_Group]()
+        self._groups = List[_DecodedPool]()
 
     def __len__(self) -> Int:
         return self._groups[len(self._groups) - 1].end if len(
@@ -301,8 +247,8 @@ struct DecodedBatch(Movable, Sized):
 
     def _row(
         self, group: Int, i: Int
-    ) -> DecodedAlignmentView[origin_of(self._groups[0].pool)]:
-        return DecodedAlignmentView(Pointer(to=self._groups[group].pool), i)
+    ) -> DecodedAlignmentView[origin_of(self._groups[0])]:
+        return DecodedAlignmentView(Pointer(to=self._groups[group]), i)
 
     def __getitem__(self, i: Int) raises -> type_of(self._row(0, 0)):
         """Borrow a zero-based row in logarithmic time in the group count."""
@@ -347,7 +293,7 @@ struct _DecodedRows[o: ImmOrigin](Movable):
             raise StopIteration()
         var row = self.batch[]._row(self.group, self.i)
         self.i += 1
-        if self.i == len(self.batch[]._groups[self.group].pool.index):
+        if self.i == len(self.batch[]._groups[self.group].index):
             self.group += 1
             self.i = 0
         return row
@@ -396,7 +342,8 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
     var _pending: Optional[ParseError]
     var _done: Bool
     var _cache: ArcPointer[_WindowCache]
-    var _framer: _Framer
+    var _position: Int64
+    var _partial: List[Byte]
     var _plain: Optional[_Pool]
     var _jobs: List[_Job]
     var _ranges: _Ring
@@ -427,9 +374,8 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
         self._charged = 0
         self._frame_done = False
         self._cache = ArcPointer(_WindowCache())
-        self._framer = _Framer(
-            Int64(src._buffer.stream_position()), src._number, src._maximum
-        )
+        self._position = Int64(src._buffer.stream_position())
+        self._partial = List[Byte]()
         var header = AlignmentHeader()
         swap(header, src._header)
         self._header = ArcPointer(header^)
@@ -482,6 +428,43 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
             data.resize(n, 0)
             return n > 0
 
+    def _frame(mut self, mut window: _Window) raises:
+        var data = Span(window.storage.data)
+        var i = 0
+        if len(self._partial):
+            if len(self._partial) < 4:
+                i = min(4 - len(self._partial), len(data))
+                self._partial.extend(data[:i])
+                if len(self._partial) < 4:
+                    return
+            var size = _body_size(
+                _le32(Span(self._partial), 0), self._src._maximum
+            )
+            var n = min(len(data) - i, 4 + size - len(self._partial))
+            self._partial.extend(data[i : i + n])
+            i += n
+            if len(self._partial) < size + 4:
+                return
+            swap(self._partial, window.storage.split)
+            var bounds = _BamBounds.scan(Span(window.storage.split)[4:])
+            window.storage.rows.append(_Body(self._position, -1, 0, bounds))
+            self._position += Int64(size + 4)
+            self._src._number += 1
+        while i + 4 <= len(data):
+            var size = _body_size(_le32(data, i), self._src._maximum)
+            var end = i + 4 + size
+            if end > len(data):
+                break
+            var bounds = _BamBounds.scan(data[i + 4 : end])
+            window.storage.rows.append(
+                _Body(self._position, Int32(i + 4), Int32(end), bounds)
+            )
+            self._position += Int64(size + 4)
+            self._src._number += 1
+            i = end
+        if i < len(data):
+            self._partial.extend(data[i:])
+
     def _fill(mut self):
         while not self._window and not self._frame_done:
             try:
@@ -489,12 +472,12 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
                     raise Error("BAM reader stopped after an earlier failure")
                 var window = _Window(self._header.copy(), self._cache.copy())
                 if not self._read(window.storage.data):
-                    if len(self._framer.partial):
+                    if len(self._partial):
                         raise Error("Truncated BAM input")
                     self._frame_done = True
                     return
                 try:
-                    self._framer.frame(window)
+                    self._frame(window)
                 except e:
                     # Preserve complete rows preceding a bad word or body.
                     self._fail(String(e))
@@ -506,7 +489,7 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
 
     def _fail(mut self, var message: String):
         self._pending = ParseError(
-            message, self._framer.number + 1, 0, self._framer.position
+            message, self._src._number + 1, 0, self._position
         )
         self._frame_done = True
 
@@ -538,7 +521,7 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
             if not n:
                 return
             var first = (
-                self._framer.number - len(w.storage.rows) + self._index + 1
+                self._src._number - len(w.storage.rows) + self._index + 1
             )
             var batch = self._take(n)
             var k = self._ranges.next()
@@ -570,9 +553,8 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
             if len(job.output.index):
                 var fields = _DecodedPool()
                 swap(fields, job.output)
-                batch._groups.append(
-                    _Group(len(batch) + len(fields.index), fields^)
-                )
+                fields.end = len(batch) + len(fields.index)
+                batch._groups.append(fields^)
             if job.error:
                 self._pending = job.error.take()
                 self._frame_done = True
@@ -580,9 +562,6 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
                 self._window = None
                 self._close()
         return batch^
-
-    def _some(self, var item: Self.Element) -> Optional[Self.Element]:
-        return item^
 
     def next_batch(mut self) raises ParseError -> Optional[Self.Element]:
         """Deliver valid rows before any later framing or decoding error."""
@@ -593,7 +572,7 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
             var batch = self._collect()
             if len(batch):
                 var result: Self.Element = batch^
-                return self._some(result^)
+                return Optional[Self.Element](result^)
         else:
             self._fill()
             if self._window:
@@ -602,7 +581,7 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
                     self._limit,
                 )
                 var result: Self.Element = self._take(n)
-                return self._some(result^)
+                return Optional[Self.Element](result^)
         self._done = True
         self._close()
         if self._pending:

@@ -10,7 +10,6 @@ from .reader import _IndexSource
 from blazeseq.alignment.binning import (
     _Bin,
     _Reference,
-    _BinningIndexBuilder,
     IndexMetadata,
 )
 from blazeseq.alignment.query import (
@@ -106,16 +105,15 @@ struct Index(Movable, Sized):
     var _sam: Optional[Bool]  # Sidecars do not encode the alignment format.
     var _unplaced: Optional[UInt64]
 
-    def __init__(
-        out self, *, var _built: _BinningIndexBuilder, _count: Int, _sam: Bool
-    ) raises:
-        self._sam = _sam
-        self._shift = _built.shift
-        self._depth = _built.depth
-        self._last = _built.last
-        self._csi = _built.csi
-        self._unplaced = _built.unplaced
-        self._refs = _built^.finish(_count)
+    def __init__(out self, *, var _built: IndexBuilder) raises:
+        self._sam = _built._sam
+        self._shift = _built._shift
+        self._depth = _built._depth
+        self._last = _built._last
+        self._csi = _built._csi
+        self._unplaced = _built._unplaced
+        self._refs = List[_Reference]()
+        swap(self._refs, _built._refs)
 
     @staticmethod
     def discover(path: String) raises -> Self:
@@ -389,7 +387,16 @@ struct Index(Movable, Sized):
 struct IndexBuilder(Movable):
     """Incrementally index a complete, coordinate-sorted alignment stream."""
 
-    var _bins: _BinningIndexBuilder
+    var _refs: List[_Reference]
+    var _depth: Int
+    var _shift: Int
+    var _csi: Bool
+    var _last: UInt64
+    var _pending: Dict[Int, List[_Chunk]]
+    var _previous_id: Int
+    var _previous_pos: Int
+    var _unplaced: UInt64
+
     var _count: Int
     var _sam: Bool
     var _next: Optional[UInt64]
@@ -419,11 +426,92 @@ struct IndexBuilder(Movable):
             depth = 0
             while longest > 1 << (14 + 3 * depth):
                 depth += 1
-        self._bins = _BinningIndexBuilder(14, depth, csi)
+        self._refs = List[_Reference]()
+        self._depth = depth
+        self._shift = 14
+        self._csi = csi
+        self._last = 0
+        self._pending = Dict[Int, List[_Chunk]]()
+        self._previous_id = -1
+        self._previous_pos = -1
+        self._unplaced = 0
         self._sam = header._sam
         self._count = header.reference_count()
         self._next = None
         self._failed = False
+
+    def _flush(mut self) raises:
+        if self._previous_id < 0:
+            return
+        ref entry = self._refs[self._previous_id]
+        for number in self._pending:
+            var first = len(entry.chunks)
+            entry.chunks.extend(Span(self._pending[number]))
+            entry.bins.append(_Bin(number, first, len(entry.chunks)))
+        self._pending.clear()
+
+    def _fill_through(mut self, id: Int):
+        while len(self._refs) <= id:
+            self._refs.append(
+                _Reference(List[_Bin](), List[_Chunk](), List[UInt64](), None)
+            )
+
+    def _add_interval(
+        mut self,
+        id: Int,
+        start: Int,
+        end: Int,
+        unmapped: Bool,
+        begin: VirtualOffset,
+        limit: VirtualOffset,
+    ) raises:
+        if id < 0 and start < 0 and unmapped:
+            self._unplaced += 1
+            return
+        if id < 0 or start < 0:
+            raise Error("Incomplete alignment coordinates")
+        if self._unplaced:
+            raise Error("Positioned row after unplaced tail")
+        if id < self._previous_id or (
+            id == self._previous_id and start < self._previous_pos
+        ):
+            raise Error("Alignment records out of coordinate order")
+        if end > 1 << (self._shift + 3 * self._depth):
+            raise Error("Alignment outside index coordinate range")
+        if id != self._previous_id:
+            self._flush()
+            self._fill_through(id)
+            self._previous_id = id
+        self._previous_pos = start
+        ref entry = self._refs[id]
+        var meta = entry.metadata.or_else(IndexMetadata(begin, limit, 0, 0))
+        meta.end = limit
+        if unmapped:
+            meta.unmapped += 1
+        else:
+            meta.mapped += 1
+        entry.metadata = meta
+        self._last = limit.packed
+
+        # Select the smallest bin containing [start, end).
+        var level = self._depth
+        var shift = self._shift
+        while level and start >> shift != (end - 1) >> shift:
+            level -= 1
+            shift += 3
+        var number = ((1 << (3 * level)) - 1) // 7 + (start >> shift)
+        ref runs = self._pending.setdefault(number, List[_Chunk]())
+        if len(runs) and runs[len(runs) - 1].end == begin.packed:
+            runs[len(runs) - 1].end = limit.packed
+        else:
+            runs.append(_Chunk(begin.packed, limit.packed))
+
+        # In sorted input the first row reaching a window supplies its
+        # lower bound. Gaps can safely point at the next positioned row.
+        if not self._csi:
+            var last = (end - 1) >> self._shift
+            while len(entry.linear) <= last:
+                entry.linear.append(begin.packed)
 
     def add[
         A: Alignment
@@ -449,7 +537,7 @@ struct IndexBuilder(Movable):
                 raise Error("Unknown SAM mate reference")
         if id >= self._count:
             raise Error("Invalid alignment index reference ID")
-        self._bins.add(
+        self._add_interval(
             id,
             row.position().or_else(-1),
             row.overlap_end().or_else(-1),
@@ -464,4 +552,6 @@ struct IndexBuilder(Movable):
         """Consume the builder after the caller has reached clean EOF."""
         if self._failed:
             raise Error("Alignment index builder failed")
-        return Index(_built=self._bins^, _count=self._count, _sam=self._sam)
+        self._flush()
+        self._fill_through(self._count - 1)
+        return Index(_built=self^)

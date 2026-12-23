@@ -232,7 +232,7 @@ struct DecodedTag[o: ImmOrigin](TagValue):
         ]
 
 
-struct DecodedTags[o: ImmOrigin](Sized, TagCollection):
+struct DecodedTags[o: ImmOrigin](Iterator, Sized, TagCollection, TagIterator):
     """Borrow ordered decoded tags until the owner is replaced."""
 
     var _store: Pointer[_TagStore, Self.o]
@@ -251,11 +251,11 @@ struct DecodedTags[o: ImmOrigin](Sized, TagCollection):
         """Count logical fields."""
         return self._end - self._start
 
-    comptime Iter = _DecodedTagIter[Self.o]
+    comptime Iter = Self
 
-    def __iter__(self) -> _DecodedTagIter[Self.o]:
+    def __iter__(self) -> Self:
         """Visit tags in input order."""
-        return _DecodedTagIter(self._store, self._start, self._end)
+        return self
 
     def get(self, name: StringSpan) raises -> Optional[DecodedTag[Self.o]]:
         """Look up a case-sensitive two-character tag."""
@@ -267,16 +267,10 @@ struct DecodedTags[o: ImmOrigin](Sized, TagCollection):
                 return DecodedTag(self._store, i)
         return None
 
-
-@fieldwise_init
-struct _DecodedTagIter[o: ImmOrigin](Iterator, TagIterator):
     comptime Element = DecodedTag[Self.o]
-    var store: Pointer[_TagStore, Self.o]
-    var index: Int
-    var end: Int
 
     def __next__(mut self) raises StopIteration -> Self.Element:
-        if self.index >= self.end:
+        if self._start >= self._end:
             raise StopIteration()
-        self.index += 1
-        return Self.Element(self.store, self.index - 1)
+        self._start += 1
+        return Self.Element(self._store, self._start - 1)

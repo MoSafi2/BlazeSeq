@@ -145,7 +145,7 @@ struct PileupEntry[o: ImmOrigin, e: Int](ImplicitlyCopyable):
 
 @fieldwise_init
 struct PileupColumn[o: ImmOrigin, a: ImmOrigin, e: Int](
-    ImplicitlyCopyable, Sized
+    ImplicitlyCopyable, Iterator, Sized
 ):
     """Entries in file order at one zero-based reference coordinate."""
 
@@ -158,65 +158,18 @@ struct PileupColumn[o: ImmOrigin, a: ImmOrigin, e: Int](
         """Count all covering alignments, including D and N."""
         return len(self._active)
 
-    def __iter__(self) -> _Entries[Self.o, Self.a, Self.e]:
-        """Visit the entries while the column is valid."""
-        return _Entries(self, 0)
-
-
-@fieldwise_init
-struct _Entries[o: ImmOrigin, a: ImmOrigin, e: Int](Iterator):
     comptime Element = PileupEntry[Self.o, Self.e]
-    var column: PileupColumn[Self.o, Self.a, Self.e]
-    var index: Int
+
+    def __iter__(self) -> Self:
+        """Iterate a copy so each traversal starts at the first entry."""
+        return self
 
     def __next__(mut self) raises StopIteration -> Self.Element:
-        if self.index == len(self.column):
+        if not len(self._active):
             raise StopIteration()
-        var i = self.column._active[self.index]
-        self.index += 1
-        return PileupEntry(
-            Pointer(to=self.column._slots[i]), self.column.position
-        )
-
-
-struct _Sweep[e: Int](Movable):
-    # The active index vector preserves input order across slot reuse.
-    var slots: List[_Active[Self.e]]
-    var active: List[Int]
-    var free: List[Int]
-
-    def __init__(out self):
-        self.slots = List[_Active[Self.e]]()
-        self.active = List[Int]()
-        self.free = List[Int]()
-
-    def add(
-        mut self,
-        mut row: AlignmentRecord[Self.e],
-        start: Int,
-        end: Int,
-        cigar: _Slice,
-        stats: _CigarStats,
-    ) raises:
-        if not len(self.free):
-            self.free.append(len(self.slots))
-            self.slots.append(_Active[Self.e]())
-        var i = self.free.pop()
-        self.slots[i].reset(row, start, end, cigar, stats)
-        self.active.append(i)
-
-    def advance(mut self, position: Int):
-        var count = 0
-        for j in range(len(self.active)):
-            var i = self.active[j]
-            if self.slots[i].end <= position:
-                self.free.append(i)
-            else:
-                self.slots[i].seek(position)
-                self.active[count] = i
-                count += 1
-        while len(self.active) > count:
-            _ = self.active.pop()
+        var i = self._active[0]
+        self._active = self._active[1:]
+        return PileupEntry(Pointer(to=self._slots[i]), self.position)
 
 
 struct Pileup[R: _AlignmentReader](Movable):
@@ -225,7 +178,10 @@ struct Pileup[R: _AlignmentReader](Movable):
 
     comptime e = Self.R.encoding
     var _src: Self.R
-    var _sweep: _Sweep[Self.e]
+    # Active indices preserve input order across slot reuse.
+    var _slots: List[_Active[Self.e]]
+    var _active: List[Int]
+    var _free: List[Int]
     var _pending: AlignmentRecord[Self.e]
     var _pending_id: Int
     var _pending_start: Int
@@ -239,7 +195,9 @@ struct Pileup[R: _AlignmentReader](Movable):
 
     def __init__(out self, var src: Self.R):
         self._src = src^
-        self._sweep = _Sweep[Self.e]()
+        self._slots = List[_Active[Self.e]]()
+        self._active = List[Int]()
+        self._free = List[Int]()
         self._pending = AlignmentRecord[Self.e]()
         self._pending_id = -1
         self._pending_start = -1
@@ -250,6 +208,33 @@ struct Pileup[R: _AlignmentReader](Movable):
         self._next_position = 0
         self._window = 0
         self._failed = False
+
+    def _activate(mut self) raises:
+        if not len(self._free):
+            self._free.append(len(self._slots))
+            self._slots.append(_Active[Self.e]())
+        var i = self._free.pop()
+        self._slots[i].reset(
+            self._pending,
+            self._pending_start,
+            self._pending_end,
+            self._cigar,
+            self._stats,
+        )
+        self._active.append(i)
+
+    def _advance_slots(mut self, position: Int):
+        var count = 0
+        for j in range(len(self._active)):
+            var i = self._active[j]
+            if self._slots[i].end <= position:
+                self._free.append(i)
+            else:
+                self._slots[i].seek(position)
+                self._active[count] = i
+                count += 1
+        while len(self._active) > count:
+            _ = self._active.pop()
 
     def _read_ahead(mut self) raises:
         while self._src.read_into(self._pending):
@@ -291,7 +276,7 @@ struct Pileup[R: _AlignmentReader](Movable):
         while True:
             # Empty coverage jumps directly to the next start. A query may
             # then advance farther, to the next normalized output window.
-            if not len(self._sweep.active):
+            if not len(self._active):
                 if self._pending_end < 0:
                     return False
                 self._reference_id = self._pending_id
@@ -307,16 +292,10 @@ struct Pileup[R: _AlignmentReader](Movable):
                 and self._pending_start <= self._next_position
             ):
                 if self._pending_end > self._next_position:
-                    self._sweep.add(
-                        self._pending,
-                        self._pending_start,
-                        self._pending_end,
-                        self._cigar,
-                        self._stats,
-                    )
+                    self._activate()
                 self._read_ahead()
-            self._sweep.advance(self._next_position)
-            if len(self._sweep.active):
+            self._advance_slots(self._next_position)
+            if len(self._active):
                 self._next_position += 1
                 return True
 
@@ -324,8 +303,8 @@ struct Pileup[R: _AlignmentReader](Movable):
         mut self,
     ) raises -> Optional[
         PileupColumn[
-            type_of(Span(self._sweep.slots)).origin,
-            type_of(Span(self._sweep.active)).origin,
+            type_of(Span(self._slots)).origin,
+            type_of(Span(self._active)).origin,
             Self.e,
         ]
     ]:
@@ -341,6 +320,6 @@ struct Pileup[R: _AlignmentReader](Movable):
         return PileupColumn(
             self._reference_id,
             self._next_position - 1,
-            Span(self._sweep.slots),
-            Span(self._sweep.active),
+            Span(self._slots),
+            Span(self._active),
         )

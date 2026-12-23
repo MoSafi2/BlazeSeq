@@ -500,7 +500,7 @@ def _validate_tags(data: Span[Byte, _], packed: Bool) raises:
         _check_tags[True](data)
 
 
-struct AlignmentTags[o: ImmOrigin](TagCollection):
+struct AlignmentTags[o: ImmOrigin](Iterator, TagCollection, TagIterator):
     """Ordered access to native auxiliary fields without an index or copies.
 
     Parameters:
@@ -510,7 +510,7 @@ struct AlignmentTags[o: ImmOrigin](TagCollection):
     var _data: Span[Byte, Self.o]
     var _packed: Bool
 
-    comptime Iter = _TagIter[Self.o]
+    comptime Iter = Self
 
     def __init__(out self, data: Span[Byte, Self.o], packed: Bool) raises:
         """Check standalone BAM (packed) or SAM auxiliary bytes before iteration.
@@ -522,13 +522,13 @@ struct AlignmentTags[o: ImmOrigin](TagCollection):
         self._data = _checked
         self._packed = packed
 
-    def __iter__(self) -> _TagIter[Self.o]:
+    def __iter__(self) -> Self:
         """Visit every stored tag, including a physical BAM CG tag.
 
         Returns:
             An iterator over fields in record order.
         """
-        return _TagIter(self._data, self._packed, 0)
+        return self
 
     def get(self, name: StringSpan) raises -> Optional[AlignmentTag[Self.o]]:
         """Look up a valid two-byte name, returning None if absent.
@@ -548,38 +548,30 @@ struct AlignmentTags[o: ImmOrigin](TagCollection):
                 return field
         return None
 
-
-@fieldwise_init
-struct _TagIter[o: ImmOrigin](Iterator, TagIterator):
     comptime Element = AlignmentTag[Self.o]
-    var data: Span[Byte, Self.o]
-    var packed: Bool
-    var offset: Int
 
     @inline(.always)
     def __next__(mut self) raises StopIteration -> Self.Element:
-        var d = self.data
-        var i = self.offset
-        if i >= len(d):
+        var d = self._data
+        if not len(d):
             raise StopIteration()
         # AlignmentTags validated every boundary before exposing an iterator.
-        var k = i + (2 if self.packed else 3)
-        var start = i + (3 if self.packed else 5)
-        var end = start
-        if not self.packed:
-            end = memchr(d, 9, start)
+        if not self._packed:
+            var end = memchr(d, 9, 5)
             if end < 0:
                 end = len(d)
-            self.offset = end + 1
-        elif d[k] == 90 or d[k] == 72:
-            end = memchr(d, 0, start)
-            self.offset = end + 1
+            self._data = d[min(end + 1, len(d)) :]
+            return Self.Element(d[:2], d[3:4], d[5:end], False)
+
+        var width = _width(d[2])
+        var end = 3 + width
+        if width:
+            self._data = d[end:]
+        elif d[2] == 66:
+            end += 5 + _le32(d, 4) * _width(d[3])
+            self._data = d[end:]
         else:
-            if d[k] == 66:
-                end += 5 + _le32(d, start + 1) * _width(d[start])
-            else:
-                end += _width(d[k])
-            self.offset = end
-        return Self.Element(
-            d[i : i + 2], d[k : k + 1], d[start:end], self.packed
-        )
+            # Validated Z and H payloads include a terminating NUL.
+            end = memchr(d, 0, 3)
+            self._data = d[end + 1 :]
+        return Self.Element(d[:2], d[2:3], d[3:end], True)

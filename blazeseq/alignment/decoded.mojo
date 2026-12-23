@@ -336,6 +336,8 @@ struct _RowEnds(ImplicitlyCopyable):
 
 
 struct _DecodedPool(Movable):
+    # Cumulative row end, assigned when the batch takes this pool.
+    var end: Int
     var index: List[_RowEnds]
     var names: List[Byte]
     var seq: List[Byte]
@@ -344,6 +346,7 @@ struct _DecodedPool(Movable):
     var tags: _TagStore
 
     def __init__(out self):
+        self.end = 0
         self.index = List[_RowEnds]()
         self.names = List[Byte]()
         self.seq = List[Byte]()
