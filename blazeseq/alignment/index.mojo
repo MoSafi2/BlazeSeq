@@ -105,15 +105,14 @@ struct Index(Movable, Sized):
     var _sam: Optional[Bool]  # Sidecars do not encode the alignment format.
     var _unplaced: Optional[UInt64]
 
-    def __init__(out self, *, var _built: IndexBuilder) raises:
-        self._sam = _built._sam
-        self._shift = _built._shift
-        self._depth = _built._depth
-        self._last = _built._last
-        self._csi = _built._csi
-        self._unplaced = _built._unplaced
+    def __init__(out self, *, _csi: Bool):
+        self._csi = _csi
+        self._sam = None
+        self._shift = 14
+        self._depth = 5
+        self._last = 0
         self._refs = List[_Reference]()
-        swap(self._refs, _built._refs)
+        self._unplaced = None
 
     @staticmethod
     def discover(path: String) raises -> Self:
@@ -172,13 +171,7 @@ struct Index(Movable, Sized):
         """Parse raw CSI or BAI without retaining the source."""
         var c = _Cursor(data, 0)
         var magic = c.word()
-        self._csi = magic == 0x01495343
-        self._sam = None
-        self._shift = 14
-        self._depth = 5
-        self._last = 0
-        self._refs = List[_Reference]()
-        self._unplaced = None
+        self = Self(_csi=magic == 0x01495343)
         if self._csi:
             self._shift = c.word()
             self._depth = c.word()
@@ -199,9 +192,9 @@ struct Index(Movable, Sized):
             var n = c.count(16 if self._csi else 8)
             for _ in range(n):
                 var number = c.word()
-                if number in by_number:
+                var lower = c.offset() if self._csi else UInt64(0)
+                if by_number.insert(number, lower):
                     raise Error("Duplicate alignment index bin")
-                by_number[number] = c.offset() if self._csi else UInt64(0)
                 var m = c.count(16)
                 if number == bin_count + 1:
                     if m != 2:
@@ -319,28 +312,6 @@ struct Index(Movable, Sized):
         self, sam: Bool, var windows: List[_Interval]
     ) raises -> AlignmentQueryPlan:
         var chunks = List[_PlannedChunk]()
-        self._select(windows, chunks)
-        _merge(chunks)
-        return AlignmentQueryPlan(windows^, chunks^, len(self), .regions, sam)
-
-    def plan_unmapped(
-        self, *, include_placed: Bool = False
-    ) -> AlignmentQueryPlan:
-        """Plan the unplaced tail or all flag-unmapped records."""
-        var chunks = List[_PlannedChunk]()
-        chunks.append(
-            _PlannedChunk(
-                UInt64(0) if include_placed else self._last, ~UInt64(0), Int.max
-            )
-        )
-        var mode: _QueryMode = .unmapped if include_placed else .unplaced
-        return AlignmentQueryPlan(
-            List[_Interval](), chunks^, len(self), mode, self._sam
-        )
-
-    def _select(
-        self, windows: List[_Interval], mut chunks: List[_PlannedChunk]
-    ) raises:
         var leaf_base = ((1 << (3 * self._depth)) - 1) // 7
         for i in range(len(windows)):
             var w = windows[i]
@@ -377,22 +348,33 @@ struct Index(Movable, Sized):
                     bounds,
                     chunks,
                 )
+        _merge(chunks)
+        return AlignmentQueryPlan(windows^, chunks^, len(self), .regions, sam)
+
+    def plan_unmapped(
+        self, *, include_placed: Bool = False
+    ) -> AlignmentQueryPlan:
+        """Plan the unplaced tail or all flag-unmapped records."""
+        var chunks = List[_PlannedChunk]()
+        chunks.append(
+            _PlannedChunk(
+                UInt64(0) if include_placed else self._last, ~UInt64(0), Int.max
+            )
+        )
+        var mode: _QueryMode = .unmapped if include_placed else .unplaced
+        return AlignmentQueryPlan(
+            List[_Interval](), chunks^, len(self), mode, self._sam
+        )
 
 
 struct IndexBuilder(Movable):
     """Incrementally index a complete, coordinate-sorted alignment stream."""
 
-    var _refs: List[_Reference]
-    var _depth: Int
-    var _shift: Int
-    var _csi: Bool
-    var _last: UInt64
+    var _index: Index
     var _pending: Dict[Int, List[_Chunk]]
     var _previous_id: Int
     var _previous_pos: Int
-    var _unplaced: UInt64
 
-    var _sam: Bool
     var _next: Optional[UInt64]
     var _failed: Bool
 
@@ -418,18 +400,16 @@ struct IndexBuilder(Movable):
             depth = 0
             while longest > 1 << (14 + 3 * depth):
                 depth += 1
-        self._refs = List[_Reference](capacity=header.reference_count())
-        self._depth = depth
-        self._shift = 14
-        self._csi = csi
-        self._last = 0
+        self._index = Index(_csi=csi)
+        self._index._depth = depth
+        self._index._sam = header._sam
+        self._index._refs.reserve(header.reference_count())
         self._pending = Dict[Int, List[_Chunk]]()
         self._previous_id = -1
         self._previous_pos = -1
-        self._unplaced = 0
-        self._sam = header._sam
+        self._index._unplaced = UInt64(0)
         for _ in range(header.reference_count()):
-            self._refs.append(
+            self._index._refs.append(
                 _Reference(List[_Bin](), List[_Chunk](), List[UInt64](), None)
             )
         self._next = None
@@ -438,7 +418,7 @@ struct IndexBuilder(Movable):
     def _flush(mut self) raises:
         if self._previous_id < 0:
             return
-        ref entry = self._refs[self._previous_id]
+        ref entry = self._index._refs[self._previous_id]
         for number in self._pending:
             var first = len(entry.chunks)
             entry.chunks.extend(Span(self._pending[number]))
@@ -456,23 +436,23 @@ struct IndexBuilder(Movable):
         limit: VirtualOffset,
     ) raises:
         if id < 0 and start < 0 and unmapped:
-            self._unplaced += 1
+            self._index._unplaced.value() += 1
             return
         if id < 0 or start < 0:
             raise Error("Incomplete alignment coordinates")
-        if self._unplaced:
+        if self._index._unplaced.value():
             raise Error("Positioned row after unplaced tail")
         if id < self._previous_id or (
             id == self._previous_id and start < self._previous_pos
         ):
             raise Error("Alignment records out of coordinate order")
-        if end > 1 << (self._shift + 3 * self._depth):
+        if end > 1 << (self._index._shift + 3 * self._index._depth):
             raise Error("Alignment outside index coordinate range")
         if id != self._previous_id:
             self._flush()
             self._previous_id = id
         self._previous_pos = start
-        ref entry = self._refs[id]
+        ref entry = self._index._refs[id]
         var meta = entry.metadata.or_else(IndexMetadata(begin, limit, 0, 0))
         meta.end = limit
         if unmapped:
@@ -480,11 +460,11 @@ struct IndexBuilder(Movable):
         else:
             meta.mapped += 1
         entry.metadata = meta
-        self._last = limit.packed
+        self._index._last = limit.packed
 
         # Select the smallest bin containing [start, end).
-        var level = self._depth
-        var shift = self._shift
+        var level = self._index._depth
+        var shift = self._index._shift
         while level and start >> shift != (end - 1) >> shift:
             level -= 1
             shift += 3
@@ -497,8 +477,8 @@ struct IndexBuilder(Movable):
 
         # In sorted input the first row reaching a window supplies its
         # lower bound. Gaps can safely point at the next positioned row.
-        if not self._csi:
-            var last = (end - 1) >> self._shift
+        if not self._index._csi:
+            var last = (end - 1) >> self._index._shift
             while len(entry.offsets) <= last:
                 entry.offsets.append(begin.packed)
 
@@ -515,7 +495,7 @@ struct IndexBuilder(Movable):
         ):
             raise Error("Invalid or discontinuous alignment virtual offsets")
         var id = row.reference_id().or_else(-1)
-        if self._sam:
+        if self._index._sam.value():
             # Headerless sequential SAM can have a name without a dictionary ID.
             if id < 0 and String(row.reference_name()).byte_length():
                 raise Error("Unknown SAM reference")
@@ -524,7 +504,7 @@ struct IndexBuilder(Movable):
                 and String(row.mate_reference_name()).byte_length()
             ):
                 raise Error("Unknown SAM mate reference")
-        if id >= len(self._refs):
+        if id >= len(self._index._refs):
             raise Error("Invalid alignment index reference ID")
         self._add_interval(
             id,
@@ -542,4 +522,4 @@ struct IndexBuilder(Movable):
         if self._failed:
             raise Error("Alignment index builder failed")
         self._flush()
-        return Index(_built=self^)
+        return self._index^
