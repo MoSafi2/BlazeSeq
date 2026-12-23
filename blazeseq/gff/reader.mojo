@@ -65,7 +65,7 @@ struct Gff3LinePolicy[strict: Bool](LinePolicy, Movable):
             self.regions.append(
                 Region(
                     decode[False](parts[1].as_bytes(), ctx),
-                    Interval(lo - 1, hi, True),
+                    Interval(lo - 1, _validated_end=hi),
                 )
             )
         return LineAction.METADATA

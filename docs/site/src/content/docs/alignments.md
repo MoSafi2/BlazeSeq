@@ -93,7 +93,7 @@ from blazeseq import Alignment, BamReader, DecodedAlignment
 
 def report[A: Alignment](ref row: A) raises:
     if case .some(nm) = row.tag("NM"):
-        print(row.qname(), row.reference_name(), row.alignment_end(), nm.as_int())
+        print(row.qname(), row.reference_name(), nm.as_int())
 
 def main() raises:
     var reader = BamReader("reads.bam")
@@ -248,8 +248,8 @@ from blazeseq import BamReader, CigarKind
 def main() raises:
     var reader = BamReader("reads.bam")
     while case .some(row) = reader.next_view():
-        if case .some(end) = row.alignment_end():
-            print(row.start().value(), end, row.reference_span())
+        if case .some(bounds) = row.interval():
+            print(bounds.start(), bounds.end(), bounds.length())
             for op in row.cigar():
                 if op.kind == CigarKind.SKIP:
                     print("Skipped reference bases", op.length)
@@ -282,14 +282,14 @@ SAM and decoded alignments already store both spans. Use
 
 Both end coordinates are zero-based and exclusive. For example, SAM POS 11 with `2S3M4N2M` starts at 10, consumes 7 query bases, spans 9 reference bases and ends at 19.
 
-| Condition | `alignment_end()` | `overlap_end()` |
+| Condition | Exact end from `interval()` | `overlap_end()` |
 | --- | --- | --- |
 | No position | `None` | `None` |
 | Positioned but unmapped or missing CIGAR | `None` | start + 1 |
 | Mapped with a CIGAR consuming zero reference bases | start | start + 1 |
 | Mapped with positive reference span | start + span | start + span |
 
-`interval()` returns the exact half-open reference span. `to_region()` pairs it with an owned reference name when both are available. An insertion-only alignment can have an empty interval and no `end_position()` even when POS is present.
+`interval()` returns the exact half-open reference span. `to_region()` pairs it with an owned reference name when both are available. An insertion-only alignment can have an empty interval and no final base (`bounds.end_position()` returns `None`) even when POS is present.
 
 `overlap_interval()`, `overlap_end()` and `intersects(region)` use the index convention of at least one base for positioned records. Check `row.flags().is_unmapped()` separately when filtering for mapped reads.
 
@@ -555,8 +555,8 @@ def main() raises:
 | `version()` | Numeric major and minor components of `VN`, or `None` if there is no `@HD` |
 | `is_empty()` | True only if both header text and reference dictionary are empty |
 | `references()` | All references in dictionary order, including binary-only entries |
-| `read_group_records()` | Read groups in header order |
-| `program_records()` | Programs in header order |
+| `records("@RG")` | Read groups in header order |
+| `records("@PG")` | Programs in header order |
 | `program_roots()` | Programs with no previous program |
 | `program_leaves()` | Terminal programs after checking all previous-program links |
 | `comments()` | Borrowed comment text in order, preserving tabs, empty comments and duplicates |

@@ -238,15 +238,16 @@ struct AlignmentHeader(Movable):
 
     def records(
         self,
+        kind: StringSpan[origin=ImmStaticOrigin] = "",
     ) -> _HeaderRecords[
         type_of(Span(self._bytes)).origin, type_of(Span(self._lines)).origin
     ]:
-        """Visit all text records, including comments.
+        """Visit text records in order, optionally filtered by kind such as @RG.
 
         Returns:
             A fresh iterator borrowing the original header lines.
         """
-        return _HeaderRecords(Span(self._bytes), Span(self._lines), 0, "")
+        return _HeaderRecords(Span(self._bytes), Span(self._lines), 0, kind)
 
     def is_empty(self) -> Bool:
         """Return whether both the text and binary dictionary are empty."""
@@ -269,22 +270,6 @@ struct AlignmentHeader(Movable):
             Span(self._bytes), Span(self._locations), Span(self.lengths), 0
         )
 
-    def read_group_records(
-        self,
-    ) -> _HeaderRecords[
-        type_of(Span(self._bytes)).origin, type_of(Span(self._lines)).origin
-    ]:
-        """Visit read groups in input order."""
-        return _HeaderRecords(Span(self._bytes), Span(self._lines), 0, "@RG")
-
-    def program_records(
-        self,
-    ) -> _HeaderRecords[
-        type_of(Span(self._bytes)).origin, type_of(Span(self._lines)).origin
-    ]:
-        """Visit programs in input order."""
-        return _HeaderRecords(Span(self._bytes), Span(self._lines), 0, "@PG")
-
     def comments(
         self,
     ) raises -> List[StringSpan[origin=type_of(Span(self._bytes)).origin]]:
@@ -304,7 +289,7 @@ struct AlignmentHeader(Movable):
         var roots = List[
             AlignmentHeaderRecord[type_of(Span(self._bytes)).origin]
         ]()
-        for row in self.program_records():
+        for row in self.records("@PG"):
             if not row.get("PP"):
                 roots.append(row)
         return roots^
@@ -317,7 +302,7 @@ struct AlignmentHeader(Movable):
             AlignmentHeaderRecord[type_of(Span(self._bytes)).origin]
         ]()
         var ids = Dict[String, Int]()
-        for row in self.program_records():
+        for row in self.records("@PG"):
             guard case .some(id) = row.get("ID") else:
                 raise Error("Missing program ID")
             ids[String(id)] = len(rows)

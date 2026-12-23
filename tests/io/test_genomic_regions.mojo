@@ -11,7 +11,6 @@ from blazeseq import (
     Interval,
     Position,
     Region,
-    GenomicRegion,
     Strand,
     Alignment,
 )
@@ -45,7 +44,7 @@ def test_boundaries() raises:
         _ = Region("r", -1, 0)
 
 
-def _check[T: GenomicRegion](row: T) raises:
+def _check(row: Region) raises:
     assert_true(row.intersects(Region("chr1", 10, 11)))
     assert_true(not row.intersects(Region("chr2", 10, 11)))
     assert_true(not row.intersects(Region("chr1", 9, 10)))
@@ -59,19 +58,19 @@ def test_bed() raises:
     var view = reader.next_view().value().copy()
     assert_equal(view.chrom_start(), 10)
     assert_equal(view.chrom_end(), 11)
-    assert_equal(view.start_position().value().get(), 11)
-    assert_equal(view.end_position().value().get(), 11)
+    assert_equal(view.interval().start_position().value().get(), 11)
+    assert_equal(view.interval().end_position().value().get(), 11)
     assert_true(view.strand().value() == Strand.Unstranded)
     assert_true(view.thick_interval().value().is_empty())
-    _check(view)
+    assert_true(view.intersects(Region("chr1", 10, 11)))
     _check(view.to_region())
     var record = view.to_record()
-    _check(record)
+    _check(record.region)
     assert_equal(record.interval().start(), 10)
     assert_true(record.thick_interval().value().is_empty())
     assert_true("chr1\t10\t11\t" in String(record))
     var reread = BedReader[8, MemoryReader](MemoryReader(String(record)))
-    _check(reread.next_view().value())
+    _check(reread.next_view().value().to_region())
 
 
 def test_empty_bed() raises:
@@ -84,10 +83,16 @@ def test_empty_bed() raises:
         var view = reader.next_view().value().copy()
         assert_equal(view.interval().start(), offset)
         assert_true(view.interval().is_empty())
-        assert_true(not view.start_position() and not view.end_position())
+        assert_true(
+            not view.interval().start_position()
+            and not view.interval().end_position()
+        )
         var saved = view.to_record()
         assert_true(saved.interval().is_empty())
-        assert_true(not saved.start_position() and not saved.end_position())
+        assert_true(
+            not saved.interval().start_position()
+            and not saved.interval().end_position()
+        )
         assert_true(not saved.thick_interval())
 
 
@@ -101,18 +106,18 @@ def test_gff3() raises:
     var view = reader.next_view().value().copy()
     assert_equal(view.start(), 11)
     assert_equal(view.end(), 11)
-    assert_equal(view.start_position().get(), 11)
-    assert_equal(view.end_position().get(), 11)
+    assert_equal(view.interval().start_position().value().get(), 11)
+    assert_equal(view.interval().end_position().value().get(), 11)
     assert_true(view.strand().value() == Strand.Unknown)
-    _check(view)
+    assert_true(view.intersects(Region("chr1", 10, 11)))
     _check(view.to_region())
     var record = view.to_record()
-    _check(record)
+    _check(record.region)
     assert_equal(record.region.bounds.start(), 10)
-    assert_equal(record.end_position().get(), 11)
+    assert_equal(record.interval().end_position().value().get(), 11)
     assert_true("chr1\ts\tgene\t11\t11\t.\t?\t" in String(record))
     var reread = Gff3Reader(MemoryReader(String(record)))
-    _check(reread.next_view().value())
+    _check(reread.next_view().value().to_region())
     _check(reader.sequence_regions()[0])
     var target = parse_target_attribute(BString("chr1 11 11 +"))
     _check(target.region)
@@ -132,15 +137,15 @@ def test_gtf() raises:
     assert_equal(view.interval().start(), 10)
     assert_equal(view.interval().end(), 11)
     assert_true(view.strand().value() == Strand.Unstranded)
-    _check(view)
+    assert_true(view.intersects(Region("chr1", 10, 11)))
     _check(view.to_region())
     var record = view.to_record()
-    _check(record)
-    assert_equal(record.start_position().get(), 11)
-    assert_equal(record.end_position().get(), 11)
+    _check(record.region)
+    assert_equal(record.interval().start_position().value().get(), 11)
+    assert_equal(record.interval().end_position().value().get(), 11)
     assert_true("chr1\ts\texon\t11\t11\t.\t.\t" in String(record))
     var reread = GtfReader(MemoryReader(String(record)))
-    _check(reread.next_view().value())
+    _check(reread.next_view().value().to_region())
     var bad = GtfReader(MemoryReader("r\ts\tgene\t1\t1\t.\t?\t.\t.\n"))
     with assert_raises():
         _ = bad.next_view().value().strand()
@@ -151,7 +156,7 @@ def _pair[T: Alignment](row: T) raises:
     assert_equal(row.start_position().value().get(), 1)
     assert_equal(row.mate_start().value(), 10)
     assert_equal(row.mate_start_position().value().get(), 11)
-    assert_equal(row.end_position().value().get(), 3)
+    assert_equal(row.interval().value().end_position().value().get(), 3)
     assert_equal(row.interval().value().start(), 0)
     assert_equal(row.interval().value().end(), 3)
     assert_true(row.to_region().value().intersects(Region("chr1", 2, 3)))
@@ -179,9 +184,9 @@ def test_sam_bam() raises:
     )
     var zero = reader.next_view().value()
     assert_true(zero.interval().value().is_empty())
-    assert_true(not zero.end_position())
+    assert_true(not zero.interval().value().end_position())
     assert_equal(zero.overlap_interval().value().length(), 1)
-    _check(zero)
+    assert_true(zero.intersects(Region("chr1", 10, 11)))
 
 
 def test_annotation_to_bam_query() raises:
@@ -217,13 +222,21 @@ def test_last_representable_bases() raises:
     )
     var record = gtf.next_record().value().copy()
     assert_equal(record.interval().length(), 2)
-    assert_equal(record.start_position().get(), UInt64.max - 1)
-    assert_equal(record.end_position().get(), UInt64.max)
+    assert_equal(
+        record.interval().start_position().value().get(), UInt64.max - 1
+    )
+    assert_equal(record.interval().end_position().value().get(), UInt64.max)
     var bed = BedReader[3, MemoryReader](
         MemoryReader("r\t18446744073709551613\t18446744073709551615\n")
     )
     var view = bed.next_view().value().copy()
     assert_true(view.interval() == record.interval())
     assert_true(view.intersects(record.region))
-    assert_equal(view.start_position().value().get(), UInt64.max - 1)
-    assert_equal(view.end_position().value().get(), UInt64.max)
+    assert_equal(view.interval().start_position().value().get(), UInt64.max - 1)
+    assert_equal(view.interval().end_position().value().get(), UInt64.max)
+
+
+def test_bed_writer_preserves_blocks_and_extras() raises:
+    var line = "chr1\t10\t20\tx\t3\t-\t11\t19\t1,2,3\t2\t3,4\t0,6\ta\tb\n"
+    var reader = BedReader[12, MemoryReader](MemoryReader(line))
+    assert_equal(String(reader.next_record().value()), line)

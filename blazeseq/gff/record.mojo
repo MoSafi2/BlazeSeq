@@ -9,8 +9,8 @@ from std.collections import List
 from std.collections.string import String, StringSpan
 from blazeseq.byte_string import BString
 from blazeseq.io.writers import Writer
-from blazeseq.features.ranges import _strand, _coordinate
-from blazeseq.features import Position, Interval, Region, GenomicRegion, Strand
+from blazeseq.features.ranges import _strand, _coordinate, _closed_interval
+from blazeseq.features import Position, Interval, Region, Strand
 from blazeseq.gff.attributes import (
     Gff3Attributes,
     _write_encoded,
@@ -28,7 +28,7 @@ comptime SequenceRegion = Region
 
 
 @fieldwise_init
-struct Gff3View[O: ImmOrigin](Copyable, GenomicRegion, Movable):
+struct Gff3View[O: ImmOrigin](Copyable, Movable):
     """Borrowed nine-column feature with checked field access."""
 
     var row: DelimitedView[Self.O, 9]
@@ -72,18 +72,8 @@ struct Gff3View[O: ImmOrigin](Copyable, GenomicRegion, Movable):
                 return data[0] - 48
         raise field_error(self.row.ctx, "Invalid phase")
 
-    def start_position(self) raises ParseError -> Position:
-        return Position(self.start(), True)
-
-    def end_position(self) raises ParseError -> Position:
-        return Position(self.end(), True)
-
     def interval(self) raises ParseError -> Interval:
-        var lo = self.start()
-        var hi = self.end()
-        if lo > hi:
-            raise field_error(self.row.ctx, "Start exceeds end")
-        return Interval(lo - 1, hi, True)
+        return _closed_interval(self.start(), self.end(), self.row.ctx)
 
     def to_region(self) raises ParseError -> Region:
         return Region(
@@ -155,7 +145,7 @@ struct Gff3View[O: ImmOrigin](Copyable, GenomicRegion, Movable):
 
 
 @fieldwise_init
-struct Gff3Record(Copyable, GenomicRegion, Movable, Writable):
+struct Gff3Record(Copyable, Movable, Writable):
     """Single GFF3 feature (owned). Coordinates 1-based inclusive."""
 
     var region: Region
@@ -168,7 +158,7 @@ struct Gff3Record(Copyable, GenomicRegion, Movable, Writable):
 
     def __init__(out self):
         self = Self(
-            Region(BString(), Interval(0, 0, True)),
+            Region(BString(), Interval(0, _validated_end=0)),
             BString(),
             BString(),
             None,
@@ -192,20 +182,11 @@ struct Gff3Record(Copyable, GenomicRegion, Movable, Writable):
     def interval(self) -> Interval:
         return self.region.bounds
 
-    def intersects(self, target: Region) -> Bool:
-        return self.region.intersects(target)
-
     def start(self) -> UInt64:
         return 0 if self.interval().is_empty() else self.interval().start() + 1
 
     def end(self) -> UInt64:
         return self.interval().end()
-
-    def start_position(self) raises -> Position:
-        return Position(self.start())
-
-    def end_position(self) raises -> Position:
-        return Position(self.end())
 
     def get_attribute(ref self, key: String) -> Optional[BString]:
         return self.Attributes.get(key)

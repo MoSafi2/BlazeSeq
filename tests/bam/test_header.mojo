@@ -218,12 +218,12 @@ def check_collections(ref h: AlignmentHeader) raises:
     assert_equal(String(comments[1]), "two\tlines")
     assert_equal(String(comments[2]), "two\tlines")
     var groups = String()
-    for rg in h.read_group_records():
+    for rg in h.records("@RG"):
         groups.write(rg.get("ID").value())
     assert_equal(groups, "zx")
     assert_equal(String(h.read_group("x").value().get("SM").value()), "new")
     var programs = String()
-    for pg in h.program_records():
+    for pg in h.records("@PG"):
         programs.write(pg.get("ID").value())
     assert_equal(programs, "abcd")
     var roots = h.program_roots()

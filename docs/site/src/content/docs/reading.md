@@ -186,9 +186,9 @@ For example, `Interval(Position(11), Position(20))` equals `Interval(10, 20)`.
 
 On BED, GFF3 and GTF views, call `to_region()` to keep a region beyond
 the next read. Owned records store it as `record.region`. A GFF3 region
-uses the decoded sequence name. Use `row.intersects(region)` to check the
+uses the decoded sequence name. Use `view.intersects(region)` or `record.region.intersects(region)` to check the
 reference as well as the boundaries. A BED interval [10, 10) is empty,
-has no endpoint positions and intersects nothing. A missing thick interval
+has no endpoint positions and intersects nothing. Use `interval.start_position()` and `interval.end_position()` for the first and last bases. A missing thick interval
 returns `None`. GFF3 and GTF coordinates are inclusive, so 11 through 11
 covers one base. A dot denotes `Strand.Unstranded` and GFF3 permits
 `?` for `Strand.Unknown`.

@@ -49,7 +49,7 @@ def check_ops[A: Alignment](ref row: A) raises:
     assert_equal(String(cigar.checked()), text)
     assert_equal(row.query_length(), 16)
     assert_equal(row.reference_span(), 18)
-    assert_equal(row.alignment_end().value(), 18)
+    assert_equal(row.interval().value().end(), 18)
     assert_equal(row.overlap_end().value(), 18)
 
 
@@ -76,7 +76,7 @@ def test_all_operations() raises:
     assert_equal(len(inline_row.cigar()), 65535)
     assert_equal(inline_row.query_length(), 65535)
     assert_equal(inline_row.reference_span(), 32768)
-    assert_equal(inline_row.alignment_end().value(), 32769)
+    assert_equal(inline_row.interval().value().end(), 32769)
 
 
 def test_logical_long_cigar() raises:
@@ -86,7 +86,7 @@ def test_logical_long_cigar() raises:
     assert_equal(len(row.cigar()), 65536)
     assert_equal(row.reference_span(), 32768)
     assert_equal(row.query_length(), 65536)
-    assert_equal(row.alignment_end().value(), 32768)
+    assert_equal(row.interval().value().end(), 32768)
     var i = 0
     for op in row.cigar():
         assert_equal(
@@ -110,14 +110,14 @@ def test_coordinates() raises:
     var zero = reader.next_view().value()
     assert_equal(zero.query_length(), 15)
     assert_equal(zero.reference_span(), 0)
-    assert_equal(zero.alignment_end().value(), 10)
+    assert_equal(zero.interval().value().end(), 10)
     assert_equal(zero.overlap_end().value(), 11)
     var unmapped = reader.next_view().value()
     assert_equal(unmapped.reference_span(), 15)
-    assert_true(not unmapped.alignment_end())
+    assert_true(not unmapped.interval())
     assert_equal(unmapped.overlap_end().value(), 11)
     var missing = reader.next_view().value()
-    assert_true(not missing.alignment_end())
+    assert_true(not missing.interval())
     assert_equal(missing.overlap_end().value(), 11)
     assert_equal(missing.query_length(), 0)
     assert_equal(missing.sequence_length(), 1)
@@ -125,10 +125,10 @@ def test_coordinates() raises:
     for _ in missing.cigar():
         raise Error("Unexpected operation")
     var unplaced = reader.next_view().value()
-    assert_true(not unplaced.alignment_end())
+    assert_true(not unplaced.interval())
     assert_true(not unplaced.overlap_end())
     var wide = reader.next_view().value()
-    assert_equal(wide.alignment_end().value(), 4294967305)
+    assert_equal(wide.interval().value().end(), 4294967305)
     assert_equal(wide.query_length(), 0)
     assert_equal(wide.reference_span(), 2147483659)
     var text = String()
@@ -145,10 +145,10 @@ def test_missing_bam_cigar() raises:
     var dst: List[CigarOp] = [CigarOp(1, CigarKind.MATCH)]
     unplaced.cigar().decode_into(dst)
     assert_equal(len(dst), 0)
-    assert_true(not unplaced.alignment_end())
+    assert_true(not unplaced.interval())
     assert_true(not unplaced.overlap_end())
     var placed = reader.next_view().value()
-    assert_true(not placed.alignment_end())
+    assert_true(not placed.interval())
     assert_equal(placed.overlap_end().value(), 100)
 
 

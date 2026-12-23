@@ -11,7 +11,7 @@ from std.collections.string import String, StringSpan
 from blazeseq.byte_string import BString
 from blazeseq.io.writers import Writer
 from blazeseq.features.ranges import _strand
-from blazeseq.features import Position, Interval, Region, GenomicRegion, Strand
+from blazeseq.features import Position, Interval, Region, Strand
 
 
 struct ItemRgb(Copyable, Movable, TrivialRegisterPassable, Writable):
@@ -56,7 +56,7 @@ def _list(
 
 
 @fieldwise_init
-struct BedView[O: ImmOrigin, N: Int = 3](Copyable, GenomicRegion, Movable):
+struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
     """The first N fields are standard. All remaining fields are opaque."""
 
     var row: DelimitedView[Self.O, 32]
@@ -187,7 +187,7 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, GenomicRegion, Movable):
         var hi = self.chrom_end()
         if lo > hi:
             raise field_error(self.row.ctx, "BED chromStart exceeds chromEnd")
-        return Interval(lo, hi, True)
+        return Interval(lo, _validated_end=hi)
 
     def to_region(self) raises ParseError -> Region:
         return Region(BString(self.chrom()), self.interval())
@@ -198,18 +198,12 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, GenomicRegion, Movable):
             and self.interval().intersects(target.bounds)
         )
 
-    def start_position(self) raises ParseError -> Optional[Position]:
-        return self.interval().start_position()
-
-    def end_position(self) raises ParseError -> Optional[Position]:
-        return self.interval().end_position()
-
     def thick_interval(self) raises ParseError -> Optional[Interval]:
         comptime if Self.N < 8:
             return None
         else:
             var (start, end) = self._thick(self.interval())
-            return Interval(start.value(), end.value(), True)
+            return Interval(start.value(), _validated_end=end.value())
 
     def validate(self) raises ParseError:
         _ = self.chrom()
@@ -291,23 +285,8 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, GenomicRegion, Movable):
         return record^
 
 
-def _comma_sep_u64_list(values: List[UInt64]) -> String:
-    """Format list of UInt64 as comma-separated string."""
-    var out = String()
-    for i in range(len(values)):
-        if i > 0:
-            out += ","
-        out += String(values[i])
-    return out^
-
-
-# ---------------------------------------------------------------------------
-# BedRecord — owned, storeable
-# ---------------------------------------------------------------------------
-
-
 @fieldwise_init
-struct BedRecord(Copyable, GenomicRegion, Movable, Writable):
+struct BedRecord(Copyable, Movable, Writable):
     """Single BED feature (owned). Coordinates are 0-based, half-open.
 
     score: UInt16 in [0, 1000] per BED spec.
@@ -328,7 +307,7 @@ struct BedRecord(Copyable, GenomicRegion, Movable, Writable):
 
     def __init__(out self):
         self = Self(
-            Region(BString(), Interval(0, 0, True)),
+            Region(BString(), Interval(0, _validated_end=0)),
             None,
             None,
             None,
@@ -353,20 +332,11 @@ struct BedRecord(Copyable, GenomicRegion, Movable, Writable):
     def interval(self) -> Interval:
         return self.region.bounds
 
-    def intersects(self, target: Region) -> Bool:
-        return self.region.intersects(target)
-
     def chrom_start(self) -> UInt64:
         return self.region.bounds.start()
 
     def chrom_end(self) -> UInt64:
         return self.region.bounds.end()
-
-    def start_position(self) -> Optional[Position]:
-        return self.interval().start_position()
-
-    def end_position(self) -> Optional[Position]:
-        return self.interval().end_position()
 
     def thick_interval(self) -> Optional[Interval]:
         if (
@@ -375,7 +345,9 @@ struct BedRecord(Copyable, GenomicRegion, Movable, Writable):
             or self.ThickStart.value() > self.ThickEnd.value()
         ):
             return None
-        return Interval(self.ThickStart.value(), self.ThickEnd.value(), True)
+        return Interval(
+            self.ThickStart.value(), _validated_end=self.ThickEnd.value()
+        )
 
     def name(ref[_] self) -> Optional[String]:
         if not self.Name:
@@ -411,99 +383,46 @@ struct BedRecord(Copyable, GenomicRegion, Movable, Writable):
     def write_to[w: Writer](self, mut writer: w):
         """Write this record as one TAB-delimited line (same column count as parsed).
         """
-        self._write_core_fields(writer)
-        self._write_name_field(writer)
-        self._write_score_field(writer)
-        self._write_strand_field(writer)
-        self._write_thick_fields(writer)
-        self._write_item_rgb_field(writer)
-        self._write_block_fields(writer)
-        self._write_other_fields(writer)
-        writer.write_string("\n")
-
-    def _write_core_fields[w: Writer](ref self, mut writer: w):
-        var s = (
-            self.region.name.to_string()
-            + "\t"
-            + String(self.chrom_start())
-            + "\t"
-            + String(self.chrom_end())
+        var n = self.standard_fields()
+        writer.write(
+            self.region.name, "\t", self.chrom_start(), "\t", self.chrom_end()
         )
-        writer.write_string(StringSpan(s))
-
-    def _write_name_field[w: Writer](ref self, mut writer: w):
-        if self.standard_fields() < 4:
-            return
-        var name_str = self.Name.value().to_string() if self.Name else "."
-        var s = "\t" + name_str
-        writer.write_string(StringSpan(s))
-
-    def _write_score_field[w: Writer](ref self, mut writer: w):
-        if self.standard_fields() < 5:
-            return
-        var score_str = String(self.Score.value()) if self.Score else "0"
-        var s = "\t" + score_str
-        writer.write_string(StringSpan(s))
-
-    def _write_strand_field[w: Writer](ref self, mut writer: w):
-        if self.standard_fields() < 6:
-            return
-        if self.Strand and self.Strand.value() == Strand.Plus:
-            writer.write_string("\t+")
-        elif self.Strand and self.Strand.value() == Strand.Minus:
-            writer.write_string("\t-")
-        else:
-            writer.write_string("\t.")
-
-    def _write_thick_fields[w: Writer](ref self, mut writer: w):
-        if self.standard_fields() >= 7:
-            var thick_start_str = String(
-                self.ThickStart.value()
-            ) if self.ThickStart else String(self.chrom_start())
-            var s = "\t" + thick_start_str
-            writer.write_string(StringSpan(s))
-        if self.standard_fields() >= 8:
-            var thick_end_str = String(
-                self.ThickEnd.value()
-            ) if self.ThickEnd else String(self.chrom_end())
-            var s = "\t" + thick_end_str
-            writer.write_string(StringSpan(s))
-
-    def _write_item_rgb_field[w: Writer](ref self, mut writer: w):
-        if self.standard_fields() < 9:
-            return
-        if self.ItemRgb:
-            var rgb = self.ItemRgb.value().copy()
-            var s = (
-                "\t" + String(rgb.r) + "," + String(rgb.g) + "," + String(rgb.b)
+        if n >= 4:
+            writer.write("\t")
+            if self.Name:
+                writer.write(self.Name.value())
+            else:
+                writer.write(".")
+        if n >= 5:
+            writer.write("\t", self.Score.or_else(0))
+        if n >= 6:
+            var strand = self.Strand.or_else(Strand.Unstranded)
+            writer.write(
+                "\t", Strand.Unstranded if strand == Strand.Unknown else strand
             )
-            writer.write_string(StringSpan(s))
-        else:
-            writer.write_string("\t0")
+        if n >= 7:
+            writer.write("\t", self.ThickStart.or_else(self.chrom_start()))
+        if n >= 8:
+            writer.write("\t", self.ThickEnd.or_else(self.chrom_end()))
+        if n >= 9:
+            writer.write("\t")
+            if self.ItemRgb:
+                writer.write(self.ItemRgb.value())
+            else:
+                writer.write("0")
+        if n >= 12 and self.BlockSizes and self.BlockStarts:
+            writer.write("\t", len(self.BlockSizes.value()))
+            _write_list(writer, self.BlockSizes.value())
+            _write_list(writer, self.BlockStarts.value())
+        if self.OtherFields:
+            for field in self.OtherFields.value():
+                writer.write("\t", field)
+        writer.write("\n")
 
-    def _write_block_fields[w: Writer](ref self, mut writer: w):
-        if (
-            self.standard_fields() < 12
-            or not self.BlockSizes
-            or not self.BlockStarts
-        ):
-            return
-        var sizes = self.BlockSizes.value().copy()
-        var starts = self.BlockStarts.value().copy()
-        var s = (
-            "\t"
-            + String(len(sizes))
-            + "\t"
-            + _comma_sep_u64_list(sizes)
-            + "\t"
-            + _comma_sep_u64_list(starts)
-        )
-        writer.write_string(StringSpan(s))
 
-    def _write_other_fields[w: Writer](ref self, mut writer: w):
-        if not self.OtherFields:
-            return
-        var fields = self.OtherFields.value().copy()
-        for i in range(len(fields)):
-            var s = "\t" + fields[i].to_string()
-            writer.write_string(StringSpan(s))
+def _write_list[w: Writer](mut writer: w, values: List[UInt64]):
+    writer.write("\t")
+    for i in range(len(values)):
+        if i:
+            writer.write(",")
+        writer.write(values[i])

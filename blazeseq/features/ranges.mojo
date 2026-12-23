@@ -28,11 +28,8 @@ struct Position(
         self._value = value
 
     @inline(.always)
-    def __init__(out self, value: UInt64, _unsafe: Bool):
-        """Internal: use when value is already known to be >= 1 (e.g. from conversion).
-        """
-        # Keep 1-based invariant: do not store 0
-        self._value = value
+    def __init__(out self, *, _validated: UInt64):
+        self._value = _validated
 
     @inline(.always)
     def get(self) -> UInt64:
@@ -58,24 +55,24 @@ struct Interval(Copyable, Equatable, TrivialRegisterPassable):
     def __init__(out self, start: UInt64, end: UInt64) raises:
         if start > end:
             raise Error("Interval start must be <= end")
-        self = Self(start, end, True)
+        self = Self(start, _validated_end=end)
 
     @staticmethod
     def _from_offsets(start: Int, end: Int) raises -> Self:
         if start < 0 or end < start:
             raise Error("Unknown reference or invalid alignment interval")
-        return Self(UInt64(start), UInt64(end), True)
+        return Self(UInt64(start), _validated_end=UInt64(end))
 
     def __init__(out self, start: Position, end: Position) raises:
         """Convert one-based inclusive positions."""
         if start > end:
             raise Error("Start position exceeds end position")
-        self = Self(start.get() - 1, end.get(), True)
+        self = Self(start.get() - 1, _validated_end=end.get())
 
-    def __init__(out self, start: UInt64, end: UInt64, _unsafe: Bool):
+    def __init__(out self, start: UInt64, *, _validated_end: UInt64):
         """For already validated boundaries."""
         self._start = start
-        self._end = end
+        self._end = _validated_end
 
     def start(self) -> UInt64:
         return self._start
@@ -92,12 +89,12 @@ struct Interval(Copyable, Equatable, TrivialRegisterPassable):
     def start_position(self) -> Optional[Position]:
         if self.is_empty():
             return None
-        return Position(self._start + 1, True)
+        return Position(_validated=self._start + 1)
 
     def end_position(self) -> Optional[Position]:
         if self.is_empty():
             return None
-        return Position(self._end, True)
+        return Position(_validated=self._end)
 
     def contains(self, position: Position) -> Bool:
         return self._start < position.get() <= self._end
@@ -106,15 +103,8 @@ struct Interval(Copyable, Equatable, TrivialRegisterPassable):
         return max(self._start, other._start) < min(self._end, other._end)
 
 
-trait GenomicRegion:
-    """Compare named extents without retaining a borrowed row."""
-
-    def intersects(self, target: Region) raises -> Bool:
-        ...
-
-
 @fieldwise_init
-struct Region(Copyable, GenomicRegion, Movable):
+struct Region(Copyable, Movable):
     """Owned reference name and zero-based half-open interval."""
 
     var name: BString
@@ -125,9 +115,6 @@ struct Region(Copyable, GenomicRegion, Movable):
 
     def __init__(out self, name: String, bounds: Interval):
         self = Self(BString(name), bounds)
-
-    def interval(self) -> Interval:
-        return self.bounds
 
     def intersects(self, target: Region) -> Bool:
         return self.name == target.name and self.bounds.intersects(
@@ -189,3 +176,11 @@ def _strand[
             if data[0] == 63:
                 return Strand.Unknown
     raise field_error(ctx, "Invalid strand")
+
+
+def _closed_interval(
+    lo: UInt64, hi: UInt64, ctx: ParseContext
+) raises ParseError -> Interval:
+    if lo > hi:
+        raise field_error(ctx, "Start exceeds end")
+    return Interval(lo - 1, _validated_end=hi)

@@ -230,7 +230,7 @@ def test_signed_coordinate_limits_and_cigar() raises:
     assert_equal(decoded.mate_start().value(), 2147483646)
     assert_equal(decoded.template_length(), -2147483648)
     assert_equal(decoded.reference_span(), 2147483648)
-    assert_equal(decoded.alignment_end().value(), 4294967294)
+    assert_equal(decoded.interval().value().end(), 4294967294)
     with assert_raises(contains="outside SAM range"):
         _ = sam.read_into(decoded)
     assert_equal(decoded.reference_span(), 2147483648)

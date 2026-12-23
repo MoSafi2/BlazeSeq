@@ -1,6 +1,6 @@
 """Shared alignment operations and storage. Starts are zero based."""
 
-from blazeseq.features import Position, Interval, Region, GenomicRegion
+from blazeseq.features import Position, Interval, Region
 from blazeseq.bam.fields import _BamQuality, _BamCigar
 from blazeseq.bam.decode import _BamBounds, _check_id, _check_position
 from .projection import AlignedPair, _Blocks, _Coordinates, _Pairs, _Run, _Runs
@@ -138,7 +138,7 @@ struct AlignmentFlags(Equatable, ImplicitlyCopyable):
         return not (self.is_secondary() or self.is_supplementary())
 
 
-trait Alignment(GenomicRegion):
+trait Alignment:
     """Common operations on borrowed and owned alignments."""
 
     comptime Name[borrow: ImmOrigin]: Writable & ImplicitlyCopyable & Deinitable
@@ -311,18 +311,13 @@ trait Alignment(GenomicRegion):
     def start_position(self) raises -> Optional[Position]:
         """One-based SAM POS, including placed unmapped rows."""
         if case .some(offset) = self.start():
-            return Position(UInt64(offset) + 1, True)
+            return Position(_validated=UInt64(offset) + 1)
         return None
 
     def mate_start_position(self) raises -> Optional[Position]:
         """One-based SAM PNEXT."""
         if case .some(offset) = self.mate_start():
-            return Position(UInt64(offset) + 1, True)
-        return None
-
-    def end_position(self) raises -> Optional[Position]:
-        if case .some(bounds) = self.interval():
-            return bounds.end_position()
+            return Position(_validated=UInt64(offset) + 1)
         return None
 
     def interval(self) raises -> Optional[Interval]:
@@ -340,7 +335,7 @@ trait Alignment(GenomicRegion):
         if not len(cigar):
             return None
         return Interval(
-            UInt64(start), UInt64(start + cigar.reference_span()), True
+            UInt64(start), _validated_end=UInt64(start + cigar.reference_span())
         )
 
     def overlap_interval(self) raises -> Optional[Interval]:
@@ -353,18 +348,13 @@ trait Alignment(GenomicRegion):
         guard case .some(start) = self.start() else:
             return None
         return Interval(
-            UInt64(start), UInt64(start + self._overlap_span()), True
+            UInt64(start), _validated_end=UInt64(start + self._overlap_span())
         )
 
     def _overlap_span(self) raises -> Int:
         return 1 if self.flags().is_unmapped() else max(
             1, self.reference_span()
         )
-
-    def alignment_end(self) raises -> Optional[Int]:
-        if case .some(bounds) = self.interval():
-            return Int(bounds.end())
-        return None
 
     def overlap_end(self) raises -> Optional[Int]:
         guard case .some(start) = self.start() else:
