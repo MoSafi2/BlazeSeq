@@ -13,10 +13,10 @@ def main() raises:
     while case .some(row) = reader.next_view():
         if row.flags().is_unmapped():
             continue
-        print(row.qname(), row.reference_name(), row.position(), row.sequence_length())
+        print(row.qname(), row.reference_name(), row.start(), row.sequence_length())
 ```
 
-Positions are zero-based. Unavailable positions and MAPQ return `None`. Sequence indexing returns ASCII bytes and quality indexing returns numeric Phred scores. Missing sequence and quality fields have length zero. `raw_tags()` exposes the original SAM or BAM auxiliary bytes.
+`start()` and `mate_start()` return zero-based offsets. `start_position()` and `mate_start_position()` return one-based `Position` values corresponding to SAM POS and PNEXT. Unavailable coordinates and MAPQ return `None`. Sequence indexing returns ASCII bytes and quality indexing returns numeric Phred scores. Missing sequence and quality fields have length zero. `raw_tags()` exposes the original SAM or BAM auxiliary bytes.
 
 An encoded BAM read checks the record length and field boundaries through QUAL.
 BAM checks names, reference IDs, positions and tags when accessed.
@@ -46,7 +46,7 @@ def main() raises:
     var reader = BamReader("reads.bam")
     var row = DecodedAlignment()
     while reader.read_into(row):
-        print(row.qname(), row.position(), row.cigar(), row.sequence())
+        print(row.qname(), row.start(), row.cigar(), row.sequence())
         if case .some(nm) = row.tag("NM"):
             print(nm.as_int())
 ```
@@ -249,7 +249,7 @@ def main() raises:
     var reader = BamReader("reads.bam")
     while case .some(row) = reader.next_view():
         if case .some(end) = row.alignment_end():
-            print(row.position().value(), end, row.reference_span())
+            print(row.start().value(), end, row.reference_span())
             for op in row.cigar():
                 if op.kind == CigarKind.SKIP:
                     print("Skipped reference bases", op.length)
@@ -289,7 +289,9 @@ Both end coordinates are zero-based and exclusive. For example, SAM POS 11 with 
 | Mapped with a CIGAR consuming zero reference bases | start | start + 1 |
 | Mapped with positive reference span | start + span | start + span |
 
-Use `overlap_end()` for the one-base minimum interval used in overlap tests. Check `row.flags().is_unmapped()` separately when filtering for mapped reads.
+`interval()` returns the exact half-open reference span. `to_region()` pairs it with an owned reference name when both are available. An insertion-only alignment can have an empty interval and no `end_position()` even when POS is present.
+
+`overlap_interval()`, `overlap_end()` and `intersects(region)` use the index convention of at least one base for positioned records. Check `row.flags().is_unmapped()` separately when filtering for mapped reads.
 
 ### Project between query and reference
 

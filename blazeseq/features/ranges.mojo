@@ -1,3 +1,8 @@
+from blazeseq.errors import ParseContext, ParseError
+from blazeseq.io.fields import unsigned, field_error
+from blazeseq.byte_string import BString
+from blazeseq.io.writers import Writer
+
 # ---------------------------------------------------------------------------
 # Position — 1-based coordinate (aligned with noodles_core::Position)
 # ---------------------------------------------------------------------------
@@ -9,7 +14,7 @@ struct Position(
     """1-based genomic coordinate (aligned with noodles_core::Position).
 
     Valid positions are >= 1. Position 0 is invalid.
-    BED stores 0-based half-open; convert when exposing via start_position/interval.
+    Use Interval for zero-based boundaries.
     """
 
     var _value: UInt64
@@ -43,54 +48,144 @@ struct Position(
         return self._value < other._value
 
 
-# ---------------------------------------------------------------------------
-# Interval — 1-based closed [start, end] (aligned with noodles_core::Interval)
-# ---------------------------------------------------------------------------
-
-
 struct Interval(Copyable, Equatable, TrivialRegisterPassable):
-    """1-based closed genomic interval [start, end] (modeled on noodles_core::region::Interval).
-
-    Both start and end are 1-based and inclusive. Supports contains(), intersects(), length().
+    """Zero-based half-open boundaries [start, end). Equal boundaries are empty.
     """
 
-    var _start: Position
-    var _end: Position
+    var _start: UInt64
+    var _end: UInt64
+
+    def __init__(out self, start: UInt64, end: UInt64) raises:
+        if start > end:
+            raise Error("Interval start must be <= end")
+        self = Self(start, end, True)
+
+    @staticmethod
+    def _from_offsets(start: Int, end: Int) raises -> Self:
+        if start < 0 or end < start:
+            raise Error("Unknown reference or invalid alignment interval")
+        return Self(UInt64(start), UInt64(end), True)
 
     def __init__(out self, start: Position, end: Position) raises:
-        if start.get() > end.get():
-            raise Error("Interval start must be <= end")
+        """Convert one-based inclusive positions."""
+        if start > end:
+            raise Error("Start position exceeds end position")
+        self = Self(start.get() - 1, end.get(), True)
+
+    def __init__(out self, start: UInt64, end: UInt64, _unsafe: Bool):
+        """For already validated boundaries."""
         self._start = start
         self._end = end
 
-    @inline(.always)
-    def __init__(out self, start: Position, end: Position, _unsafe: Bool):
-        """Internal: use when start <= end is already guaranteed."""
-        self._start = start
-        self._end = end
-
-    @inline(.always)
-    def start(self) -> Position:
+    def start(self) -> UInt64:
         return self._start
 
-    @inline(.always)
-    def end(self) -> Position:
+    def end(self) -> UInt64:
         return self._end
 
-    @inline(.always)
     def length(self) -> UInt64:
-        """Number of bases in the interval (end - start + 1 for closed [start, end]).
-        """
-        return self._end.get() - self._start.get() + 1
+        return self._end - self._start
 
-    @inline(.always)
     def is_empty(self) -> Bool:
-        return self._start.get() > self._end.get()
+        return self._start == self._end
+
+    def start_position(self) -> Optional[Position]:
+        if self.is_empty():
+            return None
+        return Position(self._start + 1, True)
+
+    def end_position(self) -> Optional[Position]:
+        if self.is_empty():
+            return None
+        return Position(self._end, True)
 
     def contains(self, position: Position) -> Bool:
-        """True if position is in [start, end] (1-based closed)."""
-        return self._start <= position and position <= self._end
+        return self._start < position.get() <= self._end
 
     def intersects(self, other: Self) -> Bool:
-        """True if this interval overlaps other (both 1-based closed)."""
-        return self._start <= other._end and other._start <= self._end
+        return max(self._start, other._start) < min(self._end, other._end)
+
+
+trait GenomicRegion:
+    """Compare named extents without retaining a borrowed row."""
+
+    def intersects(self, target: Region) raises -> Bool:
+        ...
+
+
+@fieldwise_init
+struct Region(Copyable, GenomicRegion, Movable):
+    """Owned reference name and zero-based half-open interval."""
+
+    var name: BString
+    var bounds: Interval
+
+    def __init__(out self, name: String, start: Int, end: Int) raises:
+        self = Self(BString(name), Interval._from_offsets(start, end))
+
+    def __init__(out self, name: String, bounds: Interval):
+        self = Self(BString(name), bounds)
+
+    def interval(self) -> Interval:
+        return self.bounds
+
+    def intersects(self, target: Region) -> Bool:
+        return self.name == target.name and self.bounds.intersects(
+            target.bounds
+        )
+
+
+struct Strand(Copyable, Equatable, TrivialRegisterPassable, Writable):
+    """Strand of a feature: Plus (+), Minus (-), Unstranded (.), or Unknown (?).
+    """
+
+    var value: Int8
+
+    @inline(.always)
+    def __init__(out self, value: Int8):
+        self.value = value
+
+    comptime Plus = Self(0)
+    comptime Minus = Self(1)
+    comptime Unstranded = Self(2)  # "." — no strand concept
+    comptime Unknown = Self(3)  # "?" — strand unknown (GFF3)
+
+    @inline(.always)
+    def __eq__(self, other: Self) -> Bool:
+        return self.value == other.value
+
+    def write_to[w: Writer](self, mut writer: w):
+        match self.value:
+            case 0:
+                writer.write("+")
+            case 1:
+                writer.write("-")
+            case 2:
+                writer.write(".")
+            case _:
+                writer.write("?")
+
+
+def _coordinate(
+    data: Span[Byte, _], ctx: ParseContext
+) raises ParseError -> UInt64:
+    var value = unsigned(data, ctx)
+    if value == 0:
+        raise field_error(ctx, "Coordinates must be >= 1")
+    return value
+
+
+def _strand[
+    allow_unknown: Bool
+](data: Span[Byte, _], ctx: ParseContext) raises ParseError -> Strand:
+    if len(data) == 1:
+        if data[0] == 43:
+            return Strand.Plus
+        if data[0] == 45:
+            return Strand.Minus
+        if data[0] == 46:
+            return Strand.Unstranded
+        comptime if allow_unknown:
+            if data[0] == 63:
+                return Strand.Unknown
+    raise field_error(ctx, "Invalid strand")

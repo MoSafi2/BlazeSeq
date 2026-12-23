@@ -7,17 +7,16 @@ from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
 from blazeseq.gff.record import Gff3Record, Gff3View
 from std.collections.string import StringSpan
 
-from blazeseq.gff.record import SequenceRegion
-from blazeseq.features import Interval, Position
+from blazeseq.features import Interval, Region
 from blazeseq.features.attributes import decode
 
 
 struct Gff3LinePolicy[strict: Bool](LinePolicy, Movable):
-    var regions: List[SequenceRegion]
+    var regions: List[Region]
     var seen_version: Bool
 
     def __init__(out self):
-        self.regions = List[SequenceRegion]()
+        self.regions = List[Region]()
         self.seen_version = False
 
     def classify(
@@ -64,9 +63,9 @@ struct Gff3LinePolicy[strict: Bool](LinePolicy, Movable):
             if lo == 0 or lo > hi:
                 raise Error("Invalid GFF3 sequence-region bounds")
             self.regions.append(
-                SequenceRegion(
+                Region(
                     decode[False](parts[1].as_bytes(), ctx),
-                    Interval(Position(lo, True), Position(hi, True), True),
+                    Interval(lo - 1, hi, True),
                 )
             )
         return LineAction.METADATA
@@ -143,12 +142,12 @@ struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
                 raise err^
         return False
 
-    def sequence_regions(ref self) -> List[SequenceRegion]:
+    def sequence_regions(ref self) -> List[Region]:
         return self._rows.policy.regions.copy()
 
     def sequence_regions_ref(
         ref self,
-    ) -> ref[self._rows.policy.regions] List[SequenceRegion]:
+    ) -> ref[self._rows.policy.regions] List[Region]:
         return self._rows.policy.regions
 
     def views(mut self) -> _Gff3Views[Self.R, Self.strict, origin_of(self)]:

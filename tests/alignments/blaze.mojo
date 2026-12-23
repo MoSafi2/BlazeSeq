@@ -36,7 +36,7 @@ def emit[A: Alignment](ref row: A) raises:
         "\t",
         field(String(row.reference_name())),
         "\t",
-        row.position().or_else(-1) + 1,
+        row.start().or_else(-1) + 1,
         "\t",
         Int(row.mapping_quality().or_else(255)),
         "\t",
@@ -44,7 +44,7 @@ def emit[A: Alignment](ref row: A) raises:
         "\t",
         field(String(row.mate_reference_name())),
         "\t",
-        row.mate_position().or_else(-1) + 1,
+        row.mate_start().or_else(-1) + 1,
         "\t",
         row.template_length(),
         "\t",
@@ -197,8 +197,8 @@ def scan(var reader: BamReader, mode: String) raises:
             _ = row.qname()
             _ = row.reference_id()
             _ = row.mate_reference_id()
-            _ = row.position()
-            _ = row.mate_position()
+            _ = row.start()
+            _ = row.mate_start()
             _ = row.cigar().checked()
             _ = row.quality().checked()
             _ = row.tags()

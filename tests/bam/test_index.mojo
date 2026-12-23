@@ -317,14 +317,14 @@ def test_sparse_window_union() raises:
 
         var expected = String()
         while case .some(row) = reader.next_view():
-            var pos = row.position().or_else(-1)
+            var pos = row.start().or_else(-1)
             var end = row.overlap_end().or_else(-1)
             for region in regions:
                 if (
-                    region.name == row.reference_name()
-                    and region.start < region.end
-                    and pos < region.end
-                    and end > region.start
+                    region.name.as_string_slice() == row.reference_name()
+                    and Int(region.bounds.start()) < Int(region.bounds.end())
+                    and pos < Int(region.bounds.end())
+                    and end > Int(region.bounds.start())
                 ):
                     expected.write(row.qname(), " ")
                     break

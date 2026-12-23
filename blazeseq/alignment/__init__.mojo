@@ -1,7 +1,8 @@
 """Shared SAM and BAM records, flags and headers."""
 
 from .query import AlignmentQueryPlan
-from .index import Index, IndexBuilder, IndexFormat, Region
+from blazeseq.features import Region
+from .index import Index, IndexBuilder, IndexFormat
 from .binning import IndexMetadata
 from .modifications import (
     BaseModificationGroup,

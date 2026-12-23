@@ -146,14 +146,14 @@ def test_match_error_preserves_owner_and_stops_cursor() raises:
     assert_true(hits.read_into(saved))
     with assert_raises(contains="reference ID"):
         _ = hits.read_into(saved)
-    assert_equal(saved.position().value(), 0)
+    assert_equal(saved.start().value(), 0)
     with assert_raises(contains="earlier failure"):
         _ = hits.next_view()
 
 
-def _check_boundaries[R: _QuerySource](
-    mut reader: R, header_size: Int, second: VirtualOffset
-) raises:
+def _check_boundaries[
+    R: _QuerySource
+](mut reader: R, header_size: Int, second: VirtualOffset) raises:
     var first = reader.tell()
     var alias = VirtualOffset(0, header_size)
     with assert_raises(contains="header"):
@@ -166,7 +166,7 @@ def _check_boundaries[R: _QuerySource](
     builder.add(row, second, reader.tell())
     var idx = builder^.finish()
     var hits = reader.query(idx, "s", 0, 1)
-    assert_equal(hits.next_view().value().position().value(), 0)
+    assert_equal(hits.next_view().value().start().value(), 0)
     assert_true(not hits.next_view())
     assert_true(reader.tell() == second)
 
@@ -234,7 +234,7 @@ def test_boundary() raises:
         var before = reader.query(idx, "s", length - 2, length - 1)
         assert_true(not before.next_view())
         var q = reader.query(idx, "s", length - 1, length)
-        assert_equal(q.next_view().value().position().value(), length - 1)
+        assert_equal(q.next_view().value().start().value(), length - 1)
         assert_true(not q.next_view())
         var tail = reader.query_unmapped(idx)
         assert_true(not tail.next_view())

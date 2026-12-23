@@ -241,7 +241,7 @@ struct Pileup[R: _AlignmentReader](Movable):
             if self._pending.flags().is_unmapped():
                 continue
             var tid = self._pending.reference_id().or_else(-1)
-            var pos = self._pending.position().or_else(-1)
+            var pos = self._pending.start().or_else(-1)
             if tid < 0 or pos < 0:
                 raise Error(
                     "Pileup requires a reference dictionary and positioned"

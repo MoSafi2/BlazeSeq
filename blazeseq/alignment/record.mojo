@@ -1,5 +1,6 @@
-"""Shared alignment operations and storage. Positions are zero based."""
+"""Shared alignment operations and storage. Starts are zero based."""
 
+from blazeseq.features import Position, Interval, Region, GenomicRegion
 from blazeseq.bam.fields import _BamQuality, _BamCigar
 from blazeseq.bam.decode import _BamBounds, _check_id, _check_position
 from .projection import AlignedPair, _Blocks, _Coordinates, _Pairs, _Run, _Runs
@@ -137,7 +138,7 @@ struct AlignmentFlags(Equatable, ImplicitlyCopyable):
         return not (self.is_secondary() or self.is_supplementary())
 
 
-trait Alignment:
+trait Alignment(GenomicRegion):
     """Common operations on borrowed and owned alignments."""
 
     comptime Name[borrow: ImmOrigin]: Writable & ImplicitlyCopyable & Deinitable
@@ -261,7 +262,7 @@ trait Alignment:
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> _Runs[Self.Cigar[borrow].Iter]:
         var start = (
-            -1 if self.flags().is_unmapped() else self.position().or_else(-1)
+            -1 if self.flags().is_unmapped() else self.start().or_else(-1)
         )
         return _Runs(self.cigar().__iter__(), _Coordinates(0, start))
 
@@ -307,33 +308,86 @@ trait Alignment:
             0,
         )
 
-    def alignment_end(self) raises -> Optional[Int]:
-        """Return the zero-based exclusive end for a mapped, positioned CIGAR.
+    def start_position(self) raises -> Optional[Position]:
+        """One-based SAM POS, including placed unmapped rows."""
+        if case .some(offset) = self.start():
+            return Position(UInt64(offset) + 1, True)
+        return None
+
+    def mate_start_position(self) raises -> Optional[Position]:
+        """One-based SAM PNEXT."""
+        if case .some(offset) = self.mate_start():
+            return Position(UInt64(offset) + 1, True)
+        return None
+
+    def end_position(self) raises -> Optional[Position]:
+        if case .some(bounds) = self.interval():
+            return bounds.end_position()
+        return None
+
+    def interval(self) raises -> Optional[Interval]:
+        """Return the zero-based half-open interval for a mapped, positioned CIGAR.
 
         Returns:
-            Start plus reference span, including a possible zero span.
+            Start and exclusive end, including a possible zero span.
             Unmapped rows and rows missing POS or CIGAR return None.
         """
-        guard case .some(start) = self.position() else:
+        guard case .some(start) = self.start() else:
             return None
         if self.flags().is_unmapped():
             return None
         var cigar = self.cigar()
         if not len(cigar):
             return None
-        return start + cigar.reference_span()
+        return Interval(
+            UInt64(start), UInt64(start + cigar.reference_span()), True
+        )
 
-    def overlap_end(self) raises -> Optional[Int]:
-        """Return the exclusive end for overlap tests, using at least one base.
+    def overlap_interval(self) raises -> Optional[Interval]:
+        """Return the half-open interval for overlap tests, using at least one base.
 
         Returns:
             None without a position. Placed unmapped rows and zero-span
             rows occupy one base. Other rows use the exact alignment end.
         """
-        guard case .some(start) = self.position() else:
+        guard case .some(start) = self.start() else:
             return None
-        var span = 0 if self.flags().is_unmapped() else self.reference_span()
-        return start + max(1, span)
+        return Interval(
+            UInt64(start), UInt64(start + self._overlap_span()), True
+        )
+
+    def _overlap_span(self) raises -> Int:
+        return 1 if self.flags().is_unmapped() else max(
+            1, self.reference_span()
+        )
+
+    def alignment_end(self) raises -> Optional[Int]:
+        if case .some(bounds) = self.interval():
+            return Int(bounds.end())
+        return None
+
+    def overlap_end(self) raises -> Optional[Int]:
+        guard case .some(start) = self.start() else:
+            return None
+        return start + self._overlap_span()
+
+    def to_region(self) raises -> Optional[Region]:
+        if case .some(bounds) = self.interval():
+            var name = String(self.reference_name())
+            if name.byte_length() > 0:
+                return Region(name, bounds)
+        return None
+
+    def intersects(self, target: Region) raises -> Bool:
+        """Use indexed overlap semantics, including placed unmapped rows."""
+        if case .some(bounds) = self.overlap_interval():
+            if bounds.intersects(target.bounds):
+                var name = String(self.reference_name())
+                return (
+                    name.byte_length() > 0
+                    and name == target.name.as_string_slice()
+                )
+        return False
 
     def flags(self) -> AlignmentFlags:
         """Return the complete SAM flag mask."""
@@ -347,7 +401,7 @@ trait Alignment:
         """Return the zero-based mate dictionary index if available."""
         ...
 
-    def position(self) raises -> Optional[Int]:
+    def start(self) raises -> Optional[Int]:
         """Return the zero-based alignment start if available."""
         ...
 
@@ -355,7 +409,7 @@ trait Alignment:
         """Return MAPQ, treating 255 as unavailable."""
         ...
 
-    def mate_position(self) raises -> Optional[Int]:
+    def mate_start(self) raises -> Optional[Int]:
         """Return the zero-based mate start if available."""
         ...
 
@@ -472,11 +526,11 @@ trait _AlignmentScalars(Alignment):
         """Zero-based mate dictionary index when available."""
         return _position(self._core().mate_id)
 
-    def position(self) -> Optional[Int]:
+    def start(self) -> Optional[Int]:
         """Return the zero-based alignment start if available."""
         return _position(Int(self._core().pos))
 
-    def mate_position(self) -> Optional[Int]:
+    def mate_start(self) -> Optional[Int]:
         """Return the zero-based mate start if available."""
         return _position(Int(self._core().mate_pos))
 
@@ -511,12 +565,12 @@ trait _EncodedAlignment(Alignment):
     def mate_reference_id(self) raises -> Optional[Int]:
         return _position(self._id(True))
 
-    def position(self) raises -> Optional[Int]:
+    def start(self) raises -> Optional[Int]:
         var pos = Int(self._core().pos)
         _check_position(pos)
         return _position(pos)
 
-    def mate_position(self) raises -> Optional[Int]:
+    def mate_start(self) raises -> Optional[Int]:
         var pos = Int(self._core().mate_pos)
         _check_position(pos)
         return _position(pos)

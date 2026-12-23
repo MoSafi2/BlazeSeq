@@ -35,13 +35,11 @@ def compare(
             assert_equal(String(b.qname()), String(s.qname()))
             assert_equal(b.flags().bits, s.flags().bits)
             assert_equal(String(b.reference_name()), String(s.reference_name()))
-            assert_equal(b.position().or_else(-1), s.position().or_else(-1))
+            assert_equal(b.start().or_else(-1), s.start().or_else(-1))
             assert_equal(
                 String(b.mate_reference_name()), String(s.mate_reference_name())
             )
-            assert_equal(
-                b.mate_position().or_else(-1), s.mate_position().or_else(-1)
-            )
+            assert_equal(b.mate_start().or_else(-1), s.mate_start().or_else(-1))
             assert_equal(
                 b.mapping_quality().or_else(255),
                 s.mapping_quality().or_else(255),

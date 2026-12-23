@@ -14,7 +14,10 @@ trait _Range(_Ordered):
 
 
 @fieldwise_init
-struct _Interval(_Range):
+struct _ResolvedRegion(_Range):
+    """Signed coordinates match alignment offsets after index range validation.
+    """
+
     var id: Int
     var start: Int
     var end: Int
@@ -117,7 +120,7 @@ enum _QueryMode(Equatable, ImplicitlyCopyable):
 struct AlignmentQueryPlan(_PlanStorage):
     """Reusable selection for one indexed file. Owns no reader or index."""
 
-    var _windows: List[_Interval]
+    var _windows: List[_ResolvedRegion]
     var _chunks: List[_PlannedChunk]
     var _reference_count: Int
     var _mode: _QueryMode
@@ -154,7 +157,7 @@ struct AlignmentQueryPlan(_PlanStorage):
 @fieldwise_init
 struct _PlanView[w: ImmOrigin, c: ImmOrigin](_PlanStorage):
     # Borrow the list elements so replacing an active plan invalidates the cursor.
-    var _windows: Span[_Interval, Self.w]
+    var _windows: Span[_ResolvedRegion, Self.w]
     var _chunks: Span[_PlannedChunk, Self.c]
     var _mode: _QueryMode
 
@@ -187,7 +190,7 @@ struct _PlanView[w: ImmOrigin, c: ImmOrigin](_PlanStorage):
             case .regions:
                 pass
         var id = row.reference_id().or_else(-1)
-        var pos = row.position().or_else(-1)
+        var pos = row.start().or_else(-1)
         if id < 0 or pos < 0:
             return False
         # The disjoint windows are ordered by end as well as start.

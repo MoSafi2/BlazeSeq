@@ -26,6 +26,7 @@ def main() raises:
 
 from blazeseq.fastq.record import FastqRecord, FastqView
 from blazeseq.fastq.reader import FastqReader
+from blazeseq.features import Position, Interval, Region, GenomicRegion, Strand
 from blazeseq.features.attributes import AttributeIndex
 from blazeseq.fasta import FastaRecord, FastaView, FastaReader
 from blazeseq.fai import FaiRecord, FaiView, FaiReader
@@ -43,7 +44,6 @@ from blazeseq.bed import (
     BedRecord,
     BedView,
     BedWriter,
-    Strand,
     ItemRgb,
 )
 from blazeseq.gtf import (
@@ -106,7 +106,6 @@ from blazeseq.alignment import (
     IndexFormat,
     IndexBuilder,
     IndexMetadata,
-    Region,
     AlignmentHeader,
     AlignmentHeaderRecord,
     AlignmentHeaderField,

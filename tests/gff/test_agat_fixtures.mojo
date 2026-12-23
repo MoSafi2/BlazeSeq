@@ -412,8 +412,8 @@ def test_agat_gff_syntax_0_first_record_fields() raises:
     var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "scaffold625")
     assert_equal(rec.feature_type(), "gene")
-    assert_equal(rec.Start, 337818)
-    assert_equal(rec.End, 343277)
+    assert_equal(rec.start(), 337818)
+    assert_equal(rec.end(), 343277)
 
 
 def test_agat_gtf_issue448_first_record_fields() raises:
@@ -425,8 +425,8 @@ def test_agat_gtf_issue448_first_record_fields() raises:
     var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "chr10p")
     assert_equal(rec.feature_type(), "gene")
-    assert_equal(rec.Start, 697815)
-    assert_equal(rec.End, 769805)
+    assert_equal(rec.start(), 697815)
+    assert_equal(rec.end(), 769805)
     assert_equal(rec.Attributes.gene_id.to_string(), "AMEX60DD000004")
 
 
@@ -454,7 +454,7 @@ def test_agat_issue368_gff_empty_seqid_first_gene() raises:
     var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "")
     assert_equal(rec.feature_type(), "gene")
-    assert_equal(rec.Start, 337818)
+    assert_equal(rec.start(), 337818)
     var id_attr = rec.get_attribute("ID")
     assert_true(id_attr)
     assert_equal(id_attr.value().to_string(), "CLUHARG00000005458")

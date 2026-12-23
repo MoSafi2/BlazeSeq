@@ -172,6 +172,27 @@ behavior as reader loops. GFF3 splits lists before decoding percent escapes.
 individual list values. `attributes().to_owned()` checks the whole column and builds an
 independent `AttributeIndex` for repeated `get()` and `get_all()` calls.
 
+### Genomic coordinates
+
+`Position` counts bases from one. `Interval` stores zero-based, half-open
+boundaries. `Region` owns the reference name and an interval in `bounds`.
+For example, `Interval(Position(11), Position(20))` equals `Interval(10, 20)`.
+
+| Input for bases 11 through 20 | Native access | `interval()` |
+| --- | --- | --- |
+| BED | `chrom_start()` = 10, `chrom_end()` = 20 | [10, 20) |
+| GFF3 and GTF | `start()` = 11, `end()` = 20 | [10, 20) |
+| SAM POS 11 or BAM offset 10 with 10M | `start()` = 10, `start_position().value().get()` = 11 | [10, 20) when mapped |
+
+On BED, GFF3 and GTF views, call `to_region()` to keep a region beyond
+the next read. Owned records store it as `record.region`. A GFF3 region
+uses the decoded sequence name. Use `row.intersects(region)` to check the
+reference as well as the boundaries. A BED interval [10, 10) is empty,
+has no endpoint positions and intersects nothing. A missing thick interval
+returns `None`. GFF3 and GTF coordinates are inclusive, so 11 through 11
+covers one base. A dot denotes `Strand.Unstranded` and GFF3 permits
+`?` for `Strand.Unknown`.
+
 ### Strict profiles
 
 Use the compile-time `strict=True` option for additional local checks.

@@ -36,8 +36,8 @@ def test_gtf_parse_one_record() raises:
     assert_equal(rec.seqid(), "1")
     assert_equal(rec.source(), "Ensembl")
     assert_equal(rec.feature_type(), "gene")
-    assert_equal(rec.Start, 11869)
-    assert_equal(rec.End, 14409)
+    assert_equal(rec.start(), 11869)
+    assert_equal(rec.end(), 14409)
     assert_true(not rec.Score)
     assert_true(rec.Strand)
     assert_equal(rec.Strand.value(), GtfStrand.Plus)
@@ -58,8 +58,8 @@ def test_gtf_skip_comment_lines() raises:
     var parser = GtfReader[MemoryReader](reader^)
     var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "1")
-    assert_equal(rec.Start, 1)
-    assert_equal(rec.End, 100)
+    assert_equal(rec.start(), 1)
+    assert_equal(rec.end(), 100)
     assert_true(rec.Strand.value() == GtfStrand.Minus)
     assert_true(not parser.has_more())
 
@@ -117,8 +117,8 @@ def test_gff3_parse_one_record() raises:
     assert_equal(rec.seqid(), "chr1")
     assert_equal(rec.source(), "source")
     assert_equal(rec.feature_type(), "gene")
-    assert_equal(rec.Start, 1000)
-    assert_equal(rec.End, 2000)
+    assert_equal(rec.start(), 1000)
+    assert_equal(rec.end(), 2000)
     var id_attr = rec.get_attribute("ID")
     assert_true(id_attr)
     assert_equal(id_attr.value().to_string(), "gene1")
@@ -237,14 +237,14 @@ def test_percent_decode() raises:
 
 
 def test_gff_interval() raises:
-    """Gff3Record interval() returns 1-based closed [start, end]."""
+    """Gff3Record interval() converts closed coordinates to half-open boundaries."""
     var data = "chr1\t.\tgene\t10\t20\t.\t+\t.\tID=g1;\n"
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
     var rec = parser.next_record().value().copy()
     var iv = rec.interval()
-    assert_equal(iv.start().get(), 10)
-    assert_equal(iv.end().get(), 20)
+    assert_equal(iv.start(), 9)
+    assert_equal(iv.end(), 20)
     assert_equal(iv.length(), 11)
 
 
@@ -254,8 +254,7 @@ def test_gff_interval() raises:
 
 
 def test_gff3_checked_parse_error() raises:
-    """A checked read with a bad field count raises, not silently stops.
-    """
+    """A checked read with a bad field count raises, not silently stops."""
     var data = (  # 8 fields, not 9
         "##gff-version 3\nchr1\tsource\tgene\t1\t100\t.\t+\t.\n"
     )
@@ -266,8 +265,7 @@ def test_gff3_checked_parse_error() raises:
 
 
 def test_gtf_checked_parse_error() raises:
-    """A checked GTF read with a bad field count raises, not silently stops.
-    """
+    """A checked GTF read with a bad field count raises, not silently stops."""
     var data = "chr1\tsource\tgene\t1\t100\t.\t+\n"  # 7 fields, not 9
     var reader = MemoryReader(data)
     var parser = GtfReader[MemoryReader](reader^)
@@ -325,7 +323,7 @@ def test_gff3_accepts_start_one() raises:
     var reader = MemoryReader(data)
     var parser = Gff3Reader[MemoryReader](reader^)
     var rec = parser.next_record().value().copy()
-    assert_equal(rec.Start, 1)
+    assert_equal(rec.start(), 1)
 
 
 def test_gtf_rejects_start_zero() raises:
@@ -573,7 +571,7 @@ def test_gff3_sequence_region_seqid_decoded() raises:
     _ = parser.next_record()
     var regions = parser.sequence_regions()
     assert_equal(len(regions), 1)
-    assert_equal(regions[0].seqid.to_string(), "chr1/patch")
+    assert_equal(regions[0].name.to_string(), "chr1/patch")
 
 
 # ---------------------------------------------------------------------------
@@ -659,7 +657,9 @@ def main() raises:
 
 
 def test_checked_annotation_records() raises:
-    var gtf = '1\tsource\texon\t1\t12\t.\t+\t.\tgene_id "g"; transcript_id "t"\n'
+    var gtf = (
+        '1\tsource\texon\t1\t12\t.\t+\t.\tgene_id "g"; transcript_id "t"\n'
+    )
     var gff = "1\tsource\tgene\t1\t12\t.\t-\t.\tID=g\n"
     var a = GtfReader[MemoryReader](MemoryReader(gtf))
     var b = Gff3Reader[MemoryReader](MemoryReader(gff))

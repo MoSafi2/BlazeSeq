@@ -1,5 +1,6 @@
 """BAI and CSI construction, loading and planning for BGZF alignments."""
 
+from blazeseq.features import Interval, Region
 from std.pathlib import Path
 from blazeseq.io import BgzfReader, FileReader, VirtualOffset, read_into_span
 from blazeseq.alignment.fields import _le32
@@ -13,7 +14,7 @@ from blazeseq.alignment.binning import (
 )
 from blazeseq.alignment.query import (
     AlignmentQueryPlan,
-    _Interval,
+    _ResolvedRegion,
     _QueryMode,
     _Chunk,
     _PlannedChunk,
@@ -31,18 +32,6 @@ enum IndexFormat(Equatable, TrivialRegisterPassable):
     """Require BAI with its fixed 2^29-base coordinate limit."""
     case csi
     """Build CSI with a 14-bit minimum shift and depth set by the dictionary."""
-
-
-@fieldwise_init
-struct Region(Copyable, Movable):
-    """A zero-based half-open interval on a named reference."""
-
-    var name: String
-    """Reference dictionary name."""
-    var start: Int
-    """Inclusive start."""
-    var end: Int
-    """Exclusive end."""
 
 
 @fieldwise_init
@@ -271,25 +260,29 @@ struct Index(Movable, Sized):
         self, header: AlignmentHeader, region: Region
     ) raises -> AlignmentQueryPlan:
         """Resolve a single region without retaining the header or index."""
-        return self._plan_one(header, region.name, region.start, region.end)
+        return self._plan_one(
+            header, region.name.as_string_slice(), region.bounds
+        )
 
     @staticmethod
-    def _resolve(
-        header: AlignmentHeader, name: StringSpan, start: Int, end: Int
-    ) raises -> _Interval:
-        var id = header.reference_id(name).or_else(-1)
-        if id < 0 or start < 0 or end < start:
+    def _resolve(header: AlignmentHeader, name: StringSpan) raises -> Int:
+        guard case .some(id) = header.reference_id(name) else:
             raise Error("Unknown reference or invalid alignment interval")
-        return _Interval(id, start, end)
+        return id
+
+    def _window(self, id: Int, bounds: Interval) raises -> _ResolvedRegion:
+        if bounds.end() > UInt64(1 << (self._shift + 3 * self._depth)):
+            raise Error("Interval outside alignment index coordinate range")
+        return _ResolvedRegion(id, Int(bounds.start()), Int(bounds.end()))
 
     def _plan_one(
-        self, header: AlignmentHeader, name: StringSpan, start: Int, end: Int
+        self, header: AlignmentHeader, name: StringSpan, bounds: Interval
     ) raises -> AlignmentQueryPlan:
         self._check(header)
-        var window = Self._resolve(header, name, start, end)
-        var windows = List[_Interval]()
-        if start < end:
-            windows.append(window)
+        var id = Self._resolve(header, name)
+        var windows = List[_ResolvedRegion]()
+        if not bounds.is_empty():
+            windows.append(self._window(id, bounds))
         return self._plan(header._sam, windows^)
 
     def plan(
@@ -297,26 +290,24 @@ struct Index(Movable, Sized):
     ) raises -> AlignmentQueryPlan:
         """Plan the union of half-open intervals in file order."""
         self._check(header)
-        var windows = List[_Interval]()
+        var windows = List[_ResolvedRegion](capacity=len(regions))
+        var id = -1
         for i in range(len(regions)):
             ref region = regions[i]
-            var window = Self._resolve(
-                header, region.name, region.start, region.end
-            )
-            if window.start < window.end:
-                windows.append(window)
+            if i == 0 or region.name != regions[i - 1].name:
+                id = Self._resolve(header, region.name.as_string_slice())
+            if not region.bounds.is_empty():
+                windows.append(self._window(id, region.bounds))
         _merge(windows)
         return self._plan(header._sam, windows^)
 
     def _plan(
-        self, sam: Bool, var windows: List[_Interval]
+        self, sam: Bool, var windows: List[_ResolvedRegion]
     ) raises -> AlignmentQueryPlan:
         var chunks = List[_PlannedChunk]()
         var leaf_base = ((1 << (3 * self._depth)) - 1) // 7
         for i in range(len(windows)):
             var w = windows[i]
-            if w.end > 1 << (self._shift + 3 * self._depth):
-                raise Error("Interval outside alignment index coordinate range")
             var left = w.start >> self._shift
             var right = (w.end - 1) >> self._shift
             # Identical leaf spans have identical bins and file bounds.
@@ -363,7 +354,7 @@ struct Index(Movable, Sized):
         )
         var mode: _QueryMode = .unmapped if include_placed else .unplaced
         return AlignmentQueryPlan(
-            List[_Interval](), chunks^, len(self), mode, self._sam
+            List[_ResolvedRegion](), chunks^, len(self), mode, self._sam
         )
 
 
@@ -508,7 +499,7 @@ struct IndexBuilder(Movable):
             raise Error("Invalid alignment index reference ID")
         self._add_interval(
             id,
-            row.position().or_else(-1),
+            row.start().or_else(-1),
             row.overlap_end().or_else(-1),
             row.flags().is_unmapped(),
             start,

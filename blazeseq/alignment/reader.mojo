@@ -47,6 +47,7 @@ trait _AlignmentReader(Deinitable, Movable):
     ]:
         ...
 
+    @inline(.always)
     def next_view[
         borrow: MutOrigin
     ](ref[borrow] self) raises ParseError -> Optional[Self._Row[borrow, False]]:

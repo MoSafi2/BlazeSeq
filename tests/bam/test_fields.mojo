@@ -101,7 +101,7 @@ def test_default_record() raises:
     assert_equal(String(record.qname()), "")
     assert_equal(String(record.reference_name()), "")
     assert_equal(String(record.mate_reference_name()), "")
-    assert_true(not record.position() and not record.mate_position())
+    assert_true(not record.start() and not record.mate_start())
     assert_true(not record.reference_id() and not record.mate_reference_id())
     assert_true(not record.mapping_quality())
     assert_true(not record.alignment_end() and not record.overlap_end())

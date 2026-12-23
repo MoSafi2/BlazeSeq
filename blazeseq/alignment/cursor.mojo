@@ -2,7 +2,8 @@
 
 from blazeseq.errors import ParseError
 from blazeseq.io import VirtualOffset
-from .index import Index, Region
+from .index import Index
+from blazeseq.features import Region, Interval
 from .query import AlignmentQueryPlan, _PlanStorage
 from .reader import _AlignmentReader, _IndexSource
 
@@ -32,14 +33,17 @@ trait _QuerySource(_IndexSource):
         end: Int,
     ) raises -> _Query[Self, o]:
         """Select overlaps with one zero-based, half-open interval."""
-        var plan = index._plan_one(self.header(), name, start, end)
+        var plan = index._plan_one(
+            self.header(), name, Interval._from_offsets(start, end)
+        )
         return _Query(Pointer(to=self), plan^, 0, 0, False, False)
 
     def query[
         o: MutOrigin
     ](ref[o] self, index: Index, region: Region) raises -> _Query[Self, o]:
         """Build a private plan and traverse its matching records."""
-        return self.query(index, region.name, region.start, region.end)
+        var plan = index.plan(self.header(), region)
+        return _Query(Pointer(to=self), plan^, 0, 0, False, False)
 
     def query_many[
         o: MutOrigin
@@ -97,6 +101,7 @@ struct _Query[
         Self.o, decoded
     ]
 
+    @inline(.always)
     def _next_view[
         decoded: Bool, borrow: MutOrigin
     ](ref[borrow] self) raises ParseError -> Optional[

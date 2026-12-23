@@ -51,7 +51,7 @@ TYPES = dict(
 CHECKS = {
     "short": 'len(sample)==152 and String(sample.id())=="r0"',
     "long": 'len(sample)==81920 and String(sample.id())=="r0"',
-    "bed3": 'sample.chrom()=="c0" and sample.ChromStart==0',
+    "bed3": 'sample.chrom()=="c0" and sample.chrom_start()==0',
     "bed12": "sample.BlockSizes.value()[1]==30 and sample.BlockStarts.value()[1]==70",
     "bed6plus": 'sample.OtherFields.value()[3].to_string()=="d"',
     "fai": "sample.offset()==1234 and sample.line_width()==81",
@@ -74,11 +74,11 @@ def runner(name, mode, old, compressed, verify_fields=False):
     reader = f"{typ}Reader[{prefix}{source}]({src})"
     owned = mode in ("records", "reuse", "fields", "retain")
     value = {
-        "Bed": "Int(row.ChromEnd)" if owned else "Int(row.chrom_end())",
+        "Bed": "Int(row.ChromEnd)" if old and owned else "Int(row.chrom_end())",
         "Fasta": "len(row)",
         "Fai": "Int(row.length())",
         "Delimited": "len(row)",
-    }.get(typ, "Int(row.End)" if owned else "Int(row.end())")
+    }.get(typ, "Int(row.End)" if old and owned else "Int(row.end())")
     if old:
         value = value.replace("row.chrom_end()", "row.chrom_end").replace(
             "row.end()", "row.end"

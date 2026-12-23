@@ -80,13 +80,13 @@ def test_bam_field_independence_and_rollback() raises:
                 _ = row.reference_id()
         elif offset == 4:
             with assert_raises(contains="position"):
-                _ = row.position()
+                _ = row.start()
         elif offset == 20:
             with assert_raises(contains="reference ID"):
                 _ = row.mate_reference_id()
         elif offset == 24:
             with assert_raises(contains="position"):
-                _ = row.mate_position()
+                _ = row.mate_start()
         elif offset == 32 or offset == 33:
             with assert_raises(contains="BAM"):
                 _ = row.qname()
@@ -122,7 +122,7 @@ def test_bam_field_independence_and_rollback() raises:
                 _ = saved.mate_reference_name()
         elif offset == 24:
             with assert_raises(contains="position"):
-                _ = saved.mate_position()
+                _ = saved.mate_start()
         elif offset == 32 or offset == 33:
             with assert_raises(contains="BAM"):
                 _ = saved.qname()
