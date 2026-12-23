@@ -142,7 +142,9 @@ def _subtype[d: DType]() -> Byte:
 
 
 @fieldwise_init
-struct AlignmentArray[d: DType, o: ImmOrigin](ImplicitlyCopyable, Sized):
+struct AlignmentArray[d: DType, o: ImmOrigin](
+    ImplicitlyCopyable, Iterator, Sized
+):
     """Borrow a B array. BAM indexing is constant time. Iterate SAM once for linear traversal.
 
     Parameters:
@@ -170,13 +172,20 @@ struct AlignmentArray[d: DType, o: ImmOrigin](ImplicitlyCopyable, Sized):
         """
         return self._data
 
-    def __iter__(self) -> _ArrayIter[Self.d, Self.o]:
-        """Decode one value per step without materializing the array.
+    comptime Element = Scalar[Self.d]
 
-        Returns:
-            A forward iterator over typed scalar values.
-        """
-        return _ArrayIter[Self.d, Self.o](self, 0)
+    def __iter__(self) -> Self:
+        """Iterate a copy, leaving the original borrowed array intact."""
+        return self
+
+    def __next__(mut self) raises StopIteration -> Self.Element:
+        if not self._count:
+            raise StopIteration()
+        var offset = 0
+        var value = self._read(offset)
+        self._data = self._data[offset:]
+        self._count -= 1
+        return value
 
     def _append_to(self, mut dst: List[Scalar[Self.d]]):
         if not self._count:
@@ -244,18 +253,6 @@ struct AlignmentArray[d: DType, o: ImmOrigin](ImplicitlyCopyable, Sized):
         return self._read(offset)
 
 
-@fieldwise_init
-struct _ArrayIter[d: DType, o: ImmOrigin](Iterator):
-    comptime Element = Scalar[Self.d]
-    var array: AlignmentArray[Self.d, Self.o]
-    var offset: Int
-
-    def __next__(mut self) raises StopIteration -> Self.Element:
-        if self.offset >= len(self.array._data):
-            raise StopIteration()
-        return self.array._read(self.offset)
-
-
 trait TagValue(Deinitable, ImplicitlyCopyable):
     """Common scalar and text access on native and decoded tags."""
 
@@ -305,7 +302,7 @@ trait TagCollection(Deinitable, ImplicitlyCopyable):
     comptime Iter = Self
 
     def __iter__(self) -> Self:
-        ...
+        return self
 
     def __next__(mut self) raises StopIteration -> Self.Element:
         ...
@@ -514,14 +511,6 @@ struct AlignmentTags[o: ImmOrigin](Iterator, TagCollection):
     def __init__(out self, *, _checked: Span[Byte, Self.o], packed: Bool):
         self._data = _checked
         self._packed = packed
-
-    def __iter__(self) -> Self:
-        """Visit every stored tag, including a physical BAM CG tag.
-
-        Returns:
-            An iterator over fields in record order.
-        """
-        return self
 
     def get(self, name: StringSpan) raises -> Optional[AlignmentTag[Self.o]]:
         """Look up a valid two-byte name, returning None if absent.

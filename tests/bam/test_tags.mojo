@@ -27,6 +27,13 @@ def check_pair[
         assert_equal(Int(v), lo if n == 0 else hi)
         n += 1
     assert_equal(n, 2)
+    # Advancing a copy leaves the original iterable and indexable.
+    var cursor = values.__iter__()
+    assert_equal(Int(cursor.__next__()), lo)
+    assert_equal(len(cursor), 1)
+    assert_equal(Int(cursor[0]), hi)
+    assert_equal(len(values), 2)
+    assert_equal(Int(values[0]), lo)
 
 
 def check_all(tags: AlignmentTags) raises:

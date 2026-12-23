@@ -250,10 +250,6 @@ struct DecodedTags[o: ImmOrigin](Iterator, Sized, TagCollection):
         """Count logical fields."""
         return self._end - self._start
 
-    def __iter__(self) -> Self:
-        """Visit tags in input order."""
-        return self
-
     def get(self, name: StringSpan) raises -> Optional[DecodedTag[Self.o]]:
         """Look up a case-sensitive two-character tag."""
         var first, second = _tag_key(name)

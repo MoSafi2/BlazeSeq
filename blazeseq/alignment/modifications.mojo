@@ -275,13 +275,11 @@ struct _MMParser[o: ImmOrigin](Movable):
                 skip -= 1
         return positions^
 
-    def next_group[
+    def _group[
         S: AlignmentBases
     ](
         mut self, sequence: S, reverse: Bool
-    ) raises ModificationError -> Optional[BaseModificationGroup]:
-        if self.offset == len(self.data):
-            return None
+    ) raises ModificationError -> BaseModificationGroup:
         var base = self._base()
         var strand = ModificationStrand.plus
         if self._take(45):
@@ -347,8 +345,8 @@ def _parse_modifications[
 ) raises ModificationError -> List[BaseModificationGroup]:
     var parser = _MMParser(data, 0, 0)
     var groups = List[BaseModificationGroup]()
-    while case .some(var group) = parser.next_group(sequence, reverse):
-        groups.append(group^)
+    while parser.offset < len(data):
+        groups.append(parser._group(sequence, reverse))
     return groups^
 
 
@@ -382,7 +380,7 @@ def parse_base_modifications[
     var bases = AlignmentSequence[o, SAM](
         sequence, 0 if missing else len(sequence)
     )
-    return parse_base_modifications(mm, bases, reverse=reverse)
+    return _parse_modifications(mm.as_bytes(), bases, reverse)
 
 
 def parse_base_modifications(
