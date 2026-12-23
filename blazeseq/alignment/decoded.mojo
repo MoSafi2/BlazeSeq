@@ -1,6 +1,6 @@
 """Reusable, independently owned logical alignment fields."""
 
-from .record import _AlignmentScalars, _Core, AlignmentView, _Slice, _Layout
+from .record import _DecodedScalars, _Core, AlignmentView, _Slice, _Layout
 from .fields import (
     AlignmentSequence,
     AlignmentQuality,
@@ -132,7 +132,7 @@ struct DecodedCigar[o: ImmOrigin](
             writer.write(op)
 
 
-struct DecodedAlignment(Movable, _AlignmentScalars):
+struct DecodedAlignment(Movable, _DecodedScalars):
     """Own decoded fields, reusing storage across successful reads.
 
     A new owner represents an unmapped read with missing fields. Borrowed
@@ -404,9 +404,7 @@ struct _DecodedPool(Movable):
 
 
 @fieldwise_init
-struct DecodedAlignmentView[o: ImmOrigin](
-    ImplicitlyCopyable, _AlignmentScalars
-):
+struct DecodedAlignmentView[o: ImmOrigin](ImplicitlyCopyable, _DecodedScalars):
     """Read-only decoded alignment borrowing a batch field pool."""
 
     var _pool: Pointer[_DecodedPool, Self.o]

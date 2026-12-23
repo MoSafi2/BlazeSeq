@@ -494,12 +494,6 @@ def _position(value: Int) -> Optional[Int]:
     return value
 
 
-def _mapq(value: Byte) -> Optional[Byte]:
-    if value == 255:
-        return None
-    return value
-
-
 trait _AlignmentScalars(Alignment):
     def _core(self) -> _Core:
         ...
@@ -508,6 +502,19 @@ trait _AlignmentScalars(Alignment):
         """Return the complete SAM flag mask."""
         return self._core().flags
 
+    def mapping_quality(self) -> Optional[Byte]:
+        """Return MAPQ, treating 255 as unavailable."""
+        var value = self._core().mapq
+        if value == 255:
+            return None
+        return value
+
+    def template_length(self) -> Int:
+        """Return the signed template length."""
+        return Int(self._core().tlen)
+
+
+trait _DecodedScalars(_AlignmentScalars):
     def reference_id(self) -> Optional[Int]:
         """Zero-based dictionary index, absent for * or headerless SAM."""
         return _position(self._core().ref_id)
@@ -524,30 +531,18 @@ trait _AlignmentScalars(Alignment):
         """Return the zero-based mate start if available."""
         return _position(Int(self._core().mate_pos))
 
-    def mapping_quality(self) -> Optional[Byte]:
-        """Return MAPQ, treating 255 as unavailable."""
-        return _mapq(self._core().mapq)
 
-    def template_length(self) -> Int:
-        """Return the signed template length."""
-        return Int(self._core().tlen)
-
-
-trait _EncodedAlignment(Alignment):
+trait _EncodedAlignment(_AlignmentScalars):
     """Encoded rows check each fallible field on access."""
-
-    def _core(self) -> _Core:
-        ...
 
     def _id(self, mate: Bool) raises -> Int:
         ...
 
+    comptime _is_bam: Bool
+
     def is_bam(self) -> Bool:
         """Return whether the backing record uses BAM encoding."""
-        ...
-
-    def flags(self) -> AlignmentFlags:
-        return self._core().flags
+        return Self._is_bam
 
     def reference_id(self) raises -> Optional[Int]:
         return _position(self._id(False))
@@ -564,12 +559,6 @@ trait _EncodedAlignment(Alignment):
         var pos = Int(self._core().mate_pos)
         _check_position(pos)
         return _position(pos)
-
-    def mapping_quality(self) -> Optional[Byte]:
-        return _mapq(self._core().mapq)
-
-    def template_length(self) -> Int:
-        return Int(self._core().tlen)
 
 
 @fieldwise_init
@@ -664,8 +653,7 @@ struct AlignmentView[
         else:
             return self._layout.mate if mate else self._layout.reference
 
-    def is_bam(self) -> Bool:
-        return Self.encoding != SAM
+    comptime _is_bam = Self.encoding != SAM
 
     @inline(.always)
     def _checked_layout(self) raises -> _Layout:
@@ -770,12 +758,6 @@ struct AlignmentView[
         else:
             return self._data[self._layout.tags_start :]
 
-    def _own[e: Int](self) -> AlignmentRecord[e]:
-        comptime assert e == Self.encoding
-        return AlignmentRecord[e](
-            rebind[AlignmentView[Self.o, Self.h, e, Self.retained]](self)
-        )
-
     def _store[e: Int](self, mut record: AlignmentRecord[e]):
         # A reader and its borrowed row have the same encoding.
         rebind[AlignmentRecord[Self.encoding]](record).replace(self)
@@ -788,9 +770,12 @@ struct AlignmentView[
             self._data, self._references, self._layout
         )
 
-    def to_record(self) -> AlignmentRecord[Self.encoding]:
+    def to_record[e: Int = Self.encoding](self) -> AlignmentRecord[e]:
         """Copy this row and referenced names into an independent owner."""
-        return AlignmentRecord(self)
+        comptime assert e == Self.encoding
+        return AlignmentRecord(
+            rebind[AlignmentView[Self.o, Self.h, e, Self.retained]](self)
+        )
 
 
 struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
@@ -916,8 +901,7 @@ struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
     def _id(self, mate: Bool) raises -> Int:
         return self.view()._id(mate)
 
-    def is_bam(self) -> Bool:
-        return Self.encoding == BAM
+    comptime _is_bam = Self.encoding == BAM
 
     def sequence_length(self) -> Int:
         return self.view().sequence_length()

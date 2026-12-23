@@ -81,7 +81,7 @@ trait _AlignmentReader(Deinitable, Movable):
     ) raises ParseError -> Optional[AlignmentRecord[Self.encoding]]:
         """Read an independent encoded owner, returning None at clean EOF."""
         if case .some(row) = self.next_view():
-            return row._own[Self.encoding]()
+            return row.to_record[Self.encoding]()
         return None
 
     def next_decoded(mut self) raises ParseError -> Optional[DecodedAlignment]:
@@ -133,7 +133,7 @@ struct _OwnedRecords[R: _AlignmentReader, o: MutOrigin, decoded: Bool](
 
 
 trait _ReaderRow(Alignment, Deinitable, ImplicitlyCopyable):
-    def _own[e: Int](self) -> AlignmentRecord[e]:
+    def to_record[e: Int](self) -> AlignmentRecord[e]:
         ...
 
     def _store[e: Int](self, mut record: AlignmentRecord[e]):
