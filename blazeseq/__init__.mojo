@@ -1,10 +1,11 @@
 """Read and write sequencing records with BlazeSeq.
 
-Read FASTQ, FASTA, FAI, BED, GFF3 and GTF. Use a FASTQ view for the
-current record, an owned record to keep its fields or a columnar batch
-for reuse and GPU transfer. Checked FASTQ reads return None at EOF
-and raise ParseError on failure. Single-reader iterators report errors
-and stop.
+Read FASTQ, FASTA, FAI, BED, GFF3, GTF and delimited rows.
+Use next_view() for borrowed fields and next_record() for owned records.
+Both return None at clean EOF and raise ParseError on read failure.
+Tabular views parse fields lazily. Call validate() for complete checks.
+Explicit views() and records() loops report errors to stderr and stop.
+Only FASTQ supports batches and GPU transfer.
 
 Write plain or gzip output with a scoped writer. Consume each view
 before advancing the reader.
@@ -22,7 +23,8 @@ def main() raises:
 
 from blazeseq.fastq.record import FastqRecord, FastqView
 from blazeseq.fastq.reader import FastqReader
-from blazeseq.fasta import FastaRecord, FastaReader
+from blazeseq.features.attributes import AttributeIndex
+from blazeseq.fasta import FastaRecord, FastaView, FastaReader
 from blazeseq.fai import FaiRecord, FaiView, FaiReader
 from blazeseq.fastq.record_batch import (
     FastqBatch,
@@ -75,6 +77,7 @@ from blazeseq.io import (
     GzipEncoder,
     open_writer,
     DelimitedRecord,
+    DelimitedView,
     DelimitedReader,
 )
 from blazeseq.fastq.paired import PairedFastqReader, PairError

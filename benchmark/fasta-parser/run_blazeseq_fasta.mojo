@@ -24,7 +24,7 @@ def main() raises:
     var parser = FastaReader[FileReader](FileReader(Path(file_path)))
     var total_reads: Int = 0
     var total_base_pairs: Int = 0
-    for record in parser:
+    while case .some(record) = parser.next_record():
         total_reads += 1
         total_base_pairs += len(record)
 

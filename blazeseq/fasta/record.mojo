@@ -80,18 +80,10 @@ struct FastaRecord(
 
     @inline(.always)
     def definition(self) -> Definition:
-        var id_str = self._id.as_string_slice()
-        var parts = id_str.split(" ")
-        var id = parts[0].strip()
-        var id_ascii = BString(id)
-        if len(parts) > 1:
-            var description = BString()
-            for part in parts[1:]:
-                description.extend(part.as_bytes())
-            description = BString(_strip_spaces(description.as_span()))
-            return Definition(Id=id_ascii^, Description=description^)
+        return _definition(self._id.as_span())
 
-        return Definition(Id=id_ascii^, Description=None)
+    def __init__(out self):
+        self = Self(BString(), BString())
 
     @inline(.always)
     def byte_len(self) -> Int:
@@ -142,3 +134,49 @@ struct FastaRecord(
         var string = String()
         self.write_to(string)
         return string
+
+
+from blazeseq.utils import is_posix_space
+
+
+def _definition(raw: Span[Byte, _]) -> Definition:
+    var i = 0
+    while i < len(raw) and not is_posix_space(raw[i]):
+        i += 1
+    var description = _strip_spaces(raw[i:])
+    if len(description):
+        return Definition(BString(raw[:i]), BString(description))
+    return Definition(BString(raw[:i]), None)
+
+
+@fieldwise_init
+struct FastaView[O: ImmOrigin](Copyable, Movable, Sized):
+    """Contiguous reader-owned sequence and complete definition line."""
+
+    var header: StringSpan[origin=Self.O]
+    var bases: StringSpan[origin=Self.O]
+
+    def id(self) -> StringSpan[origin=Self.O]:
+        return self.header
+
+    def definition(self) -> Definition:
+        return _definition(self.header.as_bytes())
+
+    def sequence(self) -> StringSpan[origin=Self.O]:
+        return self.bases
+
+    def __len__(self) -> Int:
+        return self.bases.byte_length()
+
+    def validate(self):
+        """FASTA checks run during scanning, including the streaming path."""
+        pass
+
+    def to_record(self) -> FastaRecord:
+        return FastaRecord(BString(self.header), BString(self.bases))
+
+    def replace(self, mut record: FastaRecord):
+        record._id.clear()
+        record._sequence.clear()
+        record._id.extend(self.header.as_bytes())
+        record._sequence.extend(self.bases.as_bytes())

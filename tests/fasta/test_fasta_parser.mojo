@@ -73,7 +73,7 @@ def test_single_record_single_line() raises:
     var data = ">id1\nACGT\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(
         String(rec.id()),
         "id1",
@@ -92,7 +92,7 @@ def test_single_record_multiline() raises:
     var data = ">id1\nACG\nTTA\nGG\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(
         String(rec.sequence()),
         "ACGTTAGG",
@@ -107,11 +107,11 @@ def test_multiple_records_back_to_back() raises:
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
 
-    var rec1 = parser.next_record()
+    var rec1 = parser.next_record().value().copy()
     assert_equal(String(rec1.id()), "id1")
     assert_equal(String(rec1.sequence()), "ACGT")
 
-    var rec2 = parser.next_record()
+    var rec2 = parser.next_record().value().copy()
     assert_equal(String(rec2.id()), "id2")
     assert_equal(String(rec2.sequence()), "TTAA")
     _ = rec2
@@ -123,7 +123,7 @@ def test_record_end_at_eof_without_newline() raises:
     var data = ">id1\nACGT"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(
         String(rec.sequence()),
         "ACGT",
@@ -215,7 +215,7 @@ def test_records_iterator() raises:
     var parser = FastaReader[MemoryReader](reader^)
     var ids = List[String]()
     var seqs = List[String]()
-    for rec in parser:
+    for rec in parser.records():
         ids.append(String(rec.id()))
         seqs.append(String(rec.sequence()))
     assert_equal(len(ids), 2)
@@ -238,7 +238,7 @@ def test_iterator_ten_records() raises:
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
     var count = 0
-    for rec in parser:
+    for rec in parser.records():
         assert_equal(
             String(rec.sequence()),
             "ACGT",
@@ -257,7 +257,7 @@ def test_next_record_loop_ten_records() raises:
     var parser = FastaReader[MemoryReader](reader^)
     var count = 0
     while parser.has_more():
-        var rec = parser.next_record()
+        var rec = parser.next_record().value().copy()
         assert_equal(
             String(rec.sequence()),
             "ACGT",
@@ -267,22 +267,14 @@ def test_next_record_loop_ten_records() raises:
     assert_equal(count, 10, "next_record loop should yield exactly 10 records")
 
 
-def test_next_record_exhausted_raises_eof() raises:
-    """`next_record()` raises EOFError once all records have been consumed."""
+def test_next_record_exhausted_returns_none() raises:
+    """`next_record()` returns None once all records have been consumed."""
     var data = ">id1\nACGT\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
     _ = parser.next_record()
-    var raised = False
-    try:
-        _ = parser.next_record()
-    except e:
-        raised = True
-        assert_true(
-            String(e).startswith(EOF),
-            "Expected EOFError, got: " + String(e),
-        )
-    assert_true(raised, "Expected EOFError after all records consumed")
+    assert_true(not parser.next_record())
+    assert_true(not parser.next_record())
 
 
 def test_has_more_semantics() raises:
@@ -332,7 +324,7 @@ def test_iterator_five_records_ids_and_sequences() raises:
     expected_seqs.append("TTTT")
     expected_seqs.append("ACGT")
     var index = 0
-    for rec in parser:
+    for rec in parser.records():
         assert_equal(
             String(rec.id()),
             expected_ids[index],
@@ -359,7 +351,7 @@ def test_record_broken_across_chunks() raises:
     var data = ">id1\nACGTACGT\n"
     var reader = ChunkedMemoryReader(_bytes(data), chunk_size=4)
     var parser = FastaReader[ChunkedMemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(
         String(rec.id()),
         "id1",
@@ -378,7 +370,7 @@ def test_header_broken_across_chunks() raises:
     var data = ">long_identifier_name\nACGT\n"
     var reader = ChunkedMemoryReader(_bytes(data), chunk_size=5)
     var parser = FastaReader[ChunkedMemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(
         String(rec.id()),
         "long_identifier_name",
@@ -399,7 +391,7 @@ def test_sequence_larger_than_chunk_size() raises:
     var data = ">id1\n" + seq + "\n"
     var reader = ChunkedMemoryReader(_bytes(data), chunk_size=7)
     var parser = FastaReader[ChunkedMemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(
         String(rec.sequence()),
         seq,
@@ -423,7 +415,7 @@ def test_large_multiline_sequence_with_chunks() raises:
     )
     var reader = ChunkedMemoryReader(_bytes(data), chunk_size=8)
     var parser = FastaReader[ChunkedMemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(
         String(rec.sequence()),
         expected_seq,
@@ -439,7 +431,7 @@ def test_multiple_records_broken_across_chunks() raises:
     var parser = FastaReader[ChunkedMemoryReader](reader^)
     var ids = List[String]()
     var seqs = List[String]()
-    for rec in parser:
+    for rec in parser.records():
         ids.append(String(rec.id()))
         seqs.append(String(rec.sequence()))
     assert_equal(len(ids), 3, "Should have read exactly 3 records")
@@ -458,7 +450,7 @@ def test_chunk_boundary_on_newline() raises:
     var data = ">ab\nACGT\n"
     var reader = ChunkedMemoryReader(_bytes(data), chunk_size=4)
     var parser = FastaReader[ChunkedMemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(String(rec.id()), "ab")
     assert_equal(String(rec.sequence()), "ACGT")
     _ = rec
@@ -471,7 +463,7 @@ def test_chunk_boundary_splits_sequence_line() raises:
     var data = ">id\nACGT\n"
     var reader = ChunkedMemoryReader(_bytes(data), chunk_size=3)
     var parser = FastaReader[ChunkedMemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(String(rec.id()), "id")
     assert_equal(String(rec.sequence()), "ACGT")
     _ = rec
@@ -487,7 +479,7 @@ def test_record_larger_than_many_chunks() raises:
     # chunk_size=9: data is ~210 bytes, requires ~24 chunk fills.
     var reader = ChunkedMemoryReader(_bytes(data), chunk_size=9)
     var parser = FastaReader[ChunkedMemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(
         String(rec.id()),
         "longseq",
@@ -510,7 +502,7 @@ def test_format_valid_leading_blank_lines() raises:
     var data = "\n\n\n>id1\nACGT\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(String(rec.id()), "id1")
     assert_equal(String(rec.sequence()), "ACGT")
     _ = rec
@@ -521,8 +513,8 @@ def test_format_valid_blank_lines_between_records() raises:
     var data = ">id1\nACGT\n\n\n>id2\nTTAA\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec1 = parser.next_record()
-    var rec2 = parser.next_record()
+    var rec1 = parser.next_record().value().copy()
+    var rec2 = parser.next_record().value().copy()
     assert_equal(String(rec1.id()), "id1")
     assert_equal(String(rec1.sequence()), "ACGT")
     assert_equal(String(rec2.id()), "id2")
@@ -537,7 +529,7 @@ def test_format_valid_crlf_line_endings() raises:
     var data = ">id1\r\nACGT\r\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(String(rec.id()), "id1")
     assert_equal(String(rec.sequence()), "ACGT")
     _ = rec
@@ -548,8 +540,8 @@ def test_format_valid_crlf_multiple_records() raises:
     var data = ">id1\r\nACGT\r\n>id2\r\nTTAA\r\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec1 = parser.next_record()
-    var rec2 = parser.next_record()
+    var rec1 = parser.next_record().value().copy()
+    var rec2 = parser.next_record().value().copy()
     assert_equal(String(rec1.sequence()), "ACGT")
     assert_equal(String(rec2.sequence()), "TTAA")
     _ = rec1
@@ -561,7 +553,7 @@ def test_format_valid_id_leading_spaces_trimmed() raises:
     var data = ">  spaced_id\nACGT\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(
         String(rec.id()),
         "spaced_id",
@@ -575,7 +567,7 @@ def test_format_valid_id_trailing_spaces_trimmed() raises:
     var data = ">seq_id   \nACGT\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(
         String(rec.id()),
         "seq_id",
@@ -589,7 +581,7 @@ def test_format_valid_id_tabs_trimmed() raises:
     var data = ">\ttab_id\t\nACGT\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(
         String(rec.id()),
         "tab_id",
@@ -603,7 +595,7 @@ def test_format_valid_empty_id() raises:
     var data = ">\nACGT\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(String(rec.id()), "")
     assert_equal(String(rec.sequence()), "ACGT")
     _ = rec
@@ -614,7 +606,7 @@ def test_format_valid_single_char_sequence() raises:
     var data = ">id1\nA\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(String(rec.sequence()), "A")
     assert_equal(len(rec), 1)
     _ = rec
@@ -625,7 +617,7 @@ def test_format_valid_lowercase_sequence() raises:
     var data = ">id1\nacgt\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(String(rec.sequence()), "acgt")
     _ = rec
 
@@ -635,7 +627,7 @@ def test_format_valid_mixed_case_sequence() raises:
     var data = ">id1\nAcGtAcGt\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(String(rec.sequence()), "AcGtAcGt")
     _ = rec
 
@@ -645,7 +637,7 @@ def test_format_valid_many_single_base_lines() raises:
     var data = ">id1\nA\nC\nG\nT\nA\nC\nG\nT\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(
         String(rec.sequence()),
         "ACGTACGT",
@@ -660,7 +652,7 @@ def test_format_valid_no_trailing_newline_multiline() raises:
     var data = ">id1\nACG\nTTA"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(
         String(rec.sequence()),
         "ACGTTA",
@@ -736,37 +728,21 @@ def test_format_invalid_empty_sequence_before_next_header() raises:
 
 
 def test_format_invalid_empty_file() raises:
-    """An empty file raises EOFError on the first next_record() call."""
+    """An empty file returns None on the first next_record() call."""
     var data = ""
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var raised = False
-    try:
-        _ = parser.next_record()
-    except e:
-        raised = True
-        assert_true(
-            String(e).startswith(EOF),
-            "Expected EOFError for empty file, got: " + String(e),
-        )
-    assert_true(raised, "Expected EOFError for empty file")
+    assert_true(not parser.next_record())
+    assert_true(not parser.next_record())
 
 
 def test_format_invalid_whitespace_only_file() raises:
-    """A file containing only whitespace/blank lines raises EOFError."""
+    """A file containing only whitespace/blank lines returns None."""
     var data = "\n\n   \n\t\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var raised = False
-    try:
-        _ = parser.next_record()
-    except e:
-        raised = True
-        assert_true(
-            String(e).startswith(EOF),
-            "Expected EOFError for whitespace-only file, got: " + String(e),
-        )
-    assert_true(raised, "Expected EOFError for whitespace-only file")
+    assert_true(not parser.next_record())
+    assert_true(not parser.next_record())
 
 
 def test_format_invalid_sequence_only_no_header() raises:
@@ -819,7 +795,7 @@ def test_record_byte_len() raises:
     var data = ">abc\nACGT\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     # ">abc\nACGT\n" → 1 + 3 + 1 + 4 + 1 = 10
     assert_equal(
         rec.byte_len(), 10, "byte_len should be 10 for '>abc\\nACGT\\n'"
@@ -832,7 +808,7 @@ def test_record_sequence_len() raises:
     var data = ">id1\nACGT\nACGT\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(len(rec), 8, "len(rec) should be sequence length = 8")
     _ = rec
 
@@ -842,7 +818,7 @@ def test_record_write_format() raises:
     var data = ">id1\nACGT\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(
         String(rec),
         ">id1\nACGT\n",
@@ -878,7 +854,7 @@ def test_record_byte_len_multiline_normalised() raises:
     var data = ">id\nAC\nGT\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     # After normalisation: ">id\nACGT\n" → 1 + 2 + 1 + 4 + 1 = 9
     assert_equal(rec.byte_len(), 9)
     _ = rec
@@ -890,7 +866,7 @@ def test_record_accessors_consistent() raises:
     var data = ">myid\nGATTACA\n"
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     var id_str = String(rec.id())
     var seq_str = String(rec.sequence())
     assert_equal(id_str, "myid")
@@ -925,7 +901,7 @@ def _roundtrip_records(data: String) raises -> _RoundtripResult:
     var reader = MemoryReader(_bytes(data))
     var parser = FastaReader[MemoryReader](reader^)
     var original = List[FastaRecord]()
-    for rec in parser:
+    for rec in parser.records():
         original.append(rec.copy())
 
     var out = String()
@@ -935,7 +911,7 @@ def _roundtrip_records(data: String) raises -> _RoundtripResult:
     var reader2 = MemoryReader(_bytes(out))
     var parser2 = FastaReader[MemoryReader](reader2^)
     var roundtrip = List[FastaRecord]()
-    for rec in parser2:
+    for rec in parser2.records():
         roundtrip.append(rec.copy())
     return _RoundtripResult(original^, roundtrip^)
 

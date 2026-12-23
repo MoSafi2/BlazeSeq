@@ -3,8 +3,7 @@
 BED uses 0-based, half-open coordinates [chromStart, chromEnd).
 Standard BED fields: chrom, chromStart, chromEnd (required), then optional
 name, score, strand, thickStart, thickEnd, itemRgb, blockCount, blockSizes, blockStarts.
-Extra columns beyond field 12 (or beyond field 9 for BED10/11) are stored in
-OtherFields / _other_fields_spans as opaque byte sequences.
+Columns beyond the selected standard width are preserved as opaque extras.
 """
 
 from std.collections import List
@@ -101,212 +100,268 @@ def interval_try_from_start_end(
 # ---------------------------------------------------------------------------
 
 
-struct BedView[O: Origin](Movable):
-    """Zero-copy view over one BED data line in the parser's buffer.
+from blazeseq.io.fields import unsigned, field_error
+from blazeseq.io.delimited import DelimitedView
+from blazeseq.errors import ParseError, ParseContext
 
-    Lifetime: Valid only until the next parser read. Do not store;
-    call `.to_record()` when the record must outlive the current iteration.
 
-    Coordinates are 0-based, half-open [chrom_start, chrom_end).
+def _list(
+    span: Span[Byte, _], ctx: ParseContext
+) raises ParseError -> List[UInt64]:
+    var out = List[UInt64]()
+    var start = 0
+    for i in range(len(span)):
+        if span[i] == 44:
+            out.append(unsigned(span[start:i], ctx))
+            start = i + 1
+    if start < len(span):
+        out.append(unsigned(span[start:], ctx))
+    return out^
 
-    strand: None means the field is absent (BED5 or fewer).
-            Optional(Strand.Unknown) means the field was '.'.
-    score:  UInt16 in [0, 1000] per BED spec.
-    _other_fields_spans: Extra columns beyond the standard 12 (or beyond 9
-                         for BED10/11), stored as raw byte spans.
-    """
 
-    var _chrom: Span[UInt8, Self.O]
-    var chrom_start: UInt64
-    var chrom_end: UInt64
-    var _name: Optional[Span[UInt8, Self.O]]
-    var score: Optional[UInt16]
-    var strand: Optional[Strand]
-    var thick_start: Optional[UInt64]
-    var thick_end: Optional[UInt64]
-    var _item_rgb: Optional[ItemRgb]
-    var block_count: Optional[Int]
-    var _block_sizes_span: Optional[Span[UInt8, Self.O]]
-    var _block_starts_span: Optional[Span[UInt8, Self.O]]
-    var _other_fields_spans: Optional[List[Span[UInt8, Self.O]]]
-    var num_fields: Int
+@fieldwise_init
+struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
+    """The first N fields are standard. All remaining fields are opaque."""
 
-    def __init__(
-        out self,
-        _chrom: Span[UInt8, Self.O],
-        chrom_start: UInt64,
-        chrom_end: UInt64,
-        _name: Optional[Span[UInt8, Self.O]],
-        score: Optional[UInt16],
-        strand: Optional[Strand],
-        thick_start: Optional[UInt64],
-        thick_end: Optional[UInt64],
-        _item_rgb: Optional[ItemRgb],
-        block_count: Optional[Int],
-        _block_sizes_span: Optional[Span[UInt8, Self.O]],
-        _block_starts_span: Optional[Span[UInt8, Self.O]],
-        var _other_fields_spans: Optional[List[Span[UInt8, Self.O]]],
-        num_fields: Int,
-    ):
-        self._chrom = _chrom
-        self.chrom_start = chrom_start
-        self.chrom_end = chrom_end
-        self._name = _name
-        self.score = score
-        self.strand = strand
-        self.thick_start = thick_start
-        self.thick_end = thick_end
-        self._item_rgb = _item_rgb
-        self.block_count = block_count
-        self._block_sizes_span = _block_sizes_span
-        self._block_starts_span = _block_starts_span
-        self._other_fields_spans = _other_fields_spans^
-        self.num_fields = num_fields
+    var row: DelimitedView[Self.O, 32]
+    var strict: Bool
 
-    @inline(.always)
-    def chrom(self) -> StringSpan[origin=Self.O]:
-        return StringSpan[origin=Self.O](unsafe_from_utf8=self._chrom)
+    def num_fields(self) -> Int:
+        return len(self.row)
 
-    def start_position(self) -> Position:
-        """1-based start of the feature (aligned with noodles_core; BED chromStart → start+1).
-        """
-        return Position(self.chrom_start + 1, True)
+    def chrom(self) raises ParseError -> StringSpan[origin=Self.O]:
+        var raw = self.row.get_span(0)
+        if not len(raw):
+            raise field_error(self.row.ctx, "Missing BED chromosome")
+        if self.strict:
+            for b in raw:
+                if b <= 32 or b > 126:
+                    raise field_error(self.row.ctx, "Invalid BED chromosome")
+        return StringSpan[origin=Self.O](unsafe_from_utf8=raw)
 
-    def end_position(self) -> Optional[Position]:
-        """1-based end position (chromEnd). None for zero-length BED records (chromEnd == 0).
-        """
-        if self.chrom_end == 0:
-            return None
-        return Optional(Position(self.chrom_end, True))
-
-    def interval(self) -> Optional[Interval]:
-        """Feature extent as 1-based closed [chromStart+1, chromEnd].
-        Returns None for zero-length BED records (chromEnd == 0).
-        BED 0-based half-open [s, e) → 1-based closed [s+1, e].
-        """
-        if self.chrom_end == 0:
-            return None
-        return Optional(
-            Interval(
-                Position(self.chrom_start + 1, True),
-                Position(self.chrom_end, True),
-                True,
-            )
+    def chrom_start(self) raises ParseError -> UInt64:
+        return unsigned[18446744073709551614](
+            self.row.get_span(1), self.row.ctx
         )
 
-    def thick_interval(self) -> Optional[Interval]:
-        """Thick (coding) extent if fields 7–8 present; else None (1-based closed).
-        """
-        if not self.thick_start or not self.thick_end:
-            return None
-        var opt = interval_try_from_start_end(
-            self.thick_start.value() + 1, self.thick_end.value()
-        )
-        if not opt:
-            return None
-        return Optional(opt.value())
+    def chrom_end(self) raises ParseError -> UInt64:
+        return unsigned(self.row.get_span(2), self.row.ctx)
 
-    @inline(.always)
     def name(self) -> Optional[StringSpan[origin=Self.O]]:
-        if not self._name:
-            return None
-        return StringSpan[origin=Self.O](unsafe_from_utf8=self._name.value())
-
-    @inline(.always)
-    def item_rgb(self) -> Optional[ItemRgb]:
-        if not self._item_rgb:
-            return None
-        return Optional(self._item_rgb.value().copy())
-
-    def other_fields(ref self) -> Optional[List[StringSpan[origin=Self.O]]]:
-        """Return extra columns beyond the standard BED fields, if any."""
-        if not self._other_fields_spans:
-            return None
-        var out = List[StringSpan[origin=Self.O]]()
-        var spans = self._other_fields_spans.value().copy()
-        for i in range(len(spans)):
-            out.append(StringSpan[origin=Self.O](unsafe_from_utf8=spans[i]))
-        return Optional(out^)
-
-    def to_record(self) raises -> BedRecord:
-        """Materialize an owned BedRecord. Call when the record must outlive the view.
-        """
-        var block_sizes: Optional[List[UInt64]] = None
-        var block_starts: Optional[List[UInt64]] = None
-        if (
-            self._block_sizes_span
-            and self._block_starts_span
-            and self.block_count
-        ):
-            var bc = self.block_count.value()
-            var sizes = _parse_comma_sep_int64_list(
-                self._block_sizes_span.value()
+        comptime if Self.N >= 4:
+            return StringSpan[origin=Self.O](
+                unsafe_from_utf8=self.row.get_span(3)
             )
-            var starts = _parse_comma_sep_int64_list(
-                self._block_starts_span.value()
+        else:
+            return None
+
+    def score(self) raises ParseError -> Optional[UInt16]:
+        comptime if Self.N >= 5:
+            var value = unsigned(self.row.get_span(4), self.row.ctx)
+            if value > 1000:
+                raise field_error(self.row.ctx, "BED score exceeds 1000")
+            return UInt16(value)
+        else:
+            return None
+
+    def strand(self) raises ParseError -> Optional[Strand]:
+        comptime if Self.N >= 6:
+            var data = self.row.get_span(5)
+            if len(data) == 1:
+                if data[0] == 43:
+                    return Strand.Plus
+                if data[0] == 45:
+                    return Strand.Minus
+                if data[0] == 46:
+                    return Strand.Unknown
+            raise field_error(self.row.ctx, "Invalid BED strand")
+        else:
+            return None
+
+    def thick_start(self) raises ParseError -> Optional[UInt64]:
+        comptime if Self.N >= 7:
+            return unsigned(self.row.get_span(6), self.row.ctx)
+        else:
+            return None
+
+    def thick_end(self) raises ParseError -> Optional[UInt64]:
+        comptime if Self.N >= 8:
+            return unsigned(self.row.get_span(7), self.row.ctx)
+        else:
+            return None
+
+    def item_rgb(self) raises ParseError -> Optional[ItemRgb]:
+        comptime if Self.N >= 9:
+            var rgb = self.row.get_span(8)
+            if len(rgb) == 1 and rgb[0] == 48:
+                return ItemRgb(0, 0, 0)
+            var parts = _list(rgb, self.row.ctx)
+            if (
+                len(parts) != 3
+                or rgb[len(rgb) - 1] == 44
+                or parts[0] > 255
+                or parts[1] > 255
+                or parts[2] > 255
+            ):
+                raise field_error(self.row.ctx, "Invalid BED RGB")
+            return ItemRgb(UInt8(parts[0]), UInt8(parts[1]), UInt8(parts[2]))
+        else:
+            return None
+
+    def block_count(self) raises ParseError -> Optional[Int]:
+        comptime if Self.N == 12:
+            var count = Int(
+                unsigned[9223372036854775807](
+                    self.row.get_span(9), self.row.ctx
+                )
             )
-            if len(sizes) != bc or len(starts) != bc:
-                raise Error("BED: blockSizes/blockStarts length != blockCount")
-            if starts[0] != 0:
-                raise Error(
-                    "BED: blockStarts[0] must be 0 (first block at chromStart)"
+            if count == 0:
+                raise field_error(self.row.ctx, "Invalid BED block count")
+            return count
+        else:
+            return None
+
+    def blocks(
+        self,
+    ) raises ParseError -> Tuple[List[UInt64], List[UInt64]] where Self.N == 12:
+        var n = self.block_count().value()
+        var sizes = _list(self.row.get_span(10), self.row.ctx)
+        var starts = _list(self.row.get_span(11), self.row.ctx)
+        if len(sizes) != n or len(starts) != n or starts[0] != 0:
+            raise field_error(
+                self.row.ctx, "Invalid BED block lengths or first start"
+            )
+        var (lo, hi) = self._bounds()
+        var width = hi - lo
+        var prev: UInt64 = 0
+        for i in range(n):
+            if starts[i] < prev:
+                raise field_error(
+                    self.row.ctx,
+                    "BED blocks must be sorted and non-overlapping",
                 )
             if (
-                self.chrom_start + starts[bc - 1] + sizes[bc - 1]
-                != self.chrom_end
+                starts[i] > width
+                or sizes[i] > width - starts[i]
+                or sizes[i] == 0
             ):
-                raise Error("BED: last block must end at chromEnd")
-            # Validate blocks are sorted and non-overlapping
-            for i in range(bc - 1):
-                if starts[i] + sizes[i] > starts[i + 1]:
-                    raise Error(
-                        "BED: blocks must be non-overlapping and sorted"
-                    )
-            block_sizes = sizes^
-            block_starts = starts^
-        var name_opt: Optional[BString] = None
-        if self._name:
-            name_opt = BString(self._name.value())
-        # Copy extra fields from spans to owned BStrings
-        var other_fields_opt: Optional[List[BString]] = None
-        if self._other_fields_spans:
-            var spans = self._other_fields_spans.value().copy()
-            var fields = List[BString]()
-            for i in range(len(spans)):
-                fields.append(BString(spans[i]))
-            other_fields_opt = fields^
-        return BedRecord(
-            Chrom=BString(self._chrom),
-            ChromStart=self.chrom_start,
-            ChromEnd=self.chrom_end,
-            Name=name_opt^ if name_opt else None,
-            Score=self.score,
-            Strand=self.strand,
-            ThickStart=self.thick_start,
-            ThickEnd=self.thick_end,
-            ItemRgb=self._item_rgb,
-            BlockSizes=block_sizes^ if block_sizes else None,
-            BlockStarts=block_starts^ if block_starts else None,
-            OtherFields=other_fields_opt^ if other_fields_opt else None,
-            NumFields=self.num_fields,
-        )
+                raise field_error(self.row.ctx, "Invalid BED block extent")
+            prev = starts[i] + sizes[i]
+        if prev != width:
+            raise field_error(self.row.ctx, "BED blocks must end at chromEnd")
+        return (sizes^, starts^)
 
+    def extra(self, i: Int) -> Optional[Span[Byte, Self.O]]:
+        if i < 0 or i >= len(self.row) - Self.N:
+            return None
+        return self.row.get(Self.N + i)
 
-def _parse_comma_sep_int64_list(span: Span[UInt8, _]) raises -> List[UInt64]:
-    """Parse comma-separated list of integers (e.g. blockSizes, blockStarts)."""
-    var out = List[UInt64]()
-    var start: Int = 0
-    var n = len(span)
-    while start < n:
-        var end = start
-        while end < n and span[end] != UInt8(ord(",")):
-            end += 1
-        var part = span[start:end]
-        if len(part) > 0:
-            var s = StringSpan(unsafe_from_utf8=part)
-            out.append(UInt64(atol(s)))
-        start = end + 1
-    return out^
+    def _bounds(self) raises ParseError -> Tuple[UInt64, UInt64]:
+        var lo = self.chrom_start()
+        var hi = self.chrom_end()
+        if lo > hi:
+            raise field_error(self.row.ctx, "BED chromStart exceeds chromEnd")
+        return lo, hi
+
+    def start_position(self) raises ParseError -> Position:
+        return Position(self.chrom_start() + 1, True)
+
+    def end_position(self) raises ParseError -> Optional[Position]:
+        var (lo, hi) = self._bounds()
+        if lo == hi:
+            return None
+        return Position(hi, True)
+
+    def interval(self) raises ParseError -> Optional[Interval]:
+        var (lo, hi) = self._bounds()
+        return interval_try_from_start_end(lo + 1, hi)
+
+    def thick_interval(self) raises ParseError -> Optional[Interval]:
+        var (lo, hi) = self._bounds()
+        self._check_thick(lo, hi)
+        var start = self.thick_start()
+        var end = self.thick_end()
+        if not start or not end or start.value() >= end.value():
+            return None
+        return interval_try_from_start_end(start.value() + 1, end.value())
+
+    def validate(self) raises ParseError:
+        _ = self.chrom()
+        var (lo, hi) = self._bounds()
+        _ = self.score()
+        _ = self.strand()
+        _ = self.item_rgb()
+        self._check_thick(lo, hi)
+        comptime if Self.N == 12:
+            _ = self.blocks()
+
+    def _check_thick(self, lo: UInt64, hi: UInt64) raises ParseError:
+        if case .some(start) = self.thick_start():
+            var end = self.thick_end().or_else(hi)
+            if start < lo or start > end or end > hi:
+                raise field_error(self.row.ctx, "Invalid BED thick interval")
+
+    def replace(self, mut record: BedRecord) raises ParseError:
+        _ = self.chrom()
+        var (lo, hi) = self._bounds()
+        var score = self.score()
+        var strand = self.strand()
+        var rgb = self.item_rgb()
+        self._check_thick(lo, hi)
+        var thick_start = self.thick_start()
+        var thick_end = self.thick_end()
+        comptime if Self.N == 12:
+            var (sizes, starts) = self.blocks()
+            record.BlockSizes = sizes^
+            record.BlockStarts = starts^
+        else:
+            record.BlockSizes = None
+            record.BlockStarts = None
+        record.Chrom.clear()
+        record.Chrom.extend(self.row.get_span(0))
+        record.ChromStart = lo
+        record.ChromEnd = hi
+        record.Score = score
+        record.Strand = strand
+        record.ThickStart = thick_start
+        record.ThickEnd = thick_end
+        record.ItemRgb = rgb
+        record.NumFields = len(self.row)
+        comptime if Self.N >= 4:
+            record.Name = BString(self.row.get_span(3))
+        else:
+            record.Name = None
+        if len(self.row) > Self.N:
+            var extras = List[BString](capacity=len(self.row) - Self.N)
+            for i in range(Self.N, len(self.row)):
+                extras.append(BString(self.row.get_span(i)))
+            record.OtherFields = extras^
+        else:
+            record.OtherFields = None
+
+    def to_record(self) raises ParseError -> BedRecord:
+        comptime if Self.N == 3:
+            if len(self.row) == 3:
+                _ = self.chrom()
+                var (lo, hi) = self._bounds()
+                return BedRecord(
+                    BString(self.row.get_span(0)),
+                    lo,
+                    hi,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    3,
+                )
+        var record = BedRecord()
+        self.replace(record)
+        return record^
 
 
 def _comma_sep_u64_list(values: List[UInt64]) -> String:
@@ -329,8 +384,7 @@ struct BedRecord(Copyable, Movable, Writable):
     """Single BED feature (owned). Coordinates are 0-based, half-open.
 
     score: UInt16 in [0, 1000] per BED spec.
-    OtherFields: extra columns beyond the standard BED12 fields (or beyond
-                 field 9 for BED10/11), stored as owned strings.
+    OtherFields: extra columns beyond the selected standard width, stored as owned strings.
     """
 
     var Chrom: BString
@@ -347,6 +401,28 @@ struct BedRecord(Copyable, Movable, Writable):
     var OtherFields: Optional[List[BString]]
     var NumFields: Int
 
+    def __init__(out self):
+        self = Self(
+            BString(),
+            0,
+            0,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            0,
+        )
+
+    def standard_fields(self) -> Int:
+        if self.OtherFields:
+            return self.NumFields - len(self.OtherFields.value())
+        return self.NumFields
+
     @inline(.always)
     def chrom(ref[_] self) -> String:
         return self.Chrom.to_string()
@@ -357,18 +433,18 @@ struct BedRecord(Copyable, Movable, Writable):
         return Position(self.ChromStart + 1, True)
 
     def end_position(self) -> Optional[Position]:
-        """1-based end position (ChromEnd). None for zero-length BED records (ChromEnd == 0).
+        """1-based end position (ChromEnd). None for zero-length BED records (ChromEnd == ChromStart).
         """
-        if self.ChromEnd == 0:
+        if self.ChromEnd == self.ChromStart:
             return None
         return Optional(Position(self.ChromEnd, True))
 
     def interval(self) -> Optional[Interval]:
         """Feature extent as 1-based closed [ChromStart+1, ChromEnd].
-        Returns None for zero-length BED records (ChromEnd == 0).
+        Returns None for zero-length BED records (ChromEnd == ChromStart).
         BED 0-based half-open [s, e) → 1-based closed [s+1, e].
         """
-        if self.ChromEnd == 0:
+        if self.ChromEnd == self.ChromStart:
             return None
         return Optional(
             Interval(
@@ -381,7 +457,11 @@ struct BedRecord(Copyable, Movable, Writable):
     def thick_interval(ref self) -> Optional[Interval]:
         """Thick (coding) extent if fields 7–8 present; else None (1-based closed).
         """
-        if not self.ThickStart or not self.ThickEnd:
+        if (
+            not self.ThickStart
+            or not self.ThickEnd
+            or self.ThickStart.value() >= self.ThickEnd.value()
+        ):
             return None
         var opt = interval_try_from_start_end(
             self.ThickStart.value() + 1, self.ThickEnd.value()
@@ -446,21 +526,21 @@ struct BedRecord(Copyable, Movable, Writable):
         writer.write_string(StringSpan(s))
 
     def _write_name_field[w: Writer](ref self, mut writer: w):
-        if self.NumFields < 4:
+        if self.standard_fields() < 4:
             return
         var name_str = self.Name.value().to_string() if self.Name else "."
         var s = "\t" + name_str
         writer.write_string(StringSpan(s))
 
     def _write_score_field[w: Writer](ref self, mut writer: w):
-        if self.NumFields < 5:
+        if self.standard_fields() < 5:
             return
         var score_str = String(self.Score.value()) if self.Score else "0"
         var s = "\t" + score_str
         writer.write_string(StringSpan(s))
 
     def _write_strand_field[w: Writer](ref self, mut writer: w):
-        if self.NumFields < 6:
+        if self.standard_fields() < 6:
             return
         if self.Strand and self.Strand.value() == Strand.Plus:
             writer.write_string("\t+")
@@ -470,13 +550,13 @@ struct BedRecord(Copyable, Movable, Writable):
             writer.write_string("\t.")
 
     def _write_thick_fields[w: Writer](ref self, mut writer: w):
-        if self.NumFields >= 7:
+        if self.standard_fields() >= 7:
             var thick_start_str = String(
                 self.ThickStart.value()
             ) if self.ThickStart else String(self.ChromStart)
             var s = "\t" + thick_start_str
             writer.write_string(StringSpan(s))
-        if self.NumFields >= 8:
+        if self.standard_fields() >= 8:
             var thick_end_str = String(
                 self.ThickEnd.value()
             ) if self.ThickEnd else String(self.ChromEnd)
@@ -484,7 +564,7 @@ struct BedRecord(Copyable, Movable, Writable):
             writer.write_string(StringSpan(s))
 
     def _write_item_rgb_field[w: Writer](ref self, mut writer: w):
-        if self.NumFields < 9:
+        if self.standard_fields() < 9:
             return
         if self.ItemRgb:
             var rgb = self.ItemRgb.value().copy()
@@ -496,7 +576,11 @@ struct BedRecord(Copyable, Movable, Writable):
             writer.write_string("\t0")
 
     def _write_block_fields[w: Writer](ref self, mut writer: w):
-        if self.NumFields < 12 or not self.BlockSizes or not self.BlockStarts:
+        if (
+            self.standard_fields() < 12
+            or not self.BlockSizes
+            or not self.BlockStarts
+        ):
             return
         var sizes = self.BlockSizes.value().copy()
         var starts = self.BlockStarts.value().copy()

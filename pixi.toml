@@ -37,6 +37,7 @@ max = ">=26.8"
 
 [tasks]
 check-borrows = "python scripts/check_borrows.py"
+check-readers = "python scripts/check_readers.py"
 check-writer = "python scripts/check_writer.py"
 check-gpu = "bash -c 'set -euo pipefail; mojo build --Werror -I . --target-accelerator=nvidia:sm_89 examples/nw_gpu/main.mojo -o /tmp/blazeseq-nw-sm89; for file in examples/device_batches.mojo tests/gpu/test_*.mojo; do mojo build --Werror -I . --target-accelerator=nvidia:sm_89 \"$file\" -o /tmp/blazeseq-$(basename \"$file\" .mojo)-sm89; done'"
 test-gpu = "bash -c 'set -euo pipefail; for file in tests/gpu/test_*.mojo; do mojo run --Werror -I . -D ASSERT=all \"$file\"; done'"

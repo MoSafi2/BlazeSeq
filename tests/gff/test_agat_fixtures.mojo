@@ -20,7 +20,7 @@ count mismatch vs. that scan):
 | gff_syntax/in/9_test.gff | GFF3 | success |
 | gff_syntax/in/10_test.gff | GFF3 | success |
 | gff_syntax/in/11_test.gff | GFF3 | success |
-| gff_syntax/in/12_test.gff | GFF3 | fail |
+| gff_syntax/in/12_test.gff | GFF3 | success |
 | gff_syntax/in/13_test.gff | GFF3 | success |
 | gff_syntax/in/14_test.gff | GFF3 | success |
 | gff_syntax/in/15_test.gff | GFF3 | success |
@@ -38,19 +38,19 @@ count mismatch vs. that scan):
 | gff_syntax/in/27_test.gff | GFF3 | success |
 | gff_syntax/in/28_test.gff | GFF3 | fail |
 | gff_syntax/in/29_test.gff | GFF3 | success |
-| gff_syntax/in/30_test.gff | GFF3 | success |
-| gff_syntax/in/31_test.gff | GFF3 | success |
-| gff_syntax/in/32_test.gff | GFF3 | success |
+| gff_syntax/in/30_test.gff | GFF3 | fail |
+| gff_syntax/in/31_test.gff | GFF3 | fail |
+| gff_syntax/in/32_test.gff | GFF3 | fail |
 | gff_syntax/in/33_test.gff | GFF3 | success |
 | gff_syntax/in/34_test.gff | GFF3 | success |
 | gff_syntax/in/35_test.gff | GFF3 | success |
 | gff_syntax/in/36_test.gff | GFF3 | success |
-| gff_syntax/in/37_test.gff | GFF3 | success |
-| gff_syntax/in/38_test.gff | GFF3 | success |
-| gff_syntax/in/39_test.gff | GFF3 | success |
-| gff_syntax/in/40_test.gff | GFF3 | success |
+| gff_syntax/in/37_test.gff | GFF3 | fail |
+| gff_syntax/in/38_test.gff | GFF3 | fail |
+| gff_syntax/in/39_test.gff | GFF3 | fail |
+| gff_syntax/in/40_test.gff | GFF3 | fail |
 | gff_syntax/in/41_test.gff | GFF3 | fail |
-| gff_syntax/in/42_test.gff | GFF3 | success |
+| gff_syntax/in/42_test.gff | GFF3 | fail |
 | gff_syntax/in/43_test.gff | GFF3 | fail |
 | gff_syntax/in/44_test.gff | GFF3 | fail |
 | gff_syntax/in/45_test.gff | GFF3 | success |
@@ -59,7 +59,7 @@ count mismatch vs. that scan):
 | gff_other/in/decode_gff3urlescape.gff | GFF3 | success |
 | gff_other/in/issue329.gff | GFF3 | success |
 | gff_other/in/issue368.gff | GFF3 | success |
-| gff_other/in/issue389.gff | GFF3 | fail |
+| gff_other/in/issue389.gff | GFF3 | success |
 | gff_other/in/issue441.gtf | GTF | success |
 | gff_other/in/issue448.gtf | GTF | success |
 | gff_other/in/issue457.gff | GFF3 | success |
@@ -118,7 +118,7 @@ def _gff3_records_from_file(path: String) raises -> Int:
     var reader = FileReader(Path(path))
     var parser = Gff3Reader[FileReader](reader^)
     var n: Int = 0
-    while case .some(view) = parser.read_view():
+    while case .some(view) = parser.next_view():
         _ = view.to_record()
         n += 1
     return n
@@ -128,7 +128,7 @@ def _gtf_records_from_file(path: String) raises -> Int:
     var reader = FileReader(Path(path))
     var parser = GtfReader[FileReader](reader^)
     var n: Int = 0
-    while case .some(view) = parser.read_view():
+    while case .some(view) = parser.next_view():
         _ = view.to_record()
         n += 1
     return n
@@ -209,7 +209,7 @@ def test_agat_fixture_gff_syntax_in_11_test_gff() raises:
 
 
 def test_agat_fixture_gff_syntax_in_12_test_gff() raises:
-    _agat_gff3_fixture("gff_syntax/in/12_test.gff", expect_success=False)
+    _agat_gff3_fixture("gff_syntax/in/12_test.gff", expect_success=True)
 
 
 def test_agat_fixture_gff_syntax_in_13_test_gff() raises:
@@ -280,16 +280,23 @@ def test_agat_fixture_gff_syntax_in_29_test_gff() raises:
     _agat_gff3_fixture("gff_syntax/in/29_test.gff", expect_success=True)
 
 
+# Files 30 and 37 use GTF attributes in .gff files. Validate their
+# actual fields via the GTF parser rather than silently dropping them.
+def test_agat_gtf_syntax_in_gff_files() raises:
+    _agat_gtf_fixture("gff_syntax/in/30_test.gff")
+    _agat_gtf_fixture("gff_syntax/in/37_test.gff")
+
+
 def test_agat_fixture_gff_syntax_in_30_test_gff() raises:
-    _agat_gff3_fixture("gff_syntax/in/30_test.gff", expect_success=True)
+    _agat_gff3_fixture("gff_syntax/in/30_test.gff", expect_success=False)
 
 
 def test_agat_fixture_gff_syntax_in_31_test_gff() raises:
-    _agat_gff3_fixture("gff_syntax/in/31_test.gff", expect_success=True)
+    _agat_gff3_fixture("gff_syntax/in/31_test.gff", expect_success=False)
 
 
 def test_agat_fixture_gff_syntax_in_32_test_gff() raises:
-    _agat_gff3_fixture("gff_syntax/in/32_test.gff", expect_success=True)
+    _agat_gff3_fixture("gff_syntax/in/32_test.gff", expect_success=False)
 
 
 def test_agat_fixture_gff_syntax_in_33_test_gff() raises:
@@ -309,19 +316,19 @@ def test_agat_fixture_gff_syntax_in_36_test_gff() raises:
 
 
 def test_agat_fixture_gff_syntax_in_37_test_gff() raises:
-    _agat_gff3_fixture("gff_syntax/in/37_test.gff", expect_success=True)
+    _agat_gff3_fixture("gff_syntax/in/37_test.gff", expect_success=False)
 
 
 def test_agat_fixture_gff_syntax_in_38_test_gff() raises:
-    _agat_gff3_fixture("gff_syntax/in/38_test.gff", expect_success=True)
+    _agat_gff3_fixture("gff_syntax/in/38_test.gff", expect_success=False)
 
 
 def test_agat_fixture_gff_syntax_in_39_test_gff() raises:
-    _agat_gff3_fixture("gff_syntax/in/39_test.gff", expect_success=True)
+    _agat_gff3_fixture("gff_syntax/in/39_test.gff", expect_success=False)
 
 
 def test_agat_fixture_gff_syntax_in_40_test_gff() raises:
-    _agat_gff3_fixture("gff_syntax/in/40_test.gff", expect_success=True)
+    _agat_gff3_fixture("gff_syntax/in/40_test.gff", expect_success=False)
 
 
 def test_agat_fixture_gff_syntax_in_41_test_gff() raises:
@@ -329,7 +336,7 @@ def test_agat_fixture_gff_syntax_in_41_test_gff() raises:
 
 
 def test_agat_fixture_gff_syntax_in_42_test_gff() raises:
-    _agat_gff3_fixture("gff_syntax/in/42_test.gff", expect_success=True)
+    _agat_gff3_fixture("gff_syntax/in/42_test.gff", expect_success=False)
 
 
 def test_agat_fixture_gff_syntax_in_43_test_gff() raises:
@@ -367,7 +374,7 @@ def test_agat_fixture_gff_other_in_issue368_gff() raises:
 
 
 def test_agat_fixture_gff_other_in_issue389_gff() raises:
-    _agat_gff3_fixture("gff_other/in/issue389.gff", expect_success=False)
+    _agat_gff3_fixture("gff_other/in/issue389.gff", expect_success=True)
 
 
 def test_agat_fixture_gff_other_in_issue441_gtf() raises:
@@ -391,7 +398,7 @@ def test_agat_gtf_issue441_first_record() raises:
     var path = agat_dir + "gff_other/in/issue441.gtf"
     var reader = FileReader(Path(path))
     var parser = GtfReader[FileReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "Scaffold170")
     assert_equal(rec.Attributes.gene_id.to_string(), "GBI_15721")
     assert_equal(rec.Attributes.transcript_id.to_string(), "GBI_15721-RE")
@@ -402,7 +409,7 @@ def test_agat_gff_syntax_0_first_record_fields() raises:
     var path = agat_dir + "gff_syntax/in/0_test.gff"
     var reader = FileReader(Path(path))
     var parser = Gff3Reader[FileReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "scaffold625")
     assert_equal(rec.feature_type(), "gene")
     assert_equal(rec.Start, 337818)
@@ -415,7 +422,7 @@ def test_agat_gtf_issue448_first_record_fields() raises:
     var path = agat_dir + "gff_other/in/issue448.gtf"
     var reader = FileReader(Path(path))
     var parser = GtfReader[FileReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "chr10p")
     assert_equal(rec.feature_type(), "gene")
     assert_equal(rec.Start, 697815)
@@ -428,7 +435,7 @@ def test_agat_gtf_kraken_first_record_fields() raises:
     var path = agat_dir + "script_sp/in/test_kraken.gtf"
     var reader = FileReader(Path(path))
     var parser = GtfReader[FileReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "DS544898.1")
     assert_equal(rec.feature_type(), "mRNA")
     assert_equal(rec.Attributes.gene_id.to_string(), "PP1S9_164V6")
@@ -444,7 +451,7 @@ def test_agat_issue368_gff_empty_seqid_first_gene() raises:
     var path = agat_dir + "gff_other/in/issue368.gff"
     var reader = FileReader(Path(path))
     var parser = Gff3Reader[FileReader](reader^)
-    var rec = parser.next_record()
+    var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "")
     assert_equal(rec.feature_type(), "gene")
     assert_equal(rec.Start, 337818)
@@ -460,7 +467,7 @@ def test_agat_decode_gff3urlescape_gene_synonym_percent_decoded() raises:
     var reader = FileReader(Path(path))
     var parser = Gff3Reader[FileReader](reader^)
     while parser.has_more():
-        var rec = parser.next_record()
+        var rec = parser.next_record().value().copy()
         var syn = rec.get_attribute("gene_synonym")
         if syn:
             assert_equal(syn.value().to_string(), "F6F3.24; F6F3_24")

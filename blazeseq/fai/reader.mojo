@@ -1,281 +1,130 @@
-"""Parser for FASTA/FASTQ .fai index files.
-
-The .fai format is a TAB-delimited text index with 5 columns for FASTA and
-6 columns for FASTQ:
-
-    NAME        (string)  – reference sequence name
-    LENGTH      (int)     – total length of the reference (bases)
-    OFFSET      (int)     – byte offset of first base in the FASTA/FASTQ file
-    LINEBASES   (int)     – number of bases per sequence line
-    LINEWIDTH   (int)     – number of bytes per sequence line (incl. newline)
-    QUALOFFSET  (int)     – (FASTQ only) byte offset of first quality
-
-This parser streams `FaiRecord` entries from a `Reader`, built on top of the
-generic `DelimitedReader` (TAB-separated, no header). Use `next_view()`
-or `views()` for zero-allocation parsing; the view is invalidated on the next
-advance. Call `.to_record()` on a view or use `next_record()` / `records()`
-when you need an owned record.
-"""
+from blazeseq.errors import ParseError, _report_diagnostic
+from blazeseq.io.fields import field_error
+from blazeseq.io.delimited import DelimitedReader, DefaultLinePolicy
+from blazeseq.io.readers import Reader, FileReader
+from blazeseq.io.compression import GzipReader
+from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
+from blazeseq.fai.record import FaiView, FaiRecord
 
 
-from blazeseq.errors import _report_diagnostic
-from std.collections import List
-from std.collections.string import String, StringSpan
-from std.iter import Iterator
-from blazeseq.CONSTS import EOF
-from blazeseq.fai.record import FaiRecord, FaiView
-from blazeseq.io.buffered import EOFError
-from blazeseq.io.delimited import DelimitedReader, DelimitedView
-from blazeseq.io.readers import Reader
-from blazeseq.errors import ParseContext, raise_parse_error
+struct FaiReader[R: Reader = GzipReader[FileReader], strict: Bool = False](
+    Movable
+):
+    """Checked optional reads or diagnostic-only iteration over Fai rows."""
 
+    var _rows: DelimitedReader[Self.R, DefaultLinePolicy, 6]
 
-# ---------------------------------------------------------------------------
-# FaiErrorCode: format-local trivial enum for hot-path field parsing
-# ---------------------------------------------------------------------------
-
-
-struct FaiErrorCode(Copyable, Equatable, TrivialRegisterPassable):
-    """Trivial error code returned by low-level FAI field parsers; caller raises.
-    """
-
-    var value: Int8
-
-    @inline(.always)
-    def __init__(out self, value: Int8):
-        self.value = value
-
-    @inline(.always)
-    def __eq__(self, other: Self) -> Bool:
-        return self.value == other.value
-
-    @inline(.always)
-    def __ne__(self, other: Self) -> Bool:
-        return self.value != other.value
-
-    comptime OK = Self(0)
-    comptime INT_EMPTY = Self(1)
-    comptime INT_INVALID = Self(2)
-    comptime FIELD_COUNT = Self(3)
-
-    def message(self) -> String:
-        match self:
-            case == Self.INT_EMPTY:
-                return "FAI: integer field is empty"
-            case == Self.INT_INVALID:
-                return "FAI: invalid byte in integer field"
-            case == Self.FIELD_COUNT:
-                return "FAI: row must have 5 or 6 TAB-delimited columns"
-            case _:
-                return "FAI: parse error"
-
-
-@inline(.always)
-def _parse_int64_from_span(
-    span: Span[UInt8, _], mut result: Int64
-) -> FaiErrorCode:
-    """Parse a decimal Int64 from a byte span. Returns OK or an error code."""
-    result = 0
-    if len(span) == 0:
-        return FaiErrorCode.INT_EMPTY
-    for i in range(len(span)):
-        var digit = span[i] - 48
-        if digit > 9:
-            return FaiErrorCode.INT_INVALID
-        result = result * 10 + digit.cast[.int64]()
-    return FaiErrorCode.OK
-
-
-struct FaiReader[R: Reader](Movable):
-    """Streaming parser for .fai index files over a `Reader`.
-
-    API:
-        - `next_view()` → `FaiView` (zero-unsafe_alloc; invalidated on next advance)
-        - `next_record()` → `FaiRecord` (materialized; raises EOFError when exhausted)
-        - `for rec in parser` / `records()` → `FaiRecord` (standard iteration)
-        - `for view in parser.views()` → `FaiView` (zero-unsafe_alloc iteration)
-        - `collect()` → `List[FaiRecord]` (helper that reads the whole index)
-    """
-
-    # Iterator type alias for `for rec in parser` loops.
-    comptime IteratorType[origin: MutOrigin] = _FaiReaderRecordIter[
-        Self.R, origin
-    ]
-
-    var _rows: DelimitedReader[Self.R]
-
-    def __init__(out self, var reader: Self.R) raises:
-        self._rows = DelimitedReader[Self.R](
-            reader^, delimiter=9, has_header=False
+    def __init__(
+        out self,
+        var reader: Self.R,
+        *,
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = MAX_CAPACITY,
+    ) raises:
+        self._rows = type_of(self._rows)(
+            reader^, capacity=capacity, max_capacity=max_capacity
         )
 
-    # ------------------------------------------------------------------ #
-    # Public accessors                                                   #
-    # ------------------------------------------------------------------ #
+    def __init__(
+        out self: FaiReader[GzipReader[FileReader], Self.strict],
+        path: String,
+        *,
+        threads: Int = 1,
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = MAX_CAPACITY,
+    ) raises:
+        self = type_of(self)(
+            GzipReader[FileReader](path, threads=threads),
+            capacity=capacity,
+            max_capacity=max_capacity,
+        )
 
-    @inline(.always)
     def has_more(self) -> Bool:
         return self._rows.has_more()
 
-    @inline(.always)
-    def _parse_context(ref self) -> ParseContext:
-        return self._rows._parse_context()
-
-    # ------------------------------------------------------------------ #
-    # Record API                                                         #
-    # ------------------------------------------------------------------ #
-
     def next_view(
         mut self,
-    ) raises -> FaiView[type_of(self._rows.lines.buffer.view()).origin]:
-        """Return the next FAI index row as a zero-unsafe_alloc `FaiView`.
+    ) raises ParseError -> Optional[
+        FaiView[type_of(self._rows.lines.buffer.view()).origin]
+    ]:
+        if case .some(row) = self._rows.next_view():
+            if len(row) != 5 and len(row) != 6:
+                self._rows.failed = True
+                raise field_error(row.ctx, "FAI requires five or six fields")
+            return FaiView[type_of(self._rows.lines.buffer.view()).origin](
+                row.copy(), Self.strict
+            )
+        return None
 
-        The view borrows from the reader's buffer and is invalidated on the
-        next call to any advancing method. Call `.to_record()` when you need
-        an owned `FaiRecord`.
+    def next_record(mut self) raises ParseError -> Optional[FaiRecord]:
+        if case .some(row) = self.next_view():
+            try:
+                return row.to_record()
+            except err:
+                self._rows.failed = True
+                raise err^
+        return None
 
-        Raises:
-            EOFError: When no more records are available.
-            Error:    On malformed input (wrong column count, non-integer fields).
-        """
-        if not self.has_more():
-            raise EOFError()
+    def read_into(mut self, mut record: FaiRecord) raises ParseError -> Bool:
+        if case .some(row) = self.next_view():
+            try:
+                row.replace(record)
+                return True
+            except err:
+                self._rows.failed = True
+                raise err^
+        return False
 
-        var ctx = self._parse_context()
-        var view = self._rows.next_view()
-        var n_fields = view.num_fields()
-        if n_fields != 5 and n_fields != 6:
-            raise_parse_error(ctx, FaiErrorCode.FIELD_COUNT.message())
-
-        var length: Int64 = 0
-        var lc = _parse_int64_from_span(view.get_span(1), length)
-        if lc != FaiErrorCode.OK:
-            raise_parse_error(ctx, lc.message())
-        var offset: Int64 = 0
-        var oc = _parse_int64_from_span(view.get_span(2), offset)
-        if oc != FaiErrorCode.OK:
-            raise_parse_error(ctx, oc.message())
-        var line_bases: Int64 = 0
-        var lbc = _parse_int64_from_span(view.get_span(3), line_bases)
-        if lbc != FaiErrorCode.OK:
-            raise_parse_error(ctx, lbc.message())
-        var line_width: Int64 = 0
-        var lwc = _parse_int64_from_span(view.get_span(4), line_width)
-        if lwc != FaiErrorCode.OK:
-            raise_parse_error(ctx, lwc.message())
-
-        var qual_offset: Optional[Int64] = None
-        if n_fields == 6:
-            var qo: Int64 = 0
-            var qc = _parse_int64_from_span(view.get_span(5), qo)
-            if qc != FaiErrorCode.OK:
-                raise_parse_error(ctx, qc.message())
-            qual_offset = qo
-
-        return FaiView[type_of(self._rows.lines.buffer.view()).origin](
-            _name=view.get_span(0),
-            _length=length,
-            _offset=offset,
-            _line_bases=line_bases,
-            _line_width=line_width,
-            _qual_offset=qual_offset,
-        )
-
-    def next_record(mut self) raises -> FaiRecord:
-        """Return the next FAI index row as a `FaiRecord`.
-
-        Convenience wrapper around `next_view().to_record()`.
-
-        Raises:
-            EOFError: When no more records are available.
-            Error:    On malformed input (wrong column count, non-integer fields).
-        """
-        return self.next_view().to_record()
-
-    def collect(mut self) raises -> List[FaiRecord]:
-        """Read all rows from this index into memory."""
+    def collect(mut self) raises ParseError -> List[FaiRecord]:
         var out = List[FaiRecord]()
         while True:
-            try:
-                var rec = self.next_record()
-                out.append(rec^)
-            except e:
-                var msg = String(e)
-                if msg == EOF or msg.startswith(EOF):
-                    break
-                raise e^
-        return out^
+            var item = self.next_record()
+            if not item:
+                return out^
+            out.append(item.take())
 
-    def views(mut self) -> _FaiReaderViewIter[Self.R, origin_of(self)]:
-        """Iterator yielding zero-unsafe_alloc `FaiView`s."""
-        return _FaiReaderViewIter[Self.R, origin_of(self)](Pointer(to=self))
+    def views(mut self) -> _FaiViews[Self.R, Self.strict, origin_of(self)]:
+        return _FaiViews(Pointer(to=self))
 
-    def records(mut self) -> _FaiReaderRecordIter[Self.R, origin_of(self)]:
-        """Iterator yielding owned `FaiRecord`s."""
-        return {Pointer(to=self)}
-
-    def __iter__(mut self) -> Self.IteratorType[origin_of(self)]:
-        return self.records()
+    def records(mut self) -> _FaiRecords[Self.R, Self.strict, origin_of(self)]:
+        return _FaiRecords(Pointer(to=self))
 
 
-struct _FaiReaderViewIter[R: Reader, origin: MutOrigin](Movable):
-    """Iterator yielding zero-unsafe_alloc `FaiView`s."""
+@fieldwise_init
+struct _FaiViews[R: Reader, strict: Bool, o: MutOrigin](Movable):
+    var src: Pointer[FaiReader[Self.R, Self.strict], Self.o]
 
-    var _src: Pointer[FaiReader[Self.R], Self.origin]
-
-    def __init__(out self, src: Pointer[FaiReader[Self.R], Self.origin]):
-        self._src = src
-
-    def __iter__(ref self) -> Self:
-        return Self(self._src)
-
-    @inline(.always)
-    def __has_next__(self) -> Bool:
-        return self._src[].has_more()
+    def __iter__(var self) -> Self:
+        return self^
 
     @inline(.always)
     def __next__(
         mut self,
-    ) raises StopIteration -> type_of(self._src[].next_view()):
+    ) raises StopIteration -> FaiView[
+        type_of(self.src[]._rows.lines.buffer.view()).origin
+    ]:
         try:
-            return self._src[].next_view()
-        except e:
-            var msg = String(e)
-            if msg == EOF or msg.startswith(EOF):
-                raise StopIteration()
-            else:
-                _report_diagnostic(msg)
-                raise StopIteration()
+            var data = self.src[].next_view()
+            if data:
+                return data.take()
+        except err:
+            _report_diagnostic(err)
+        raise StopIteration()
 
 
-struct _FaiReaderRecordIter[R: Reader, origin: MutOrigin](Movable):
-    """Iterator returned by `for rec in parser`."""
+@fieldwise_init
+struct _FaiRecords[R: Reader, strict: Bool, o: MutOrigin](Movable):
+    var src: Pointer[FaiReader[Self.R, Self.strict], Self.o]
 
-    comptime Element = FaiRecord
-
-    var _src: Pointer[FaiReader[Self.R], Self.origin]
-
-    def __init__(
-        out self,
-        src: Pointer[FaiReader[Self.R], Self.origin],
-    ):
-        self._src = src
-
-    def __iter__(ref self) -> Self:
-        return Self(self._src)
+    def __iter__(var self) -> Self:
+        return self^
 
     @inline(.always)
-    def __has_next__(self) -> Bool:
-        return self._src[].has_more()
-
-    @inline(.always)
-    def __next__(mut self) raises StopIteration -> Self.Element:
+    def __next__(mut self) raises StopIteration -> FaiRecord:
         try:
-            return self._src[].next_record()
-        except e:
-            var msg = String(e)
-            if msg == EOF or msg.startswith(EOF):
-                raise StopIteration()
-            else:
-                _report_diagnostic(msg)
-                raise StopIteration()
+            var data = self.src[].next_record()
+            if data:
+                return data.take()
+        except err:
+            _report_diagnostic(err)
+        raise StopIteration()
