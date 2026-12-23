@@ -396,6 +396,10 @@ struct IndexBuilder(Movable):
             # Headerless sequential SAM can have a name without a dictionary ID.
             if id < 0 and String(row.reference_name()).byte_length():
                 raise Error("Unknown SAM reference")
+            if not row.mate_reference_id() and String(
+                row.mate_reference_name()
+            ).byte_length():
+                raise Error("Unknown SAM mate reference")
         if id >= self._count:
             raise Error("Invalid alignment index reference ID")
         self._bins.add(

@@ -13,8 +13,10 @@ from ._pool import (
 )
 from blazeseq.io.buffered import BufferedReader
 from .bgzf_backend import BgzfBackend, _Decoder
+from .parallel import seekable
 from blazeseq.io.readers import (
     ByteSink,
+    FileReader,
     Reader,
     Tellable,
     Seekable,
@@ -233,6 +235,17 @@ trait _BgzfSource(Reader, Tellable):
     def _tell(self, unread: Int) -> VirtualOffset:
         ...
 
+    def _after_header(self, unread: Int) -> VirtualOffset:
+        # Preserve the member-end spelling before SAM lookahead advances.
+        # A full 64 KiB member can only use the next member's address.
+        var last = self._tell(unread + 1)
+        if last.within() == 65535:
+            return self._tell(unread)
+        return VirtualOffset(last.packed + 1)
+
+    def _prepare_chunk(mut self, end: UInt64) raises:
+        ...
+
     def backend(self) -> BgzfBackend:
         ...
 
@@ -281,6 +294,7 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
     var _finished: Bool
     var _failed: Bool
     var _last_empty: Bool
+    var _expect_member: Bool
 
     def __init__(
         out self,
@@ -304,7 +318,16 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
             raise Error("Expected 1 to 64 BGZF workers")
         self._workers = workers
         self._next_block = 0
-        self._prefetch = _can_prefetch(source)
+        comptime if Self.R == FileReader:
+            self._prefetch = seekable(rebind[FileReader](source).handle)
+            if self._prefetch:
+                self._next_block = rebind[FileReader](source).tell()
+        else:
+            self._prefetch = _can_prefetch(source)
+            comptime if _can_tell[Self.R, Int]:
+                self._next_block = rebind[Int](source.tell())
+        _ = VirtualOffset(self._next_block, 0)
+        self._expect_member = True
         self._group = 0
         self._frame_index = 0
         self._decoder = _Decoder(backend)
@@ -357,6 +380,7 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
         self._stream[].input.source.seek(rebind[Self.R.Position](addr))
         self._stream[].input._after_seek(addr)
         self._next_block = addr
+        self._expect_member = addr == 0
         self._group = 0
         self._frame_index = 0
         self._finished = False
@@ -394,6 +418,7 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
         return True
 
     def _publish(mut self, size: Int, n: Int):
+        self._expect_member = False
         # Empty members advance tell() but supply no bytes. Preserve the
         # last data position for an unterminated SAM row read through EOF.
         if n:
@@ -464,7 +489,11 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
         self._pos = self._end
         return True
 
-    def _available(mut self) raises -> Bool:
+    def _prepare_chunk(mut self, end: UInt64) raises:
+        # Skip empty members without consuming data or reading past the chunk.
+        _ = self._available(end)
+
+    def _available(mut self, end: UInt64 = ~UInt64(0)) raises -> Bool:
         if self._failed:
             raise Error("BGZF reader stopped after an earlier failure")
         if self._finished:
@@ -472,9 +501,12 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
         self._failed = True
         while self._pos == self._end:
             var offset = self._next_block
+            if (UInt64(offset) << 16) >= end:
+                self._failed = False
+                return False
             try:
                 if not self._advance():
-                    if offset == 0:
+                    if self._expect_member:
                         raise Error("Empty BGZF input")
                     self._finished = True
                     self._failed = False

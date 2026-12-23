@@ -8,6 +8,10 @@ from .reader import _AlignmentReader, _IndexSource
 
 
 trait _QuerySource(_IndexSource):
+    def _prepare_chunk(mut self, end: UInt64) raises:
+        """Resolve a member boundary before attempting another record."""
+        ...
+
     def _last_byte(self) -> VirtualOffset:
         """Position of the last byte consumed by a successful row read."""
         ...
@@ -107,6 +111,12 @@ struct _Query[
                     raise ParseError(String(e), 1, 0, 0)
                 self._started = True
             var offset = self._src[].tell().packed
+            if offset < chunk.end and (offset & 65535) == 0:
+                try:
+                    self._src[]._prepare_chunk(chunk.end)
+                except e:
+                    raise ParseError(String(e, " at virtual offset ", offset))
+                offset = self._src[].tell().packed
             if offset >= chunk.end:
                 self._started = False
                 self._i += 1

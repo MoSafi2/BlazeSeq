@@ -2,12 +2,14 @@ from blazeseq.io import (
     VirtualOffset,
     BgzfBackend,
     BgzfReader,
+    FileReader,
     MemoryReader,
     Reader,
     ByteSink,
     read_into_span,
 )
 from blazeseq.io.bgzf_backend import _Decoder
+from std.pathlib import Path
 from std.sys.info import CompilationTarget
 from std.testing import TestSuite, assert_equal, assert_true, assert_raises
 
@@ -62,6 +64,37 @@ def test_empty_members_and_small_reads() raises:
         assert_equal(read_into_span(r, Span(buf), 1), UInt64(0))
         assert_true(r.exhausted())
         assert_true(not r.missing_eof_marker())
+
+
+def test_prepositioned_source() raises:
+    var file = FileReader(Path("tests/test_data/alignment/reads.bam"))
+    var header = file.read_bytes(18)
+    var second = 1 + Int(header[16]) + 256 * Int(header[17])
+    file.seek(second)
+    var bgzf = BgzfReader(file^)
+    assert_true(bgzf.tell() == VirtualOffset(second, 0))
+
+    for workers in [1, 3]:
+        var data = full()
+        var start = len(data)
+        data.extend(abc())
+        var src = MemoryReader(data^)
+        src.seek(start)
+        var reader = BgzfReader(src^, workers=workers)
+        var saved = reader.tell()
+        assert_true(saved == VirtualOffset(start, 0))
+        var buf = List[Byte](length=1, fill=0)
+        for _ in range(2):
+            assert_equal(read_into_span(reader, Span(buf), 1), UInt64(1))
+            assert_equal(buf[0], Byte(97))
+            reader.seek(saved)
+
+    var exhausted = MemoryReader(abc())
+    exhausted.seek(len(abc()))
+    var empty_reader = BgzfReader(exhausted^)
+    var dst = List[Byte](length=1, fill=0)
+    with assert_raises(contains="Empty BGZF input"):
+        _ = read_into_span(empty_reader, Span(dst), 1)
 
 
 def test_full() raises:

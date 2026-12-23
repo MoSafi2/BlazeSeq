@@ -203,6 +203,7 @@ def test_invalid_streams() raises:
         (HD + SQ + row + "y\t0\tr\t1\t60\t1M\t*\t0\t0\tA\t*", "order"),
         (HD + SQ + TAIL + "\n" + row, "tail"),
         (HD + "x\t4\tr\t0\t0\t*\t*\t0\t0\t*\t*", "reference"),
+        (HD + "x\t5\t*\t0\t0\t*\tr\t1\t0\t*\t*", "mate reference"),
     ]:
         var r = SamReader(MemoryReader(text.copy()))
         var builder = IndexBuilder(r.header())

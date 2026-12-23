@@ -1,6 +1,7 @@
 """In-memory BAI/CSI construction and indexed reads over BGZF boundaries."""
 
 from blazeseq.alignment import BAM
+from blazeseq.alignment.cursor import _QuerySource
 from blazeseq import (
     BamReader,
     SamReader,
@@ -148,6 +149,51 @@ def test_match_error_preserves_owner_and_stops_cursor() raises:
     assert_equal(saved.position().value(), 0)
     with assert_raises(contains="earlier failure"):
         _ = hits.next_view()
+
+
+def _check_boundaries[R: _QuerySource](
+    mut reader: R, header_size: Int, second: VirtualOffset
+) raises:
+    var first = reader.tell()
+    var alias = VirtualOffset(0, header_size)
+    with assert_raises(contains="header"):
+        reader.seek(VirtualOffset(0, header_size - 1))
+    reader.seek(alias)
+    assert_true(reader.tell() == first)
+    var builder = IndexBuilder(reader.header())
+    builder.add(reader.next_view().value(), alias, second)
+    var row = reader.next_view().value()
+    builder.add(row, second, reader.tell())
+    var idx = builder^.finish()
+    var hits = reader.query(idx, "s", 0, 1)
+    assert_equal(hits.next_view().value().position().value(), 0)
+    assert_true(not hits.next_view())
+    assert_true(reader.tell() == second)
+
+
+def test_header_alias_and_empty_members_before_chunk_end() raises:
+    var h = _header(50000)
+    var text = String(HD, "@SQ\tSN:s\tLN:50000\n")
+    var first = String("a\t0\ts\t1\t60\t1M\t*\t0\t0\tA\t*\n")
+    var second = String("b\t0\ts\t20000\t60\t1M\t*\t0\t0\tC\t*\n")
+    for workers in [1, 3]:
+        for count in range(3):
+            var bam = member(h)
+            bam.extend(member(_row(1, 0)))
+            var sam = member(List(text.as_bytes()))
+            sam.extend(member(List(first.as_bytes())))
+            for _ in range(count):
+                bam.extend(member(List[Byte]()))
+                sam.extend(member(List[Byte]()))
+            var b = VirtualOffset(len(bam), 0)
+            var s = VirtualOffset(len(sam), 0)
+            # Separate bins ensure the first query has a finite chunk end.
+            bam.extend(member(_row(1, 19999)))
+            sam.extend(member(List(second.as_bytes())))
+            var br = BamReader(MemoryReader(bam^), workers=workers)
+            var sr = SamReader(BgzfReader(MemoryReader(sam^), workers=workers))
+            _check_boundaries(br, len(h), b)
+            _check_boundaries(sr, text.byte_length(), s)
 
 
 def test_member_end_chunk() raises:

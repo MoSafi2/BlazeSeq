@@ -42,6 +42,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
     ]
 
     var _first: VirtualOffset
+    var _header_end: VirtualOffset
     var _lines: LineIterator[Self.R]
     var _header: AlignmentHeader
     var _require_dictionary: Bool
@@ -66,7 +67,10 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         self._failed = False
         self._number = 0
         self._first = VirtualOffset(0)
+        self._header_end = VirtualOffset(0)
         self._require_dictionary = require_dictionary
+        comptime if _positioned[Self.R]:
+            self._header_end = self.tell()
         # Probe one byte before consuming a line, including after a refill.
         while True:
             if not len(self._lines.buffer) and not self._lines.buffer.is_eof():
@@ -85,6 +89,9 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
             if end and line[end - 1] == 13:
                 end -= 1
             add_header_line(self._header, line[:end], start)
+            comptime if _positioned[Self.R]:
+                ref buffer = self._lines.buffer
+                self._header_end = buffer.source._after_header(len(buffer))
         comptime if _positioned[Self.R]:
             self._first = self.tell()
 
@@ -141,13 +148,17 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
     def _last_byte(self) -> VirtualOffset where _indexed[Self.R]:
         return self._lines.buffer.source._tell(len(self._lines.buffer) + 1)
 
+    def _prepare_chunk(mut self, end: UInt64) raises where _indexed[Self.R]:
+        if not len(self._lines.buffer):
+            self._lines.buffer.source._prepare_chunk(end)
+
     def seek(
         mut self, position: VirtualOffset
     ) raises where (
         _indexed[Self.R]
     ) else "SAM seek requires seekable BGZF input":
         """Resume at a saved boundary. Line and record counts restart here."""
-        if position.packed < self._first.packed:
+        if position.packed < self._first.packed and position != self._header_end:
             raise Error("Cannot seek into the SAM header")
         self._failed = True
         self._lines._after_seek()

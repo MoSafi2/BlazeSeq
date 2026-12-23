@@ -55,6 +55,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
     var _number: Int
     var _failed: Bool
     var _first: VirtualOffset
+    var _header_end: VirtualOffset
     var _batch_workers: Int
 
     def __init__[
@@ -124,9 +125,11 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         self._number = 0
         self._failed = False
         self._first = VirtualOffset(0)
+        self._header_end = VirtualOffset(0)
         self._read_header(max_header_bytes)
         comptime if _positioned[Self.R]:
             self._first = self.tell()
+            self._header_end = self._buffer.source._after_header(len(self._buffer))
 
     def __init__(
         out self: BamReader[BgzfReader[FileReader]],
@@ -183,9 +186,13 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
     def _last_byte(self) -> VirtualOffset where _indexed[Self.R]:
         return self._buffer.source._tell(len(self._buffer) + 1)
 
+    def _prepare_chunk(mut self, end: UInt64) raises where _indexed[Self.R]:
+        if not len(self._buffer):
+            self._buffer.source._prepare_chunk(end)
+
     def seek(mut self, position: VirtualOffset) raises where _indexed[Self.R]:
         """Resume at a saved record boundary. Diagnostic counts restart here."""
-        if position.packed < self._first.packed:
+        if position.packed < self._first.packed and position != self._header_end:
             raise Error("Cannot seek into the BAM header")
         self._failed = True
         self._buffer._after_seek(0)
