@@ -29,7 +29,8 @@ trait _QuerySource(_IndexSource):
         end: Int,
     ) raises -> _Query[Self, o]:
         """Select overlaps with one zero-based, half-open interval."""
-        return self.query(index, Region(name.copy(), start, end))
+        var plan = index._plan_one(self.header(), name, start, end)
+        return _Query(Pointer(to=self), plan^, 0, False, False)
 
     def query[
         o: MutOrigin

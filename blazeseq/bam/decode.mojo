@@ -9,9 +9,17 @@ from blazeseq.alignment.record import (
     _Slice,
     _Layout,
     _Core,
-    _Storage,
     AlignmentFlags,
 )
+
+
+@inline(.always)
+def _body_size(n: Int, maximum: Int) raises -> Int:
+    if n < 32 or n > 2147483647:
+        raise Error("Invalid BAM record size")
+    if n > maximum:
+        raise Error("BAM field exceeds capacity")
+    return n
 
 
 @inline(.always)
@@ -209,12 +217,11 @@ struct _BamBounds(ImplicitlyCopyable):
             Int32(_signed(d, 28)),
             AlignmentFlags(UInt16(d[14]) | (UInt16(d[15]) << 8)),
             d[9],
-            _Storage.bam_pending,
         )
 
     @inline(.always)
     def checked(
-        self, d: Span[Byte, _], var core: _Core, reference: _Slice, mate: _Slice
+        self, d: Span[Byte, _], core: _Core, reference: _Slice, mate: _Slice
     ) raises -> _Layout:
         _check_id(core.ref_id, reference)
         _check_id(core.mate_id, mate)
@@ -226,7 +233,6 @@ struct _BamBounds(ImplicitlyCopyable):
         var aux = Int(self.aux)
         var stats = _cigar_stats(cigar.get(d), aux - qual)
         var scores = _Slice(qual, qual + _score_count(d[qual:aux]))
-        core.storage = .bam
         return _Layout(
             name,
             reference,
@@ -235,8 +241,7 @@ struct _BamBounds(ImplicitlyCopyable):
             mate,
             _Slice(Int(self.seq), qual),
             scores,
-            _Slice(aux, len(d)),
-            aux - qual,
+            aux,
             core,
         )
 

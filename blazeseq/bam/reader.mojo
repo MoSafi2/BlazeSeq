@@ -18,7 +18,7 @@ from blazeseq.alignment import AlignmentView, AlignmentHeader
 from blazeseq.alignment.record import _Slice, _Packed
 from blazeseq.alignment.fields import BAM, _CHECKED_BAM, _le32
 from blazeseq.errors import ParseError
-from blazeseq.bam.decode import _BamBounds
+from blazeseq.bam.decode import _BamBounds, _body_size
 from blazeseq.sam.scan import add_header_line
 from std.pathlib import Path
 from .batch import _Batches
@@ -129,7 +129,9 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         self._read_header(max_header_bytes)
         comptime if _positioned[Self.R]:
             self._first = self.tell()
-            self._header_end = self._buffer.source._after_header(len(self._buffer))
+            self._header_end = self._buffer.source._after_header(
+                len(self._buffer)
+            )
 
     def __init__(
         out self: BamReader[BgzfReader[FileReader]],
@@ -192,7 +194,10 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
 
     def seek(mut self, position: VirtualOffset) raises where _indexed[Self.R]:
         """Resume at a saved record boundary. Diagnostic counts restart here."""
-        if position.packed < self._first.packed and position != self._header_end:
+        if (
+            position.packed < self._first.packed
+            and position != self._header_end
+        ):
             raise Error("Cannot seek into the BAM header")
         self._failed = True
         self._buffer._after_seek(0)
@@ -305,11 +310,10 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         if not len(self._buffer):
             if self._buffer.is_eof() or not self._buffer.compact_and_fill():
                 return None
-        var size = self._word()
-        if size < 32 or size > 2147483647:
-            raise Error("Invalid BAM record size")
+        var size = _body_size(self._word(), self._maximum)
         # Consume the prefix separately so a body exactly at the limit fits.
-        self._ensure(size, self._maximum)
+        if len(self._buffer) < size:
+            self._refill(size, self._maximum)
         return self._buffer.take(size)
 
     def _next_view[

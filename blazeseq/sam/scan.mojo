@@ -11,7 +11,6 @@ from blazeseq.alignment.record import (
     _Slice,
     _Layout,
     _Core,
-    _Storage,
     AlignmentFlags,
 )
 
@@ -239,11 +238,8 @@ def scan[
         raise Error("Invalid SEQ")
     var cigar = _optional(d, f[5])
     var stats = _check_cigar(cigar.get(d), bases.end - bases.start)
-    var storage = _Storage.sam
     if i < len(d):
         _check_tags[decoded](d[i:])
-        comptime if not decoded:
-            storage = .sam_pending
     var reference = _optional(d, f[2])
     var mate = _optional(d, f[6])
     var ref_id = _resolve(header, reference.get(d), required)
@@ -264,8 +260,7 @@ def scan[
         mate,
         bases,
         scores,
-        _Slice(i, len(d)),
-        bases.end - bases.start,
+        i,
         _Core(
             ref_id,
             mate_id,
@@ -274,9 +269,23 @@ def scan[
             Int32(_tlen(f[8].get(d))),
             flags,
             mapq,
-            storage,
         ),
     )
+
+
+def _set_version(mut header: AlignmentHeader, value: Span[Byte, _]) raises:
+    var dot = 0
+    while dot < len(value) and value[dot] != 46:
+        dot += 1
+    if dot == 0 or dot + 1 >= len(value):
+        raise Error("Invalid @HD version")
+    var major = UInt32(_unsigned(value[:dot], 4294967295))
+    var minor = UInt32(_unsigned(value[dot + 1 :], 4294967295))
+    # The first VN selects the parser policy even when legacy
+    # headers repeat VN. Lookup still returns the last value.
+    if not header._version:
+        header._allow_duplicate_fields = major < 1 or (major == 1 and minor < 6)
+    header._version = (major, minor)
 
 
 def add_header_line(
@@ -322,20 +331,7 @@ def add_header_line(
         elif sq and field[0] == 76 and field[1] == 78:
             length = _unsigned(value, 2147483647)
         elif hd and field[0] == 86 and field[1] == 78:
-            var dot = 0
-            while dot < len(value) and value[dot] != 46:
-                dot += 1
-            if dot == 0 or dot + 1 >= len(value):
-                raise Error("Invalid @HD version")
-            var major = UInt32(_unsigned(value[:dot], 4294967295))
-            var minor = UInt32(_unsigned(value[dot + 1 :], 4294967295))
-            # The first VN selects the parser policy even when legacy
-            # headers repeat VN. Lookup still returns the last value.
-            if not header._version:
-                header._allow_duplicate_fields = major < 1 or (
-                    major == 1 and minor < 6
-                )
-            header._version = (major, minor)
+            _set_version(header, value)
         i += 1
     if hd and not header._version:
         raise Error("Missing @HD version")

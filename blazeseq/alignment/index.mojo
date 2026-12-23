@@ -19,6 +19,7 @@ from blazeseq.alignment.query import (
     _QueryMode,
     _Chunk,
     _merge,
+    _first_window,
 )
 
 
@@ -273,9 +274,26 @@ struct Index(Movable, Sized):
         self, header: AlignmentHeader, region: Region
     ) raises -> AlignmentQueryPlan:
         """Resolve a single region without retaining the header or index."""
-        var regions = List[Region]()
-        regions.append(region.copy())
-        return self.plan(header, regions)
+        return self._plan_one(header, region.name, region.start, region.end)
+
+    @staticmethod
+    def _resolve(
+        header: AlignmentHeader, name: StringSpan, start: Int, end: Int
+    ) raises -> _Interval:
+        var id = header.reference_id(name).or_else(-1)
+        if id < 0 or start < 0 or end < start:
+            raise Error("Unknown reference or invalid alignment interval")
+        return _Interval(id, start, end)
+
+    def _plan_one(
+        self, header: AlignmentHeader, name: StringSpan, start: Int, end: Int
+    ) raises -> AlignmentQueryPlan:
+        self._check(header)
+        var window = Self._resolve(header, name, start, end)
+        var windows = List[_Interval]()
+        if start < end:
+            windows.append(window)
+        return self._plan(header._sam, windows^)
 
     def plan(
         self, header: AlignmentHeader, regions: List[Region]
@@ -283,20 +301,29 @@ struct Index(Movable, Sized):
         """Plan the union of half-open intervals in file order."""
         self._check(header)
         var windows = List[_Interval]()
-        for region in regions:
-            var id = header.reference_id(region.name).or_else(-1)
-            if id < 0 or region.start < 0 or region.end < region.start:
-                raise Error("Unknown reference or invalid alignment interval")
-            if region.end > region.start:
-                windows.append(_Interval(id, region.start, region.end))
+        for i in range(len(regions)):
+            ref region = regions[i]
+            var window = Self._resolve(
+                header, region.name, region.start, region.end
+            )
+            if window.start < window.end:
+                windows.append(window)
         _merge(windows)
+        return self._plan(header._sam, windows^)
+
+    def _plan(
+        self, sam: Bool, var windows: List[_Interval]
+    ) raises -> AlignmentQueryPlan:
         var chunks = List[_Chunk]()
-        for window in windows:
-            self._select(window, chunks)
+        var i = 0
+        while i < len(windows):
+            var j = i + 1
+            while j < len(windows) and windows[j].id == windows[i].id:
+                j += 1
+            self._select(Span(windows)[i:j], chunks)
+            i = j
         _merge(chunks)
-        return AlignmentQueryPlan(
-            windows^, chunks^, len(self), .regions, header._sam
-        )
+        return AlignmentQueryPlan(windows^, chunks^, len(self), .regions, sam)
 
     def plan_unmapped(
         self, *, include_placed: Bool = False
@@ -311,14 +338,14 @@ struct Index(Movable, Sized):
             List[_Interval](), chunks^, len(self), mode, self._sam
         )
 
-    def _select(self, region: _Interval, mut out_chunks: List[_Chunk]) raises:
-        if region.end > 1 << (self._shift + 3 * self._depth):
+    def _select(
+        self, windows: Span[_Interval, _], mut out_chunks: List[_Chunk]
+    ) raises:
+        # Nonempty, disjoint, ordered windows on a single reference.
+        if windows[len(windows) - 1].end > 1 << (self._shift + 3 * self._depth):
             raise Error("Interval outside alignment index coordinate range")
-        ref entry = self._refs[region.id]
-        var lower = UInt64(0)
-        var window = region.start >> self._shift
-        if window < len(entry.linear):
-            lower = entry.linear[window]
+        var tid = windows[0].id
+        ref entry = self._refs[tid]
         for b in entry.bins:
             # At each level eight child bins cover one parent. Select the
             # unique level for this bin and compare its ordinal to the query.
@@ -327,11 +354,30 @@ struct Index(Movable, Sized):
                 level -= 1
             var ordinal = b.number - ((1 << (3 * level)) - 1) // 7
             var shift = self._shift + 3 * (self._depth - level)
+            var start = ordinal << shift
+            var end = (ordinal + 1) << shift
+            var j = 0 if len(windows) == 1 else _first_window(
+                windows, tid, start
+            )
             if (
-                ordinal < region.start >> shift
-                or ordinal > (region.end - 1) >> shift
+                j == len(windows)
+                or windows[j].start >= end
+                or windows[j].end <= start
             ):
                 continue
+            # The union of clipped chunks begins at the smallest applicable
+            # linear bound. CSI and absent BAI entries contribute zero.
+            var lower = UInt64(0)
+            if len(entry.linear):
+                lower = ~UInt64(0)
+                while j < len(windows) and windows[j].start < end:
+                    var k = windows[j].start >> self._shift
+                    lower = min(lower, entry.linear[k]) if k < len(
+                        entry.linear
+                    ) else UInt64(0)
+                    if not lower:
+                        break
+                    j += 1
             for i in range(b.first, b.limit):
                 var chunk = entry.chunks[i]
                 if chunk.end > lower:
@@ -396,9 +442,10 @@ struct IndexBuilder(Movable):
             # Headerless sequential SAM can have a name without a dictionary ID.
             if id < 0 and String(row.reference_name()).byte_length():
                 raise Error("Unknown SAM reference")
-            if not row.mate_reference_id() and String(
-                row.mate_reference_name()
-            ).byte_length():
+            if (
+                not row.mate_reference_id()
+                and String(row.mate_reference_name()).byte_length()
+            ):
                 raise Error("Unknown SAM mate reference")
         if id >= self._count:
             raise Error("Invalid alignment index reference ID")

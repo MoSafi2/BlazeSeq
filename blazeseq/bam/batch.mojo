@@ -22,7 +22,7 @@ from blazeseq.io._pool import (
     _wait,
     _submit,
 )
-from .decode import _BamBounds
+from .decode import _BamBounds, _body_size
 from .reader import BamReader
 
 
@@ -192,6 +192,21 @@ struct _Window(Movable):
                 cost += loc.end - loc.start
         return cost
 
+    def range_size(
+        self, start: Int, limit: Int, remaining: Int, empty: Bool
+    ) -> Tuple[Int, Int]:
+        # A single oversized row can run alone. Otherwise defer until it fits.
+        var n = min(len(self.storage.rows) - start, limit)
+        var charge = 0
+        for j in range(n):
+            var extra = self.estimate(start + j)
+            if charge + extra > remaining:
+                if j == 0 and empty:
+                    return 1, extra
+                return j, charge
+            charge += extra
+        return n, charge
+
 
 struct _Framer(Movable):
     var partial: List[Byte]
@@ -205,13 +220,6 @@ struct _Framer(Movable):
         self.number = number
         self.maximum = maximum
 
-    def size(self, n: Int) raises -> Int:
-        if n < 32 or n > 2147483647:
-            raise Error("Invalid BAM record size")
-        if n > self.maximum:
-            raise Error("BAM field exceeds capacity")
-        return n
-
     def frame(mut self, mut window: _Window) raises:
         var data = Span(window.storage.data)
         var i = 0
@@ -221,7 +229,7 @@ struct _Framer(Movable):
                 self.partial.extend(data[:i])
                 if len(self.partial) < 4:
                     return
-            var size = self.size(_le32(Span(self.partial), 0))
+            var size = _body_size(_le32(Span(self.partial), 0), self.maximum)
             var n = min(len(data) - i, 4 + size - len(self.partial))
             self.partial.extend(data[i : i + n])
             i += n
@@ -233,7 +241,7 @@ struct _Framer(Movable):
             self.position += Int64(size + 4)
             self.number += 1
         while i + 4 <= len(data):
-            var size = self.size(_le32(data, i))
+            var size = _body_size(_le32(data, i), self.maximum)
             var end = i + 4 + size
             if end > len(data):
                 break
@@ -521,18 +529,14 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
             if not self._window:
                 return
             ref w = self._window.value()[]
-            var n = min(len(w.storage.rows) - self._index, self._limit)
-            var charge = 0
-            for j in range(n):
-                var extra = w.estimate(self._index + j)
-                if self._charged + charge + extra > _BUDGET:
-                    if j == 0 and self._ranges.count:
-                        return
-                    n = max(1, j)
-                    if j == 0:
-                        charge = extra
-                    break
-                charge += extra
+            var n, charge = w.range_size(
+                self._index,
+                self._limit,
+                _BUDGET - self._charged,
+                self._ranges.count == 0,
+            )
+            if not n:
+                return
             var first = (
                 self._framer.number - len(w.storage.rows) + self._index + 1
             )
@@ -547,6 +551,36 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
             self._ranges.count += 1
             _submit(executor, k, job, False)
 
+    def _collect(mut self) -> DecodedBatch:
+        var batch = DecodedBatch()
+        while self._ranges.count:
+            var k = self._ranges.front()
+            if len(batch):
+                if len(batch) == self._limit or not _ready(self._executor(), k):
+                    break
+                if len(
+                    self._jobs[k - self._ranges.base].output.index
+                ) > self._limit - len(batch):
+                    break
+            else:
+                _wait(self._executor(), k)
+            self._ranges.pop()
+            ref job = self._jobs[k - self._ranges.base]
+            self._charged -= job.charge
+            if len(job.output.index):
+                var fields = _DecodedPool()
+                swap(fields, job.output)
+                batch._groups.append(
+                    _Group(len(batch) + len(fields.index), fields^)
+                )
+            if job.error:
+                self._pending = job.error.take()
+                self._frame_done = True
+                self._ranges.count = 0
+                self._window = None
+                self._close()
+        return batch^
+
     def _some(self, var item: Self.Element) -> Optional[Self.Element]:
         return item^
 
@@ -556,35 +590,7 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
             return None
         comptime if Self.decoded:
             self._dispatch()
-            var batch = DecodedBatch()
-            while self._ranges.count:
-                var k = self._ranges.front()
-                if len(batch):
-                    if len(batch) == self._limit or not _ready(
-                        self._executor(), k
-                    ):
-                        break
-                    if len(
-                        self._jobs[k - self._ranges.base].output.index
-                    ) > self._limit - len(batch):
-                        break
-                else:
-                    _wait(self._executor(), k)
-                self._ranges.pop()
-                ref job = self._jobs[k - self._ranges.base]
-                self._charged -= job.charge
-                if len(job.output.index):
-                    var fields = _DecodedPool()
-                    swap(fields, job.output)
-                    batch._groups.append(
-                        _Group(len(batch) + len(fields.index), fields^)
-                    )
-                if job.error:
-                    self._pending = job.error.take()
-                    self._frame_done = True
-                    self._ranges.count = 0
-                    self._window = None
-                    self._close()
+            var batch = self._collect()
             if len(batch):
                 var result: Self.Element = batch^
                 return self._some(result^)

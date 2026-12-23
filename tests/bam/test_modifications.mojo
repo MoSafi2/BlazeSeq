@@ -1,6 +1,7 @@
 """Structured MM group parity for text, packed and materialized rows."""
 
 from std.testing import TestSuite, assert_equal, assert_true, assert_raises
+from blazeseq.alignment.modifications import _lookup_modification
 from blazeseq import (
     Alignment,
     AlignmentRecord,
@@ -326,7 +327,7 @@ def check_legacy[A: Alignment](ref row: A, standard: Bool) raises:
     var groups = row.base_modifications()
     assert_equal(groups.value()[0].positions, [1] if standard else [0])
     # Probability tag selection is independent of the MM spelling.
-    var ml = row._modification_tag("ML", "Ml")
+    var ml = _lookup_modification(row.tags(), "ML", "Ml")
     assert_equal(String(ml.value().name()), "Ml" if standard else "ML")
 
 
@@ -375,7 +376,9 @@ def test_legacy_precedence() raises:
     )
     var first = sam.next_view().value()
     assert_equal(len(first.base_modifications().value()), 0)
-    assert_equal(first._modification_tag("ML", "Ml").value().as_int(), 2)
+    assert_equal(
+        _lookup_modification(first.tags(), "ML", "Ml").value().as_int(), 2
+    )
     wrong_type(sam.next_view().value())
     expect_error(sam.next_view().value(), .invalid_base, 0, 0)
     var data = packed(False, "C+m,3;")

@@ -76,6 +76,20 @@ def _merge[T: _Range](mut chunks: List[T]):
         _ = chunks.pop()
 
 
+def _first_window(windows: Span[_Interval, _], tid: Int, pos: Int) -> Int:
+    # Within each reference merged windows have strictly increasing ends.
+    var lo = 0
+    var hi = len(windows)
+    while lo < hi:
+        var mid = (lo + hi) // 2
+        ref w = windows[mid]
+        if w.id < tid or (w.id == tid and w.end <= pos):
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+
 trait _PlanStorage(Deinitable, Movable):
     def _pileup_target(self, tid: Int, pos: Int, mut window: Int) -> Int:
         ...
@@ -164,12 +178,17 @@ struct _PlanView[w: ImmOrigin, c: ImmOrigin](_PlanStorage):
                 pass
         var id = row.reference_id().or_else(-1)
         var pos = row.position().or_else(-1)
-        for w in self._windows:
-            if (
-                id == w.id
-                and pos >= 0
-                and pos < w.end
-                and row.overlap_end().or_else(-1) > w.start
-            ):
-                return True
-        return False
+        if id < 0 or pos < 0:
+            return False
+        var i = 0 if len(self._windows) == 1 else _first_window(
+            self._windows, id, pos
+        )
+        if i == len(self._windows):
+            return False
+        ref window = self._windows[i]
+        # Only the earliest possible window can improve the overlap test.
+        return (
+            id == window.id
+            and pos < window.end
+            and row.overlap_end().or_else(-1) > window.start
+        )

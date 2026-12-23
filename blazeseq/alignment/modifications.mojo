@@ -1,5 +1,6 @@
 """On-demand parsing of SAM MM groups into stored sequence coordinates."""
 
+from .tags import TagCollection
 from .fields import (
     AlignmentBases,
     AlignmentSequence,
@@ -304,6 +305,39 @@ struct _MMParser[o: ImmOrigin](Movable):
             raise self._error(.invalid_terminator)
         self.group += 1
         return BaseModificationGroup(base, strand, status, codes^, positions^)
+
+
+def _lookup_modification[
+    T: TagCollection
+](tags: T, standard: StringSpan, legacy: StringSpan) raises -> Optional[
+    T.Iter.Element
+]:
+    """Prefer the standard spelling even when its value is malformed."""
+    var tag = tags.get(standard)
+    if tag:
+        return tag^
+    return tags.get(legacy)
+
+
+def _validate_mn[
+    T: TagCollection
+](tags: T, sequence_length: Int) raises ModificationError:
+    """Check MN even when missing SEQ prevents a length comparison."""
+    var tag: Optional[T.Iter.Element]
+    try:
+        tag = tags.get("MN")
+    except:
+        raise ModificationError(.tag_access, None, None)
+    if case .some(field) = tag:
+        var recorded: Int
+        try:
+            recorded = field.as_int()
+        except:
+            raise ModificationError(.invalid_mn, None, None)
+        if recorded < 0:
+            raise ModificationError(.invalid_mn, None, None)
+        if sequence_length and recorded != sequence_length:
+            raise ModificationError(.sequence_length_mismatch, None, None)
 
 
 def _parse_modifications[

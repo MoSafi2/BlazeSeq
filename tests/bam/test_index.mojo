@@ -285,5 +285,81 @@ def test_independent_index() raises:
     assert_true(not both.next_view())
 
 
+def test_sparse_window_union() raises:
+    # Include empty, adjacent, duplicate and out-of-order windows. Compare
+    # both the normalized file ranges and ordered hits to independent scans.
+    from blazeseq.alignment.query import _Chunk, _merge
+
+    for suffix in [".bai", ".csi"]:
+        var reader = BamReader(BAM)
+        var idx = Index(BAM + suffix)
+        var regions: List[Region] = [
+            Region("chr2", 99, 100),
+            Region("chr1", 49999, 50000),
+            Region("chr1", 2, 5),
+            Region("chr1", 0, 2),
+            Region("chr1", 30002, 30003),
+            Region("chr1", 30002, 30003),
+            Region("chr1", 8, 8),
+        ]
+        for i in range(250, 0, -1):
+            regions.append(Region("chr1", i * 167, i * 167 + 1))
+        var chunks = List[_Chunk]()
+        for region in regions:
+            var single = idx.plan(reader.header(), region)
+            chunks.extend(Span(single._chunks))
+        _merge(chunks)
+        var plan = idx.plan(reader.header(), regions)
+        assert_equal(plan.chunk_count(), len(chunks))
+        for i in range(len(chunks)):
+            assert_equal(plan._chunks[i].start, chunks[i].start)
+            assert_equal(plan._chunks[i].end, chunks[i].end)
+
+        var expected = String()
+        while case .some(row) = reader.next_view():
+            var pos = row.position().or_else(-1)
+            var end = row.overlap_end().or_else(-1)
+            for region in regions:
+                if (
+                    region.name == row.reference_name()
+                    and region.start < region.end
+                    and pos < region.end
+                    and end > region.start
+                ):
+                    expected.write(row.qname(), " ")
+                    break
+        var hits = reader.execute(plan)
+        var actual = String()
+        while case .some(row) = hits.next_view():
+            actual.write(row.qname(), " ")
+        assert_equal(actual, expected)
+
+
+def test_parent_bin_minimum_linear_bound() raises:
+    # One BAI parent bin, one chunk [10, 90), two non-monotone bounds.
+    var raw = List[Byte](length=56, fill=0)
+    raw[0] = 66
+    raw[1] = 65
+    raw[2] = 73
+    raw[3] = 1
+    raw[4] = 1
+    raw[8] = 1
+    raw[16] = 1
+    raw[20] = 10
+    raw[28] = 90
+    raw[36] = 2
+    raw[40] = 60
+    raw[48] = 20
+    var index = Index(Span(raw))
+    var sam = SamReader(MemoryReader("@SQ\tSN:r\tLN:100000\n"))
+    var regions: List[Region] = [Region("r", 1, 2), Region("r", 17000, 17001)]
+    var plan = index.plan(sam.header(), regions)
+    assert_equal(plan.chunk_count(), 1)
+    assert_equal(plan._chunks[0].start, UInt64(20))
+    regions.append(Region("r", 35000, 35001))
+    var missing = index.plan(sam.header(), regions)
+    assert_equal(missing._chunks[0].start, UInt64(10))
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

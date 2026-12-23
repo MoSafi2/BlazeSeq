@@ -9,8 +9,10 @@ from .modifications import (
     BaseModificationGroup,
     ModificationError,
     _parse_modifications,
+    _lookup_modification,
+    _validate_mn,
 )
-from .tags import AlignmentTags, AlignmentTag, TagCollection, _validate_tags
+from .tags import AlignmentTags, TagCollection, _validate_tags
 from .fields import (
     AlignmentBases,
     QualityScores,
@@ -176,49 +178,6 @@ trait Alignment:
         """Look up a two-character auxiliary key."""
         return self.tags().get(name)
 
-    def _modification_tag[
-        borrow: ImmOrigin
-    ](
-        ref[borrow] self, standard: StringSpan, legacy: StringSpan
-    ) raises ModificationError -> Optional[Self.Tags[borrow].Iter.Element]:
-        try:
-            return Self._lookup_modification(self.tags(), standard, legacy)
-        except:
-            raise ModificationError(.tag_access, None, None)
-
-    @staticmethod
-    def _lookup_modification[
-        T: TagCollection
-    ](tags: T, standard: StringSpan, legacy: StringSpan) raises -> Optional[
-        T.Iter.Element
-    ]:
-        """Prefer the standard spelling even when its value is malformed."""
-        var tag = tags.get(standard)
-        if tag:
-            return tag^
-        return tags.get(legacy)
-
-    @staticmethod
-    def _validate_mn[
-        T: TagCollection
-    ](tags: T, sequence_length: Int) raises ModificationError:
-        """Check MN even when missing SEQ prevents a length comparison."""
-        var tag: Optional[T.Iter.Element]
-        try:
-            tag = tags.get("MN")
-        except:
-            raise ModificationError(.tag_access, None, None)
-        if case .some(field) = tag:
-            var recorded: Int
-            try:
-                recorded = field.as_int()
-            except:
-                raise ModificationError(.invalid_mn, None, None)
-            if recorded < 0:
-                raise ModificationError(.invalid_mn, None, None)
-            if sequence_length and recorded != sequence_length:
-                raise ModificationError(.sequence_length_mismatch, None, None)
-
     def base_modifications(
         self,
     ) raises ModificationError -> Optional[List[BaseModificationGroup]]:
@@ -236,7 +195,7 @@ trait Alignment:
         var tag: Optional[type_of(tags).Iter.Element]
         try:
             tags = self.tags()
-            tag = Self._lookup_modification(tags, "MM", "Mm")
+            tag = _lookup_modification(tags, "MM", "Mm")
         except:
             raise ModificationError(.tag_access, None, None)
         if case .some(field) = tag:
@@ -247,7 +206,7 @@ trait Alignment:
                 BaseModificationGroup
             ]:
                 var sequence = self.sequence()
-                Self._validate_mn(tags, len(sequence))
+                _validate_mn(tags, len(sequence))
                 return _parse_modifications(
                     data, sequence, self.flags().is_reverse()
                 )
@@ -421,18 +380,6 @@ struct _Slice(ImplicitlyCopyable):
         return StringSpan(unsafe_from_utf8=self.get(data))
 
 
-enum _Storage(Equatable, TrivialRegisterPassable):
-    # A retained row preserves its encoding and validation state. Pending
-    # BAM uses physical field ranges until a logical field is requested.
-    case sam
-    case bam
-    case sam_pending
-    case bam_pending
-
-    def packed(self) -> Bool:
-        return self == .bam or self == .bam_pending
-
-
 @fieldwise_init
 struct _Core(ImplicitlyCopyable):
     # BAM stores signed 32-bit coordinates. SAM checks them before narrowing.
@@ -444,11 +391,10 @@ struct _Core(ImplicitlyCopyable):
     var tlen: Int32
     var flags: AlignmentFlags
     var mapq: Byte
-    var storage: _Storage
 
     @staticmethod
     def missing() -> Self:
-        return Self(-1, -1, -1, -1, 0, AlignmentFlags.UNMAPPED, 255, .sam)
+        return Self(-1, -1, -1, -1, 0, AlignmentFlags.UNMAPPED, 255)
 
 
 @fieldwise_init
@@ -462,9 +408,14 @@ struct _Layout(ImplicitlyCopyable):
     var mate: _Slice
     var bases: _Slice
     var scores: _Slice
-    var tags: _Slice
-    var length: Int
+    var tags_start: Int
     var core: _Core
+
+    def sequence_length[e: Int](self) -> Int:
+        comptime if e == SAM:
+            return self.bases.end - self.bases.start
+        # Physical QUAL contains a byte per base even for missing scores.
+        return self.tags_start - self.scores.start
 
     def _same_reference(self) -> Bool:
         # Equal *unresolved* SAM IDs can name distinct references. Use the
@@ -479,7 +430,7 @@ struct _Layout(ImplicitlyCopyable):
     ](self, data: Span[Byte, o]) -> AlignmentSequence[o, encoding]:
         return AlignmentSequence[o, encoding](
             self.bases.get(data),
-            self.length,
+            self.sequence_length[encoding](),
         )
 
     def quality_view[
@@ -689,11 +640,10 @@ struct AlignmentView[
                 self._ref_slice(True),
             )
         else:
-            var layout = self._layout
-            if layout.core.storage == .sam_pending:
-                _validate_tags(self.raw_tags(), False)
-                layout.core.storage = .sam
-            return layout
+            comptime if Self.encoding == SAM:
+                if len(self.raw_tags()):
+                    _validate_tags(self.raw_tags(), False)
+            return self._layout
 
     def qname[
         borrow: ImmOrigin
@@ -726,7 +676,7 @@ struct AlignmentView[
         comptime if Self.encoding == BAM:
             return self._layout.bounds.sequence_length()
         else:
-            return self._layout.length
+            return self._layout.sequence_length[Self.encoding]()
 
     def sequence[
         borrow: ImmOrigin
@@ -772,7 +722,7 @@ struct AlignmentView[
         comptime if Self.encoding == BAM:
             _ = self._layout.bounds.logical_cigar[True](self._data)
         else:
-            if self._core().storage == .sam_pending:
+            if Self.encoding == SAM and len(self.raw_tags()):
                 _validate_tags(self.raw_tags(), False)
         return AlignmentTags(_checked=self.raw_tags(), packed=self.is_bam())
 
@@ -781,7 +731,13 @@ struct AlignmentView[
         comptime if Self.encoding == BAM:
             return self._data[Int(self._layout.bounds.aux) :]
         else:
-            return self._layout.tags.get(self._data)
+            return self._data[self._layout.tags_start :]
+
+    def _own[e: Int](self) -> AlignmentRecord[e]:
+        comptime assert e == Self.encoding
+        return AlignmentRecord[e](
+            rebind[AlignmentView[Self.o, Self.h, e, Self.retained]](self)
+        )
 
     def _store[e: Int](self, mut record: AlignmentRecord[e]):
         # A reader and its borrowed row have the same encoding.
@@ -791,10 +747,6 @@ struct AlignmentView[
         comptime assert (
             Self.encoding != BAM
         ), "Decoded reads require a checked layout"
-        debug_assert(
-            self._layout.core.storage == .bam
-            or self._layout.core.storage == .sam
-        )
         record._replace[Self.encoding](
             self._data, self._references, self._layout
         )
@@ -865,7 +817,6 @@ struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
                 missing,
                 missing,
                 missing,
-                missing,
                 0,
                 _Core.missing(),
             )
@@ -874,26 +825,39 @@ struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
         o: ImmOrigin, h: ImmOrigin, e: Int, r: Bool
     ](out self: AlignmentRecord[e], row: AlignmentView[o, h, e, r]):
         """Infer the storage format from a borrowed alignment."""
-        self = AlignmentRecord[e]()
-        self.replace(row)
+        self._data = List[Byte]()
+        self._layout = AlignmentRecord[e]._copy_into(self._data, row)
 
     def replace[
         o: ImmOrigin, h: ImmOrigin, r: Bool
     ](mut self, row: AlignmentView[o, h, Self.encoding, r]):
         """Copy an alignment of the same format, reusing this record's storage.
         """
-        self._data.clear()
-        self._data.extend(row._data)
+        self._layout = Self._copy_into(self._data, row)
+
+    @staticmethod
+    def _copy_into[
+        o: ImmOrigin, h: ImmOrigin, r: Bool
+    ](
+        mut dst: List[Byte], row: AlignmentView[o, h, Self.encoding, r]
+    ) -> Self._LayoutType:
+        dst.clear()
         comptime if Self.encoding == BAM:
-            var end = len(self._data)
-            var reference = row._ref_slice(False)
-            self._data.extend(reference.get(row._references))
-            var split = len(self._data)
-            if row._core().ref_id != row._core().mate_id:
-                self._data.extend(row._ref_slice(True).get(row._references))
-            self._layout = _Packed(row._layout.bounds, _NameBounds(end, split))
+            var reference = row._ref_slice(False).get(row._references)
+            var mate = _Slice(0, 0)
+            var core = row._core()
+            if core.ref_id != core.mate_id:
+                mate = row._ref_slice(True)
+            var end = len(row._data)
+            var split = end + len(reference)
+            dst.reserve(split + (mate.end - mate.start))
+            dst.extend(row._data)
+            dst.extend(reference)
+            dst.extend(mate.get(row._references))
+            return _Packed(row._layout.bounds, _NameBounds(end, split))
         else:
-            self._layout = row._layout
+            dst.extend(row._data)
+            return row._layout
 
     def view(
         self,

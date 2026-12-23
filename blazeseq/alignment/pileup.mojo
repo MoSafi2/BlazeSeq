@@ -1,8 +1,9 @@
 """Single-source coordinate-sorted pileup with borrowed columns."""
 
-from .fields import BAM, CigarKind, CigarOp
+from .fields import BAM, CigarKind, CigarOp, _CigarStats, AlignmentCigar
+from blazeseq.bam.decode import _cigar_stats
 from .projection import _Coordinates, _Run
-from .record import AlignmentRecord
+from .record import AlignmentRecord, _Slice
 from .reader import _AlignmentReader
 
 
@@ -27,10 +28,19 @@ struct _Active[e: Int](Movable):
         self.quality_length = 0
 
     def reset(
-        mut self, mut incoming: AlignmentRecord[Self.e], start: Int, end: Int
+        mut self,
+        mut incoming: AlignmentRecord[Self.e],
+        start: Int,
+        end: Int,
+        cigar: _Slice,
+        stats: _CigarStats,
     ) raises:
         swap(self.row, incoming)
-        self.row.cigar().decode_into(self.ops)
+        # The validated range is relative to the retained body, including CG.
+        var data = cigar.get(Span(self.row._data))
+        AlignmentCigar[type_of(data).origin, Self.e == BAM](
+            data, stats
+        ).decode_into(self.ops)
         # Validate once per active row, never once per pileup column.
         self.quality_length = len(self.row.quality().checked())
         self.cursor = _Coordinates(0, start)
@@ -181,13 +191,18 @@ struct _Sweep[e: Int](Movable):
         self.free = List[Int]()
 
     def add(
-        mut self, mut row: AlignmentRecord[Self.e], start: Int, end: Int
+        mut self,
+        mut row: AlignmentRecord[Self.e],
+        start: Int,
+        end: Int,
+        cigar: _Slice,
+        stats: _CigarStats,
     ) raises:
         if not len(self.free):
             self.free.append(len(self.slots))
             self.slots.append(_Active[Self.e]())
         var i = self.free.pop()
-        self.slots[i].reset(row, start, end)
+        self.slots[i].reset(row, start, end, cigar, stats)
         self.active.append(i)
 
     def advance(mut self, position: Int):
@@ -215,6 +230,8 @@ struct Pileup[R: _AlignmentReader](Movable):
     var _pending_id: Int
     var _pending_start: Int
     var _pending_end: Int
+    var _cigar: _Slice
+    var _stats: _CigarStats
     var _reference_id: Int
     var _next_position: Int
     var _window: Int
@@ -226,6 +243,8 @@ struct Pileup[R: _AlignmentReader](Movable):
         self._pending = AlignmentRecord[Self.e]()
         self._pending_id = -1
         self._pending_start = -1
+        self._cigar = _Slice(0, 0)
+        self._stats = _CigarStats(0, 0, 0)
         self._pending_end = 0  # No lookahead yet. EOF is -1.
         self._reference_id = -1
         self._next_position = 0
@@ -249,7 +268,19 @@ struct Pileup[R: _AlignmentReader](Movable):
                 raise Error("Pileup input is not coordinate sorted")
             self._pending_id = tid
             self._pending_start = pos
-            self._pending_end = pos + self._pending.reference_span()
+            # Keep offsets rather than a borrow into the movable pending row.
+            # A clipped row may never need an operation buffer.
+            comptime if Self.e == BAM:
+                var data = self._pending.view()._data
+                var bounds = self._pending._layout.bounds
+                self._cigar = bounds.logical_cigar[False](data)
+                self._stats = _cigar_stats(
+                    self._cigar.get(data), bounds.sequence_length()
+                )
+            else:
+                self._cigar = self._pending._layout.cigar
+                self._stats = self._pending._layout.stats
+            self._pending_end = pos + self._stats.span
             if self._pending_end > pos:
                 return
         self._pending_end = -1
@@ -277,7 +308,11 @@ struct Pileup[R: _AlignmentReader](Movable):
             ):
                 if self._pending_end > self._next_position:
                     self._sweep.add(
-                        self._pending, self._pending_start, self._pending_end
+                        self._pending,
+                        self._pending_start,
+                        self._pending_end,
+                        self._cigar,
+                        self._stats,
                     )
                 self._read_ahead()
             self._sweep.advance(self._next_position)

@@ -12,18 +12,52 @@ from .fields import (
     BAM,
 )
 from .tags import AlignmentTags
-from .decoded_tags import DecodedTag, DecodedTags, _TagStore
+from .decoded_tags import DecodedTags, _TagStore
 
 
-def _append_tags(mut store: _TagStore, data: Span[Byte, _], layout: _Layout):
+def _save(mut names: List[Byte], name: StringSpan) -> _Slice:
+    var start = len(names)
+    names.extend(name.as_bytes())
+    return _Slice(start, len(names))
+
+
+def _append_fields[
+    e: Int
+](
+    data: Span[Byte, _],
+    references: Span[Byte, _],
+    layout: _Layout,
+    mut names: List[Byte],
+    mut bases: List[Byte],
+    mut scores: List[Byte],
+    mut ops: List[CigarOp],
+    mut store: _TagStore,
+) -> Tuple[_Slice, _Slice, _Slice]:
+    var name = _save(names, layout.name.text(data))
+    var reference = _save(names, layout.reference.text(references))
+    var mate = reference if layout._same_reference() else _save(
+        names, layout.mate.text(references)
+    )
+    # SAM is only materialized into a single owner. BAM can also append
+    # directly to a batch without clearing any preceding row.
+    comptime if e == SAM:
+        layout.sequence_view[e](data).decode_into(bases)
+        layout.quality_view[e](data).decode_into(scores)
+    else:
+        layout.sequence_view[e](data)._write_packed(bases, len(bases))
+        scores.extend(layout.scores.get(data))
+    for op in layout.cigar_view[e](data):
+        ops.append(op)
+
     # Suppress the physical CG only when it supplied the logical CIGAR.
-    var packed = layout.core.storage.packed()
-    var expanded = packed and layout.cigar.start > layout.tags.start
-    var tags = AlignmentTags(_checked=layout.tags.get(data), packed=packed)
+    comptime packed = e != SAM
+    var expanded = packed and layout.cigar.start > layout.tags_start
+    var tags = AlignmentTags(_checked=data[layout.tags_start :], packed=packed)
     for field in tags:
         if expanded and field.name() == "CG":
             continue
         store.append(field)
+    return name, reference, mate
 
 
 @fieldwise_init
@@ -164,10 +198,15 @@ struct DecodedAlignment(Movable, _AlignmentScalars):
     def replace[o: ImmOrigin](mut self, row: DecodedAlignmentView[o]):
         """Retain a decoded row without re-parsing BAM."""
         self._names.clear()
-        self._name = self._save(row.qname())
-        self._reference = self._save(row.reference_name())
-        self._mate = self._save(row.mate_reference_name())
+        self._name = _save(self._names, row.qname())
+        self._reference = _save(self._names, row.reference_name())
         self._scalars = row._core()
+        self._mate = (
+            self._reference if self._scalars.ref_id
+            == self._scalars.mate_id else _save(
+                self._names, row.mate_reference_name()
+            )
+        )
         row.sequence().decode_into(self._bases)
         row.quality().decode_into(self._scores)
         row.cigar().decode_into(self._ops)
@@ -176,11 +215,6 @@ struct DecodedAlignment(Movable, _AlignmentScalars):
         var tags = row.tags()
         for i in range(tags._start, tags._end):
             self._tags._copy_from(tags._store[], i)
-
-    def _save(mut self, name: StringSpan) -> _Slice:
-        var start = len(self._names)
-        self._names.extend(name.as_bytes())
-        return _Slice(start, len(self._names))
 
     def replace[
         o: ImmOrigin, h: ImmOrigin, e: Int
@@ -198,20 +232,22 @@ struct DecodedAlignment(Movable, _AlignmentScalars):
         layout: _Layout,
     ):
         self._names.clear()
-        self._name = self._save(layout.name.text(data))
-        self._reference = self._save(layout.reference.text(references))
-        self._mate = (
-            self._reference if layout._same_reference() else self._save(
-                layout.mate.text(references)
-            )
+        self._bases.clear()
+        self._scores.clear()
+        self._ops.clear()
+        self._tags.clear()
+        self._name, self._reference, self._mate = _append_fields[e](
+            data,
+            references,
+            layout,
+            self._names,
+            self._bases,
+            self._scores,
+            self._ops,
+            self._tags,
         )
         self._scalars = layout.core
-        layout.sequence_view[e](data).decode_into(self._bases)
-        layout.quality_view[e](data).decode_into(self._scores)
-        layout.cigar_view[e](data).decode_into(self._ops)
         self._stats = layout.stats
-        self._tags.clear()
-        _append_tags(self._tags, data, layout)
 
     def qname[
         borrow: ImmOrigin
@@ -287,7 +323,8 @@ struct DecodedAlignment(Movable, _AlignmentScalars):
 @fieldwise_init
 struct _RowEnds(ImplicitlyCopyable):
     var core: _Core
-    var stats: _CigarStats
+    var query: Int
+    var span: Int
     var name: UInt32
     var ref_end: UInt32
     var mate_start: UInt32
@@ -329,36 +366,33 @@ struct _DecodedPool(Movable):
         return (
             max(
                 n,
-                len(self.seq) + layout.length,
+                len(self.seq) + layout.sequence_length[BAM](),
                 len(self.scores) + len(layout.scores.get(data)),
                 len(self.ops) + layout.stats.count,
-                len(self.tags.entries) + len(layout.tags.get(data)) // 4,
+                len(self.tags.entries) + len(data[layout.tags_start :]) // 4,
             )
             <= 0xFFFFFFFF
         )
 
     def append(mut self, data: Span[Byte, _], names: Span[Byte, _], l: _Layout):
-        self.names.extend(l.name.get(data))
-        var name = len(self.names)
-        self.names.extend(l.reference.get(names))
-        var ref_end = len(self.names)
-        var mate = name
-        if not l._same_reference():
-            mate = ref_end
-            self.names.extend(l.mate.get(names))
-        var s = l.sequence_view[BAM](data)
-        s._write_packed(self.seq, len(self.seq))
-        self.scores.extend(l.scores.get(data))
-        for op in l.cigar_view[BAM](data):
-            self.ops.append(op)
-        _append_tags(self.tags, data, l)
+        var name, reference, mate = _append_fields[BAM](
+            data,
+            names,
+            l,
+            self.names,
+            self.seq,
+            self.scores,
+            self.ops,
+            self.tags,
+        )
         self.index.append(
             _RowEnds(
                 l.core,
-                l.stats,
-                UInt32(name),
-                UInt32(ref_end),
-                UInt32(mate),
+                l.stats.query,
+                l.stats.span,
+                UInt32(name.end),
+                UInt32(reference.end),
+                UInt32(mate.start),
                 UInt32(len(self.names)),
                 UInt32(len(self.seq)),
                 UInt32(len(self.scores)),
@@ -460,9 +494,12 @@ struct DecodedAlignmentView[o: ImmOrigin](
         b: ImmOrigin
     ](ref[b] self) -> DecodedCigar[type_of(Span(self._pool[].ops)).origin]:
         ref m = self._pool[].index[self._index]
+        var start = Int(
+            self._pool[].index[self._index - 1].ops
+        ) if self._index else 0
         return DecodedCigar(
-            Span(self._pool[].ops)[Int(m.ops) - m.stats.count : Int(m.ops)],
-            m.stats,
+            Span(self._pool[].ops)[start : Int(m.ops)],
+            _CigarStats(Int(m.ops) - start, m.query, m.span),
         )
 
     def tags[
