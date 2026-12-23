@@ -140,7 +140,7 @@ def _await_change(p: _Handle):
 def _input_available(p: _Handle, width: Int) -> Bool:
     # Exactly one feeder. Only it can increase the admitted count.
     _lock(p)
-    while p[].admitted == width and not p[].stop:
+    while p[].admitted >= width and not p[].stop:
         _await_change(p)
     var running = not p[].stop
     _unlock(p)
@@ -150,7 +150,9 @@ def _input_available(p: _Handle, width: Int) -> Bool:
 def _retire_input(p: _Handle, width: Int):
     _lock(p)
     debug_assert(0 < p[].admitted <= width, "Invalid input window")
-    if p[].admitted == width:
+    # A range-limited feeder can also be waiting for the last group to
+    # retire before reading past the requested endpoint.
+    if p[].admitted == width or p[].admitted == 1:
         _notify_completion(p)
     p[].admitted -= 1
     _unlock(p)

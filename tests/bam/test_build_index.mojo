@@ -369,5 +369,25 @@ def test_offset_validation() raises:
             _ = builder^.finish()
 
 
+def test_parallel_query_to_decoded_batches() raises:
+    var data = member(header(HD, 1))
+    var block = List[Byte]()
+    var row = _row(0, 1)
+    for _ in range(1000):
+        block.extend(Span(row))
+    var compressed = member(block)
+    for _ in range(7):
+        data.extend(Span(compressed))
+    data.extend(member(_row(-1, -1, True)))
+    var r = BamReader(MemoryReader(data^), workers=4)
+    var idx = _scan(r)
+    var hits = r.query(idx, "r", 1, 2)
+    assert_true(Bool(hits.next_view()))
+    var total = 0
+    for batch in r^.batches[decoded=True](max_records=127):
+        total += len(batch)
+    assert_equal(total, 7000)
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

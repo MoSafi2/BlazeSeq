@@ -205,6 +205,11 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         self._number = 0
         self._failed = False
 
+    def _hint_range(
+        mut self, start: VirtualOffset, end: VirtualOffset
+    ) where _indexed[Self.R]:
+        self._buffer.source._hint_range(start, end)
+
     def has_more(self) -> Bool:
         """Check for possible input. Use next_view() to confirm clean EOF."""
         return not self._failed and (

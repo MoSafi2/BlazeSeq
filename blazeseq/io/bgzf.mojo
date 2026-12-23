@@ -28,6 +28,7 @@ from blazeseq.io.readers import (
 comptime _LIMIT = 65536
 comptime _GROUP_BYTES = 2 * _LIMIT
 comptime _GROUP_MEMBERS = 64
+comptime _PARALLEL_QUERY_BYTES = 2 * _GROUP_BYTES
 
 
 def _u16(data: Span[Byte, _], i: Int) -> Int:
@@ -137,7 +138,7 @@ struct _Group(_Task):
         self.error = String()
         self.terminal = False
 
-    def fill[R: Reader](mut self, mut src: BufferedReader[R]):
+    def fill[R: Reader](mut self, mut src: BufferedReader[R], mut budget: Int):
         self.frames.clear()
         self.terminal = False
         self.error = String()
@@ -147,7 +148,8 @@ struct _Group(_Task):
         # input. The first frame beyond the budget stays in the source.
         try:
             while (
-                len(self.frames) < _GROUP_MEMBERS
+                budget > 0
+                and len(self.frames) < _GROUP_MEMBERS
                 and len(self.data) < _GROUP_BYTES
             ):
                 var size, n = _frame(src)
@@ -158,6 +160,7 @@ struct _Group(_Task):
                     break
                 self.frames.append((size, n))
                 self.data.extend(src.take(size))
+                budget -= size
         except e:
             self.terminal = True
             self.error = String("BGZF input failure: ", e)
@@ -193,21 +196,30 @@ struct _Stream[R: Reader](Movable):
     # input between launch and join. Group ownership passes under pool.mutex.
     var input: BufferedReader[Self.R]
     var groups: List[_Group]
+    var budget: Int
     var pool: _Handle
 
     def __init__(out self, var source: Self.R, pool: _Handle) raises:
         self.input = BufferedReader(source^, _GROUP_BYTES)
         self.groups = List[_Group]()
         self.pool = pool
+        self.budget = Int.max
 
 
 def _feed[R: Reader](stream: Pointer[_Stream[R], MutUntrackedOrigin]) -> Int:
     var p = stream[].pool
     var width = len(stream[].groups)
     var i = 0
+    var budget = stream[].budget
     while _input_available(p, width):
+        # The caller retires the final group only when requesting more
+        # input. A seek or close cancels this wait like normal backpressure.
+        if budget <= 0:
+            if not _input_available(p, 1):
+                return 0
+            budget = Int.max
         ref group = stream[].groups.unsafe_ptr().unsafe_offset(i)[]
-        group.fill(stream[].input)
+        group.fill(stream[].input, budget)
         var terminal = group.terminal
         _submit(p, i, group, True)
         if terminal:
@@ -219,6 +231,9 @@ def _feed[R: Reader](stream: Pointer[_Stream[R], MutUntrackedOrigin]) -> Int:
 trait _BgzfSource(Reader, Tellable):
     """A refill publishes bytes from one member, allowing read-ahead correction.
     """
+
+    def _hint_range(mut self, start: VirtualOffset, end: VirtualOffset):
+        ...
 
     def _batch_member(mut self, mut data: List[Byte]) raises -> Bool:
         ...
@@ -287,6 +302,7 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
     var _group: Int
     var _frame_index: Int
     var _prefetch: Bool
+    var _serial_until: Int
     var _next_block: Int
     var _block: Int
     var _pos: Int
@@ -317,6 +333,7 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
         if workers < 1 or workers > 64:
             raise Error("Expected 1 to 64 BGZF workers")
         self._workers = workers
+        self._serial_until = 0
         self._next_block = 0
         comptime if Self.R == FileReader:
             self._prefetch = seekable(rebind[FileReader](source).handle)
@@ -379,6 +396,8 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
         self._close()
         self._stream[].input.source.seek(rebind[Self.R.Position](addr))
         self._stream[].input._after_seek(addr)
+        self._serial_until = 0
+        self._stream[].budget = Int.max
         self._next_block = addr
         self._expect_member = addr == 0
         self._group = 0
@@ -394,6 +413,15 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
                 raise Error("BGZF offset beyond member")
             self._pos = position.within()
         self._failed = False
+
+    def _hint_range(mut self, start: VirtualOffset, end: VirtualOffset):
+        # Called immediately after seek, which may have decoded the first
+        # member. Include the end member only for a nonzero inner offset.
+        var limit = end.compressed() + Int(end.within() != 0)
+        if end.compressed() - start.compressed() < _PARALLEL_QUERY_BYTES:
+            self._serial_until = limit
+        else:
+            self._stream[].budget = limit - self._next_block
 
     def exhausted(self) -> Bool:
         """Return whether the source has reached clean EOF."""
@@ -450,7 +478,11 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
         self._close()
 
     def _advance(mut self) raises -> Bool:
-        if self._workers == 1 or not self._prefetch:
+        if (
+            self._workers == 1
+            or not self._prefetch
+            or self._next_block < self._serial_until
+        ):
             return self._serial()
         if not self._pool.active():
             self._start()

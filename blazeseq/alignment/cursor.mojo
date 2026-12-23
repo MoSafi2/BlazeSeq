@@ -19,6 +19,9 @@ trait _QuerySource(_IndexSource):
     def seek(mut self, position: VirtualOffset) raises:
         ...
 
+    def _hint_range(mut self, start: VirtualOffset, end: VirtualOffset):
+        ...
+
     def query[
         o: MutOrigin
     ](
@@ -30,14 +33,14 @@ trait _QuerySource(_IndexSource):
     ) raises -> _Query[Self, o]:
         """Select overlaps with one zero-based, half-open interval."""
         var plan = index._plan_one(self.header(), name, start, end)
-        return _Query(Pointer(to=self), plan^, 0, False, False)
+        return _Query(Pointer(to=self), plan^, 0, 0, False, False)
 
     def query[
         o: MutOrigin
     ](ref[o] self, index: Index, region: Region) raises -> _Query[Self, o]:
         """Build a private plan and traverse its matching records."""
         var plan = index.plan(self.header(), region)
-        return _Query(Pointer(to=self), plan^, 0, False, False)
+        return _Query(Pointer(to=self), plan^, 0, 0, False, False)
 
     def query_many[
         o: MutOrigin
@@ -46,7 +49,7 @@ trait _QuerySource(_IndexSource):
     ]:
         """Visit the union of intervals in file order, once per record."""
         var plan = index.plan(self.header(), regions)
-        return _Query(Pointer(to=self), plan^, 0, False, False)
+        return _Query(Pointer(to=self), plan^, 0, 0, False, False)
 
     def query_unmapped[
         o: MutOrigin
@@ -57,7 +60,7 @@ trait _QuerySource(_IndexSource):
         """
         index._check(self.header())
         var plan = index.plan_unmapped(include_placed=include_placed)
-        return _Query(Pointer(to=self), plan^, 0, False, False)
+        return _Query(Pointer(to=self), plan^, 0, 0, False, False)
 
     def execute[
         o: MutOrigin
@@ -70,7 +73,7 @@ trait _QuerySource(_IndexSource):
             raise Error("Alignment plan format mismatch")
         if plan._reference_count != self.header().reference_count():
             raise Error("Alignment plan reference count mismatch")
-        return _Query(Pointer(to=self), plan._view(), 0, False, False)
+        return _Query(Pointer(to=self), plan._view(), 0, 0, False, False)
 
 
 @fieldwise_init
@@ -84,6 +87,7 @@ struct _Query[
     var _src: Pointer[Self.S, Self.o]
     var _plan: Self.P
     var _i: Int
+    var _window: Int
     var _started: Bool
     var _failed: Bool
 
@@ -105,9 +109,18 @@ struct _Query[
         while case .some(chunk) = self._plan._chunk(
             self._i, self._src[]._first_offset().packed
         ):
+            # Indexed data is coordinate sorted. Skip both the unread tail
+            # of the active chunk and any later chunks for expired windows.
+            if self._window > chunk.last_window:
+                self._started = False
+                self._i += 1
+                continue
             if not self._started:
                 try:
-                    self._src[].seek(VirtualOffset(chunk.start))
+                    var start = VirtualOffset(chunk.start)
+                    self._src[].seek(start)
+                    if chunk.end != ~UInt64(0):
+                        self._src[]._hint_range(start, VirtualOffset(chunk.end))
                 except e:
                     raise ParseError(String(e), 1, 0, 0)
                 self._started = True
@@ -133,7 +146,7 @@ struct _Query[
                         )
                     )
                 try:
-                    if self._plan._matches(row):
+                    if self._plan._matches(row, self._window):
                         self._failed = False
                         return row
                 except e:
