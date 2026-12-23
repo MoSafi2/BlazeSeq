@@ -8,18 +8,20 @@ from blazeseq.alignment.query import _PlanStorage, AlignmentQueryPlan
 from blazeseq.alignment import AlignmentHeader, AlignmentView
 from blazeseq.errors import ParseError
 from std.pathlib import Path
+from std.builtin.rebind import downcast
 from blazeseq.io import (
     Reader,
     FileReader,
     GzipReader,
     LineIterator,
+    BufferedReader,
     Tellable,
     Seekable,
     BgzfBackend,
     BgzfReader,
     VirtualOffset,
 )
-from blazeseq.io.bgzf import _positioned, _indexed
+from blazeseq.io.bgzf import _positioned, _indexed, _BgzfSource
 from blazeseq.sam.scan import scan, add_header_line
 
 
@@ -37,6 +39,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
 
     comptime encoding = SAM
     comptime Position = VirtualOffset
+    comptime _Source = downcast[Self.R, _BgzfSource]
     comptime _Row[o: MutOrigin, decoded: Bool] = AlignmentView[
         type_of(Span[Self, o]()[0]._lines.buffer.view()).origin
     ]
@@ -145,12 +148,10 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         ref buffer = self._lines.buffer
         return buffer.source._tell(len(buffer))
 
-    def _last_byte(self) -> VirtualOffset where _indexed[Self.R]:
-        return self._lines.buffer.source._tell(len(self._lines.buffer) + 1)
-
-    def _prepare_chunk(mut self, end: UInt64) raises where _indexed[Self.R]:
-        if not len(self._lines.buffer):
-            self._lines.buffer.source._prepare_chunk(end)
+    def _input(
+        ref self,
+    ) -> ref[self] BufferedReader[Self._Source] where _indexed[Self.R]:
+        return self._lines.buffer
 
     def seek(
         mut self, position: VirtualOffset
@@ -158,18 +159,16 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         _indexed[Self.R]
     ) else "SAM seek requires seekable BGZF input":
         """Resume at a saved boundary. Line and record counts restart here."""
-        if position.packed < self._first.packed and position != self._header_end:
+        if (
+            position.packed < self._first.packed
+            and position != self._header_end
+        ):
             raise Error("Cannot seek into the SAM header")
         self._failed = True
         self._lines._after_seek()
         self._lines.buffer.source.seek(rebind[Self.R.Position](position))
         self._number = 0
         self._failed = False
-
-    def _hint_range(
-        mut self, start: VirtualOffset, end: VirtualOffset
-    ) where _indexed[Self.R]:
-        self._lines.buffer.source._hint_range(start, end)
 
     def has_more(self) -> Bool:
         """Check for possible input. Use next_view() to confirm clean EOF."""

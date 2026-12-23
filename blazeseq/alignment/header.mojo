@@ -143,13 +143,16 @@ struct _HeaderRecords[o: ImmOrigin, l: ImmOrigin](Movable):
     def __iter__(var self) -> Self:
         return self^
 
+    def _at(self, i: Int) -> AlignmentHeaderRecord[Self.o]:
+        return AlignmentHeaderRecord(self.lines[i].get(self.text))
+
     def __next__(
         mut self,
     ) raises StopIteration -> AlignmentHeaderRecord[Self.o]:
         while self.offset < len(self.lines):
             var i = self.offset
             self.offset += 1
-            var row = AlignmentHeaderRecord(self.lines[i].get(self.text))
+            var row = self._at(i)
             if not self.kind.byte_length() or row.kind() == self.kind:
                 return row
         raise StopIteration()
@@ -345,11 +348,6 @@ struct AlignmentHeader(Movable):
             result.append(rows[i])
         return result^
 
-    def _record(
-        self, i: Int
-    ) -> AlignmentHeaderRecord[type_of(Span(self._bytes)).origin]:
-        return AlignmentHeaderRecord(self._lines[i].get(Span(self._bytes)))
-
     def info(
         self,
     ) -> Optional[AlignmentHeaderRecord[type_of(Span(self._bytes)).origin]]:
@@ -358,8 +356,8 @@ struct AlignmentHeader(Movable):
         Returns:
             The @HD record when present.
         """
-        if self.line_count() and self._record(0).kind() == "@HD":
-            return self._record(0)
+        if self.line_count() and self.records()._at(0).kind() == "@HD":
+            return self.records()._at(0)
         return None
 
     def read_group(
@@ -374,7 +372,7 @@ struct AlignmentHeader(Movable):
             Its @RG record or None.
         """
         if case .some(i) = _lookup(self.read_groups, id):
-            return self._record(i)
+            return self.records()._at(i)
         return None
 
     def program(
@@ -389,7 +387,7 @@ struct AlignmentHeader(Movable):
             Its @PG record or None.
         """
         if case .some(i) = _lookup(self.programs, id):
-            return self._record(i)
+            return self.records()._at(i)
         return None
 
     def reference(
@@ -403,11 +401,7 @@ struct AlignmentHeader(Movable):
         Returns:
             Name and length, or None outside the dictionary.
         """
-        if id < 0 or id >= len(self._locations):
-            return None
-        return AlignmentReference(
-            id, self._locations[id].text(Span(self._bytes)), self.lengths[id]
-        )
+        return self.references()._get(id)
 
     def sequence(
         self, id: Int
@@ -422,7 +416,7 @@ struct AlignmentHeader(Movable):
         """
         if id < 0 or id >= len(self._sequences):
             return None
-        return self._record(self._sequences[id])
+        return self.records()._at(self._sequences[id])
 
     def reference_id(self, name: StringSpan) -> Optional[Int]:
         """Look up a reference name in the ordered dictionary.
@@ -459,13 +453,15 @@ struct _References[o: ImmOrigin, l: ImmOrigin, n: ImmOrigin](Movable):
     def __iter__(var self) -> Self:
         return self^
 
-    def __next__(
-        mut self,
-    ) raises StopIteration -> AlignmentReference[Self.o]:
-        if self.index >= len(self.locations):
-            raise StopIteration()
-        var i = self.index
-        self.index += 1
+    def _get(self, i: Int) -> Optional[AlignmentReference[Self.o]]:
+        if i < 0 or i >= len(self.locations):
+            return None
         return AlignmentReference(
             i, self.locations[i].text(self.text), self.lengths[i]
         )
+
+    def __next__(mut self) raises StopIteration -> AlignmentReference[Self.o]:
+        guard case .some(entry) = self._get(self.index) else:
+            raise StopIteration()
+        self.index += 1
+        return entry

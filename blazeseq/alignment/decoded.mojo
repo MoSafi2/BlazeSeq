@@ -6,7 +6,7 @@ from .fields import (
     AlignmentQuality,
     CigarOp,
     CigarOperations,
-    _CheckedOps,
+    _CigarIter,
     _CigarStats,
     SAM,
     BAM,
@@ -61,30 +61,12 @@ def _append_fields[
 
 
 @fieldwise_init
-struct _Ops[o: ImmOrigin](IterableOwned, Iterator, _CheckedOps):
-    comptime Element = CigarOp
-    comptime IteratorOwnedType = Self
-
-    def __iter__(var self) -> Self:
-        return self^
-
-    var ops: Span[CigarOp, Self.o]
-    var index: Int
-
-    def __next__(mut self) raises StopIteration -> CigarOp:
-        if self.index >= len(self.ops):
-            raise StopIteration()
-        self.index += 1
-        return self.ops[self.index - 1]
-
-
-@fieldwise_init
 struct DecodedCigar[o: ImmOrigin](
     CigarOperations, ImplicitlyCopyable, Writable
 ):
     """Borrow materialized CIGAR operations in constant time."""
 
-    comptime Iter = _Ops[Self.o]
+    comptime Iter = _CigarIter[Self.o, packed=False, decoded=True]
     """Forward iterator over decoded operations."""
 
     comptime Checked = Self

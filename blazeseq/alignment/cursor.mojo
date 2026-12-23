@@ -1,7 +1,8 @@
 """Shared indexed alignment traversal with owned or borrowed plans."""
 
 from blazeseq.errors import ParseError
-from blazeseq.io import VirtualOffset
+from blazeseq.io import BufferedReader, VirtualOffset
+from blazeseq.io.bgzf import _BgzfSource
 from .index import Index
 from blazeseq.features import Region, Interval
 from .query import AlignmentQueryPlan, _PlanStorage
@@ -9,18 +10,12 @@ from .reader import _AlignmentReader, _IndexSource
 
 
 trait _QuerySource(_IndexSource):
-    def _prepare_chunk(mut self, end: UInt64) raises:
-        """Resolve a member boundary before attempting another record."""
-        ...
+    comptime _Source: _BgzfSource
 
-    def _last_byte(self) -> VirtualOffset:
-        """Position of the last byte consumed by a successful row read."""
+    def _input(ref self) -> ref[self] BufferedReader[Self._Source]:
         ...
 
     def seek(mut self, position: VirtualOffset) raises:
-        ...
-
-    def _hint_range(mut self, start: VirtualOffset, end: VirtualOffset):
         ...
 
     def query[
@@ -131,14 +126,18 @@ struct _Query[
                     var start = VirtualOffset(chunk.start)
                     self._src[].seek(start)
                     if chunk.end != ~UInt64(0):
-                        self._src[]._hint_range(start, VirtualOffset(chunk.end))
+                        self._src[]._input().source._hint_range(
+                            start, VirtualOffset(chunk.end)
+                        )
                 except e:
                     raise ParseError(String(e), 1, 0, 0)
                 self._started = True
             var offset = self._src[].tell().packed
             if offset < chunk.end and (offset & 65535) == 0:
                 try:
-                    self._src[]._prepare_chunk(chunk.end)
+                    ref buffer = self._src[]._input()
+                    if not len(buffer):
+                        buffer.source._prepare_chunk(chunk.end)
                 except e:
                     raise ParseError(String(e, " at virtual offset ", offset))
                 offset = self._src[].tell().packed
@@ -149,7 +148,8 @@ struct _Query[
             if case .some(row) = self._src[]._next_view[decoded]():
                 # Compare the last byte, since the following boundary can
                 # be encoded as either member end or next member start.
-                if self._src[]._last_byte().packed >= chunk.end:
+                ref buffer = self._src[]._input()
+                if buffer.source._tell(len(buffer) + 1).packed >= chunk.end:
                     raise ParseError(
                         String(
                             "Indexed chunk ends inside row at virtual offset ",

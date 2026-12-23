@@ -601,7 +601,7 @@ struct AlignmentCigar[o: ImmOrigin, packed: Bool](
 
 
 @fieldwise_init
-struct _CigarIter[o: ImmOrigin, packed: Bool](
+struct _CigarIter[o: ImmOrigin, packed: Bool, decoded: Bool = False](
     IterableOwned, Iterator, _CheckedOps
 ):
     comptime Element = CigarOp
@@ -610,21 +610,25 @@ struct _CigarIter[o: ImmOrigin, packed: Bool](
     def __iter__(var self) -> Self:
         return self^
 
-    var data: Span[Byte, Self.o]
+    var data: Span[CigarOp, Self.o] if Self.decoded else Span[Byte, Self.o]
     var offset: Int
 
     def __next__(mut self) raises StopIteration -> CigarOp:
         var i = self.offset
         if i >= len(self.data):
             raise StopIteration()
-        comptime if Self.packed:
+        comptime if Self.decoded:
+            self.offset += 1
+            return self.data[i]
+        elif Self.packed:
             var word = _le32(self.data, i)
             self.offset += 4
             return CigarOp(word >> 4, CigarKind._bam(word & 15))
-        # The checked SAM scanner guarantees a symbol after every run.
-        var length = 0
-        while 48 <= self.data[i] <= 57:
-            length = length * 10 + Int(self.data[i]) - 48
-            i += 1
-        self.offset = i + 1
-        return CigarOp(length, CigarKind(self.data[i]))
+        else:
+            # The checked SAM scanner guarantees a symbol after every run.
+            var length = 0
+            while 48 <= self.data[i] <= 57:
+                length = length * 10 + Int(self.data[i]) - 48
+                i += 1
+            self.offset = i + 1
+            return CigarOp(length, CigarKind(self.data[i]))

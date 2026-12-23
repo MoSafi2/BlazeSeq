@@ -21,6 +21,7 @@ from blazeseq.errors import ParseError
 from blazeseq.bam.decode import _BamBounds, _body_size
 from blazeseq.sam.scan import add_header_line
 from std.pathlib import Path
+from std.builtin.rebind import downcast
 from .batch import _Batches
 
 
@@ -39,6 +40,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
 
     comptime encoding = BAM
     comptime Position = VirtualOffset
+    comptime _Source = downcast[Self.R, _BgzfSource]
     comptime _HeaderOrigin[o: MutOrigin] = origin_of(
         Span[Self, o]()[0]._header._bytes[0],
         Span[Self, o]()[0]._header._locations[0],
@@ -185,12 +187,10 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         """Return the next BAM record position, accounting for unread bytes."""
         return self._buffer.source._tell(len(self._buffer))
 
-    def _last_byte(self) -> VirtualOffset where _indexed[Self.R]:
-        return self._buffer.source._tell(len(self._buffer) + 1)
-
-    def _prepare_chunk(mut self, end: UInt64) raises where _indexed[Self.R]:
-        if not len(self._buffer):
-            self._buffer.source._prepare_chunk(end)
+    def _input(
+        ref self,
+    ) -> ref[self] BufferedReader[Self._Source] where _indexed[Self.R]:
+        return self._buffer
 
     def seek(mut self, position: VirtualOffset) raises where _indexed[Self.R]:
         """Resume at a saved record boundary. Diagnostic counts restart here."""
@@ -204,11 +204,6 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         self._buffer.source.seek(rebind[Self.R.Position](position))
         self._number = 0
         self._failed = False
-
-    def _hint_range(
-        mut self, start: VirtualOffset, end: VirtualOffset
-    ) where _indexed[Self.R]:
-        self._buffer.source._hint_range(start, end)
 
     def has_more(self) -> Bool:
         """Check for possible input. Use next_view() to confirm clean EOF."""
