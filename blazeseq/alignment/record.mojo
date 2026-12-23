@@ -3,7 +3,7 @@
 from blazeseq.features import Position, Interval, Region
 from blazeseq.bam.fields import _BamQuality, _BamCigar
 from blazeseq.bam.decode import _BamBounds, _check_id, _check_position
-from .projection import AlignedPair, _Blocks, _Coordinates, _Pairs, _Run, _Runs
+from .projection import AlignedPair, _Blocks, _Pairs, _Run
 from .reader import _ReaderRow
 from .decoded import DecodedAlignment
 from .modifications import (
@@ -258,42 +258,26 @@ trait Alignment:
         """
         return self.cigar().reference_span()
 
-    def _runs[
-        borrow: ImmOrigin
-    ](ref[borrow] self) raises -> _Runs[Self.Cigar[borrow].Iter]:
-        var start = (
-            -1 if self.flags().is_unmapped() else self.start().or_else(-1)
-        )
-        return _Runs(self.cigar().__iter__(), _Coordinates(0, start))
-
-    def project_reference(self, position: Int) raises -> Optional[AlignedPair]:
-        """Resolve a reference base, preserving deletions and reference skips.
-        """
-        return self._runs().project(position, from_query=False)
-
-    def project_query(self, position: Int) raises -> Optional[AlignedPair]:
-        """Resolve a stored query offset, preserving insertions and soft clips.
-        """
-        return self._runs().project(position, from_query=True)
-
-    def query_position(self, reference: Int) raises -> Optional[Int]:
-        """Return the paired query offset or None outside aligned bases."""
-        if case .some(pair) = self.project_reference(reference):
-            return pair.query
-        return None
-
-    def reference_position(self, query: Int) raises -> Optional[Int]:
-        """Return the paired reference position or None outside aligned bases.
-        """
-        if case .some(pair) = self.project_query(query):
-            return pair.reference
-        return None
-
     def aligned_blocks[
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> _Blocks[Self.Cigar[borrow].Iter]:
         """Visit each M, = or X run in stored order, preserving boundaries."""
-        return _Blocks(self._runs())
+        var start = (
+            -1 if self.flags().is_unmapped() else self.start().or_else(-1)
+        )
+        return _Blocks(
+            self.cigar().__iter__(), _Run(0, start, CigarOp(0, CigarKind.MATCH))
+        )
+
+    def project_reference(self, position: Int) raises -> Optional[AlignedPair]:
+        """Resolve a reference base, preserving deletions and reference skips.
+        """
+        return self.aligned_blocks().project(position, from_query=False)
+
+    def project_query(self, position: Int) raises -> Optional[AlignedPair]:
+        """Resolve a stored query offset, preserving insertions and soft clips.
+        """
+        return self.aligned_blocks().project(position, from_query=True)
 
     def aligned_pairs[
         borrow: ImmOrigin
@@ -301,12 +285,7 @@ trait Alignment:
         Self.Cigar[borrow].Iter
     ]:
         """Visit paired bases lazily. Include I, S, D and N when requested."""
-        return _Pairs(
-            self._runs(),
-            include_gaps,
-            _Run(0, 0, CigarOp(0, CigarKind.MATCH)),
-            0,
-        )
+        return _Pairs(self.aligned_blocks(), include_gaps, 0)
 
     def start_position(self) raises -> Optional[Position]:
         """One-based SAM POS, including placed unmapped rows."""

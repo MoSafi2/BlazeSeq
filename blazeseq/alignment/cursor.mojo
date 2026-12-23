@@ -36,14 +36,14 @@ trait _QuerySource(_IndexSource):
         var plan = index._plan_one(
             self.header(), name, Interval._from_offsets(start, end)
         )
-        return _Query(Pointer(to=self), plan^, 0, 0, False, False)
+        return _Query(Pointer(to=self), plan^)
 
     def query[
         o: MutOrigin
     ](ref[o] self, index: Index, region: Region) raises -> _Query[Self, o]:
         """Build a private plan and traverse its matching records."""
         var plan = index.plan(self.header(), region)
-        return _Query(Pointer(to=self), plan^, 0, 0, False, False)
+        return _Query(Pointer(to=self), plan^)
 
     def query_many[
         o: MutOrigin
@@ -52,7 +52,7 @@ trait _QuerySource(_IndexSource):
     ]:
         """Visit the union of intervals in file order, once per record."""
         var plan = index.plan(self.header(), regions)
-        return _Query(Pointer(to=self), plan^, 0, 0, False, False)
+        return _Query(Pointer(to=self), plan^)
 
     def query_unmapped[
         o: MutOrigin
@@ -63,7 +63,7 @@ trait _QuerySource(_IndexSource):
         """
         index._check(self.header())
         var plan = index.plan_unmapped(include_placed=include_placed)
-        return _Query(Pointer(to=self), plan^, 0, 0, False, False)
+        return _Query(Pointer(to=self), plan^)
 
     def execute[
         o: MutOrigin
@@ -76,10 +76,9 @@ trait _QuerySource(_IndexSource):
             raise Error("Alignment plan format mismatch")
         if plan._reference_count != self.header().reference_count():
             raise Error("Alignment plan reference count mismatch")
-        return _Query(Pointer(to=self), plan._view(), 0, 0, False, False)
+        return _Query(Pointer(to=self), plan._view())
 
 
-@fieldwise_init
 struct _Query[
     S: _QuerySource, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan
 ](_AlignmentReader):
@@ -93,6 +92,14 @@ struct _Query[
     var _window: Int
     var _started: Bool
     var _failed: Bool
+
+    def __init__(out self, src: Pointer[Self.S, Self.o], var plan: Self.P):
+        self._src = src
+        self._plan = plan^
+        self._i = 0
+        self._window = 0
+        self._started = False
+        self._failed = False
 
     def _pileup_target(self, tid: Int, pos: Int, mut window: Int) -> Int:
         return self._plan._pileup_target(tid, pos, window)

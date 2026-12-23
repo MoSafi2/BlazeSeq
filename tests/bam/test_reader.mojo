@@ -164,7 +164,7 @@ def test_alignment_iterators() raises:
     var bam = BamReader(ROOT + "reads.bam", capacity=1)
     var sam = SamReader(ROOT + "reads.sam.gz", capacity=1)
     var count = 0
-    for i, row in bam.views().enumerate(start=1):
+    for i, row in enumerate(bam.views(), start=1):
         assert_equal(i, count + 1)
         assert_equal(
             String(row.qname()), String(sam.next_view().value().qname())
@@ -174,7 +174,7 @@ def test_alignment_iterators() raises:
     var text = SamReader(ROOT + "reads.sam", capacity=1)
     var binary = BamReader(ROOT + "reads.bam", capacity=1)
     count = 0
-    for i, row in text.views().enumerate():
+    for i, row in enumerate(text.views()):
         assert_equal(i, count)
         assert_equal(row.flags().bits, binary.next_view().value().flags().bits)
         count += 1

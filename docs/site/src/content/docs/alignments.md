@@ -309,8 +309,8 @@ def main() raises:
         MemoryReader("q\t16\tr\t11\t60\t2S3M4N2M\t*\t0\t0\tACGTTAA\t*")
     )
     var row = reader.next_view().value()
-    print(row.query_position(10).value())      # 2
-    print(row.reference_position(5).value())   # 17
+    print(row.project_reference(10).value().query.value())      # 2
+    print(row.project_query(5).value().reference.value())   # 17
     print(row.project_reference(13).value().kind)  # N
     for block in row.aligned_blocks():
         print(block.query_start, block.reference_start, block.length)
@@ -323,8 +323,7 @@ def main() raises:
 | `D`, `N` | Absent | Present |
 | `H`, `P` | No pair | No pair |
 
-`query_position(reference)` and `reference_position(query)` return the
-corresponding coordinate only for paired bases. Use `project_reference()`
+Use `project_reference()`
 or `project_query()` to distinguish a gap from an out-of-range lookup.
 Each returns an optional `AlignedPair` with `query`, `reference` and `kind`.
 
@@ -621,7 +620,7 @@ After a clean BAM scan, `reader.missing_eof_marker()` reports whether the final 
 | Keep decoded fields after advancing | `reader.next_decoded()` | `reader.decoded_records()` |
 | Reuse either owner | `reader.read_into(record)` | Use a `while` loop |
 
-Use `reader.views().enumerate(start=1)` for numbered borrowed rows. Use `enumerate(reader.records())` for numbered owned records. Both loops stop after reporting a parse error.
+Use `enumerate(reader.views(), start=1)` for numbered borrowed rows. Use `enumerate(reader.records())` for numbered owned records. Both loops stop after reporting a parse error.
 
 ## Reuse a record
 

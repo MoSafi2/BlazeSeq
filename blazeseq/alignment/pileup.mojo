@@ -2,7 +2,7 @@
 
 from .fields import BAM, CigarKind, CigarOp, _CigarStats, AlignmentCigar
 from blazeseq.bam.decode import _cigar_stats
-from .projection import _Coordinates, _Run
+from .projection import _Run
 from .record import AlignmentRecord, _Slice
 from .reader import _AlignmentReader
 
@@ -12,7 +12,6 @@ struct _Active[e: Int](Movable):
     # when this slot becomes free, without unpacking bases or tags.
     var row: AlignmentRecord[Self.e]
     var ops: List[CigarOp]
-    var cursor: _Coordinates
     var run: _Run
     var index: Int
     var end: Int
@@ -21,7 +20,6 @@ struct _Active[e: Int](Movable):
     def __init__(out self):
         self.row = AlignmentRecord[Self.e]()
         self.ops = List[CigarOp]()
-        self.cursor = _Coordinates(0, 0)
         self.run = _Run(0, 0, CigarOp(0, CigarKind.MATCH))
         self.index = 0
         self.end = 0
@@ -43,19 +41,26 @@ struct _Active[e: Int](Movable):
         ).decode_into(self.ops)
         # Validate once per active row, never once per pileup column.
         self.quality_length = len(self.row.quality().checked())
-        self.cursor = _Coordinates(0, start)
+        self.run = _Run(0, start, CigarOp(0, CigarKind.MATCH))
         self.index = 0
         self.end = end
 
     def seek(mut self, position: Int):
         # Only called inside [start, end). Jump over whole operations when
         # crossing clipped intervals, including large N runs.
-        while self.cursor.reference <= position:
-            self.run = self.cursor.advance(self.ops[self.index])
-            self.index += 1
+        while self.run.reference + self.run.op.length <= position:
+            # Leave the cursor on a reference-consuming operation.
+            while True:
+                self.run.advance(self.ops[self.index])
+                self.index += 1
+                if self.run.op.kind.consumes_reference():
+                    break
 
     def indel(self, position: Int) -> Int:
-        if position + 1 != self.cursor.reference or self.index == len(self.ops):
+        if (
+            position + 1 != self.run.reference + self.run.op.length
+            or self.index == len(self.ops)
+        ):
             return 0
         var n = 0
         if self.ops[self.index].kind == CigarKind.DELETION:
@@ -139,7 +144,10 @@ struct PileupEntry[o: ImmOrigin, e: Int](ImplicitlyCopyable):
     def insertion_start(self) -> Optional[Int]:
         """Query offset of the following insertion, including after D or N."""
         if self.indel() > 0:
-            return self._slot[].cursor.query
+            var run = self._slot[].run
+            return run.query + (
+                run.op.length if run.op.kind.consumes_query() else 0
+            )
         return None
 
 

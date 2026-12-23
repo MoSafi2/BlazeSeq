@@ -25,19 +25,12 @@ def check[A: Alignment](ref row: A) raises:
             var hit = row.project_query(q).value()
             assert_equal(hit.kind, pair.kind)
             assert_equal(hit.reference.or_else(-1), pair.reference.or_else(-1))
-            assert_equal(
-                row.reference_position(q).or_else(-1),
-                pair.reference.or_else(-1),
-            )
             q += 1
         if case .some(reference) = pair.reference:
             assert_equal(reference, r)
             var hit = row.project_reference(r).value()
             assert_equal(hit.kind, pair.kind)
             assert_equal(hit.query.or_else(-1), pair.query.or_else(-1))
-            assert_equal(
-                row.query_position(r).or_else(-1), pair.query.or_else(-1)
-            )
             r += 1
     assert_equal(symbols, "SSMMMIDDNNN====XXXXXX")
     assert_true(not row.project_reference(-1) and not row.project_query(-1))
@@ -99,16 +92,16 @@ def test_sparse_and_long() raises:
         MemoryReader("a\t16\tr\t101\t1\t2S1M2147483647N1M\t*\t0\t0\t*\t*")
     )
     var row = sam.next_view().value()
-    assert_equal(row.query_position(100).value(), 2)
+    assert_equal(row.project_reference(100).value().query.value(), 2)
     assert_equal(row.project_reference(101).value().kind, CigarKind.SKIP)
-    assert_equal(row.reference_position(3).value(), 2147483748)
+    assert_equal(row.project_query(3).value().reference.value(), 2147483748)
     var count = 0
     for _ in row.aligned_pairs():
         count += 1
     assert_equal(count, 2)
     var bam = BamReader(ROOT + "long.bam")
     var binary = bam.next_view().value()
-    assert_equal(binary.query_position(32767).value(), 65534)
+    assert_equal(binary.project_reference(32767).value().query.value(), 65534)
     assert_equal(binary.project_query(65535).value().kind, CigarKind.INSERTION)
 
 

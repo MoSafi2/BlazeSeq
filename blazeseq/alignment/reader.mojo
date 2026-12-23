@@ -157,7 +157,9 @@ trait _IndexSource(_AlignmentReader):
 
 
 @fieldwise_init
-struct _Views[R: _AlignmentReader, o: MutOrigin](Movable):
+struct _Views[R: _AlignmentReader, o: MutOrigin](IterableOwned, Iterator):
+    comptime Element = Self.R._Row[Self.o, False]
+    comptime IteratorOwnedType = Self
     var src: Pointer[Self.R, Self.o]
 
     def __iter__(var self) -> Self:
@@ -172,22 +174,3 @@ struct _Views[R: _AlignmentReader, o: MutOrigin](Movable):
         except err:
             _report_diagnostic(err)
         raise StopIteration()
-
-    def enumerate(var self, start: Int = 0) -> _Enumerate[Self.R, Self.o]:
-        return _Enumerate(self^, start)
-
-
-@fieldwise_init
-struct _Enumerate[R: _AlignmentReader, o: MutOrigin](Movable):
-    var cursor: _Views[Self.R, Self.o]
-    var index: Int
-
-    def __iter__(var self) -> Self:
-        return self^
-
-    def __next__(
-        mut self,
-    ) raises StopIteration -> Tuple[Int, type_of(self.cursor.__next__())]:
-        var i = self.index
-        self.index += 1
-        return i, self.cursor.__next__()

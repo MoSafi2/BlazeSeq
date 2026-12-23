@@ -37,49 +37,58 @@ struct _Run(ImplicitlyCopyable):
             r = self.reference + offset
         return AlignedPair(q, r, self.op.kind)
 
-
-@fieldwise_init
-struct _Coordinates(ImplicitlyCopyable):
-    # Value state only. It also works in a movable pileup slot without
-    # retaining an iterator into the slot's own CIGAR.
-    var query: Int
-    var reference: Int
-
-    def advance(mut self, op: CigarOp) -> _Run:
-        var run = _Run(self.query, self.reference, op)
-        if op.kind.consumes_query():
-            self.query += op.length
-        if op.kind.consumes_reference():
-            self.reference += op.length
-        return run
+    def advance(mut self, op: CigarOp):
+        if self.op.kind.consumes_query():
+            self.query += self.op.length
+        if self.op.kind.consumes_reference():
+            self.reference += self.op.length
+        self.op = op
 
 
 @fieldwise_init
-struct _Runs[I: CigarIterator](IterableOwned, Iterator):
-    comptime Element = _Run
+struct _Blocks[I: CigarIterator](IterableOwned, Iterator):
+    comptime Element = AlignedBlock
     comptime IteratorOwnedType = Self
     var ops: Self.I
-    var cursor: _Coordinates
+    var current: _Run
 
     def __iter__(var self) -> Self:
         return self^
 
-    def __next__(mut self) raises StopIteration -> _Run:
-        if self.cursor.reference < 0:
+    def advance(mut self) raises StopIteration:
+        if self.current.reference < 0:
             raise StopIteration()
         while True:
-            var run = self.cursor.advance(self.ops.__next__())
-            if run.op.length and (
-                run.op.kind.consumes_reference() or run.op.kind.consumes_query()
+            var op = self.ops.__next__()
+            if op.length and (
+                op.kind.consumes_reference() or op.kind.consumes_query()
             ):
-                return run
+                self.current.advance(op)
+                return
+
+    def __next__(mut self) raises StopIteration -> AlignedBlock:
+        while True:
+            self.advance()
+            var run = self.current
+            if (
+                run.op.kind.consumes_query()
+                and run.op.kind.consumes_reference()
+            ):
+                return AlignedBlock(
+                    run.query, run.reference, run.op.length, run.op.kind
+                )
 
     def project(
         var self, pos: Int, *, from_query: Bool
     ) -> Optional[AlignedPair]:
         if pos < 0:
             return None
-        for run in self^:
+        while True:
+            try:
+                self.advance()
+            except:
+                return None
+            var run = self.current
             var start = run.query if from_query else run.reference
             if pos < start:
                 break
@@ -92,46 +101,24 @@ struct _Runs[I: CigarIterator](IterableOwned, Iterator):
 
 
 @fieldwise_init
-struct _Blocks[I: CigarIterator](IterableOwned, Iterator):
-    comptime Element = AlignedBlock
-    comptime IteratorOwnedType = Self
-    var runs: _Runs[Self.I]
-
-    def __iter__(var self) -> Self:
-        return self^
-
-    def __next__(mut self) raises StopIteration -> AlignedBlock:
-        while True:
-            var run = self.runs.__next__()
-            if (
-                run.op.kind.consumes_query()
-                and run.op.kind.consumes_reference()
-            ):
-                return AlignedBlock(
-                    run.query, run.reference, run.op.length, run.op.kind
-                )
-
-
-@fieldwise_init
 struct _Pairs[I: CigarIterator](IterableOwned, Iterator):
     comptime Element = AlignedPair
     comptime IteratorOwnedType = Self
-    var runs: _Runs[Self.I]
+    var runs: _Blocks[Self.I]
     var gaps: Bool
-    var current: _Run
     var offset: Int
 
     def __iter__(var self) -> Self:
         return self^
 
     def __next__(mut self) raises StopIteration -> AlignedPair:
-        while self.offset == self.current.op.length:
-            self.current = self.runs.__next__()
+        while self.offset == self.runs.current.op.length:
+            self.runs.advance()
             self.offset = 0
-            var kind = self.current.op.kind
+            var kind = self.runs.current.op.kind
             if not self.gaps and not (
                 kind.consumes_query() and kind.consumes_reference()
             ):
-                self.offset = self.current.op.length
+                self.offset = self.runs.current.op.length
         self.offset += 1
-        return self.current.pair(self.offset - 1)
+        return self.runs.current.pair(self.offset - 1)
