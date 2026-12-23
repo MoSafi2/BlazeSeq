@@ -21,24 +21,6 @@ trait _Task(Deinitable, Movable):
 comptime _Opaque = Array[UInt64, 16]
 
 
-@fieldwise_init
-struct _Ring(ImplicitlyCopyable):
-    var base: Int
-    var width: Int
-    var head: Int
-    var count: Int
-
-    def next(self) -> Int:
-        return self.base + (self.head + self.count) % self.width
-
-    def front(self) -> Int:
-        return self.base + self.head
-
-    def pop(mut self):
-        self.head = (self.head + 1) % self.width
-        self.count -= 1
-
-
 struct _Lane(Movable):
     var ids: List[Int]
     var head: Int

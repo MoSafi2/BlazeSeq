@@ -253,7 +253,7 @@ struct DecodedAlignment(Movable, _AlignmentScalars):
         borrow: ImmOrigin
     ](ref[borrow] self) -> StringSpan[origin=type_of(Span(self._names)).origin]:
         """Borrow the query name, empty if absent."""
-        return StringSpan(unsafe_from_utf8=self._name.get(Span(self._names)))
+        return self._name.text(Span(self._names))
 
     def reference_name[
         borrow: ImmOrigin
@@ -263,9 +263,7 @@ struct DecodedAlignment(Movable, _AlignmentScalars):
         origin=type_of(Span(self._names)).origin
     ]:
         """Borrow the resolved reference name."""
-        return StringSpan(
-            unsafe_from_utf8=self._reference.get(Span(self._names))
-        )
+        return self._reference.text(Span(self._names))
 
     def mate_reference_name[
         borrow: ImmOrigin
@@ -275,7 +273,7 @@ struct DecodedAlignment(Movable, _AlignmentScalars):
         origin=type_of(Span(self._names)).origin
     ]:
         """Borrow the resolved mate reference name."""
-        return StringSpan(unsafe_from_utf8=self._mate.get(Span(self._names)))
+        return self._mate.text(Span(self._names))
 
     def _core(self) -> _Core:
         return self._scalars
@@ -431,11 +429,8 @@ struct DecodedAlignmentView[o: ImmOrigin](
         var start = Int(
             self._pool[].index[self._index - 1].names
         ) if self._index else 0
-        return StringSpan(
-            unsafe_from_utf8=Span(self._pool[].names)[
-                start : Int(self._pool[].index[self._index].name)
-            ]
-        )
+        var end = Int(self._pool[].index[self._index].name)
+        return _Slice(start, end).text(Span(self._pool[].names))
 
     def reference_name[
         b: ImmOrigin
@@ -443,10 +438,8 @@ struct DecodedAlignmentView[o: ImmOrigin](
         origin=type_of(Span(self._pool[].names)).origin
     ]:
         ref m = self._pool[].index[self._index]
-        return StringSpan(
-            unsafe_from_utf8=Span(self._pool[].names)[
-                Int(m.name) : Int(m.ref_end)
-            ]
+        return _Slice(Int(m.name), Int(m.ref_end)).text(
+            Span(self._pool[].names)
         )
 
     def mate_reference_name[
@@ -455,10 +448,8 @@ struct DecodedAlignmentView[o: ImmOrigin](
         origin=type_of(Span(self._pool[].names)).origin
     ]:
         ref m = self._pool[].index[self._index]
-        return StringSpan(
-            unsafe_from_utf8=Span(self._pool[].names)[
-                Int(m.mate_start) : Int(m.names)
-            ]
+        return _Slice(Int(m.mate_start), Int(m.names)).text(
+            Span(self._pool[].names)
         )
 
     def sequence_length(self) -> Int:

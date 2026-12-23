@@ -14,7 +14,6 @@ from blazeseq.io._pool import (
     _Opaque,
     _check,
     _Pool,
-    _Ring,
     _Task,
     _Handle,
     _field_slots,
@@ -346,7 +345,10 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
     var _partial: List[Byte]
     var _plain: Optional[_Pool]
     var _jobs: List[_Job]
-    var _ranges: _Ring
+    # Jobs use local indices. Executor slots follow any BGZF input groups.
+    var _job_base: Int
+    var _head: Int
+    var _queued: Int
     var _charged: Int
     var _prefetch: Bool
     var _frame_done: Bool
@@ -358,15 +360,16 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
         var width = _field_slots(workers)
         self._plain = None
         self._jobs = List[_Job]()
-        var base = 0
         comptime if conforms_to(Self.R, _BgzfSource):
             self._prefetch = src._buffer.source._batch_prefetch()
-            base = _group_count(workers)
+            self._job_base = _group_count(workers)
         else:
+            self._job_base = 0
             self._prefetch = _can_prefetch(src._buffer.source)
             comptime if Self.decoded:
                 self._plain = _Pool(width, workers)
-        self._ranges = _Ring(base, width, 0, 0)
+        self._head = 0
+        self._queued = 0
         comptime if Self.decoded:
             self._jobs.reserve(width)
             for _ in range(width):
@@ -502,11 +505,11 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
         return AlignmentBatch(window^, begin, self._index)
 
     def _dispatch(mut self):
-        while self._ranges.count < self._ranges.width:
-            if self._ranges.count:
+        while self._queued < len(self._jobs):
+            if self._queued:
                 if not self._prefetch or self._charged >= _BUDGET:
                     return
-                if _ready(self._executor(), self._ranges.front()):
+                if _ready(self._executor(), self._job_base + self._head):
                     return
             self._fill()
             if not self._window:
@@ -516,7 +519,7 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
                 self._index,
                 self._limit,
                 _BUDGET - self._charged,
-                self._ranges.count == 0,
+                self._queued == 0,
             )
             if not n:
                 return
@@ -524,31 +527,32 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
                 self._src._number - len(w.storage.rows) + self._index + 1
             )
             var batch = self._take(n)
-            var k = self._ranges.next()
+            var tail = (self._head + self._queued) % len(self._jobs)
             var executor = self._executor()
-            ref job = self._jobs[k - self._ranges.base]
+            ref job = self._jobs[tail]
             job.input = batch^
             job.first = first
             job.charge = charge
             self._charged += charge
-            self._ranges.count += 1
-            _submit(executor, k, job, False)
+            self._queued += 1
+            _submit(executor, self._job_base + tail, job, False)
 
     def _collect(mut self) -> DecodedBatch:
         var batch = DecodedBatch()
-        while self._ranges.count:
-            var k = self._ranges.front()
+        while self._queued:
+            var k = self._job_base + self._head
             if len(batch):
                 if len(batch) == self._limit or not _ready(self._executor(), k):
                     break
-                if len(
-                    self._jobs[k - self._ranges.base].output.index
-                ) > self._limit - len(batch):
+                if len(self._jobs[self._head].output.index) > self._limit - len(
+                    batch
+                ):
                     break
             else:
                 _wait(self._executor(), k)
-            self._ranges.pop()
-            ref job = self._jobs[k - self._ranges.base]
+            ref job = self._jobs[self._head]
+            self._head = (self._head + 1) % len(self._jobs)
+            self._queued -= 1
             self._charged -= job.charge
             if len(job.output.index):
                 var fields = _DecodedPool()
@@ -558,7 +562,7 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
             if job.error:
                 self._pending = job.error.take()
                 self._frame_done = True
-                self._ranges.count = 0
+                self._queued = 0
                 self._window = None
                 self._close()
         return batch^

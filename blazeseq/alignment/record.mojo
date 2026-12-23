@@ -833,16 +833,17 @@ struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
         dst.clear()
         comptime if Self.encoding == BAM:
             var reference = row._ref_slice(False).get(row._references)
-            var mate = _Slice(0, 0)
             var core = row._core()
+            var mate = row._references[:0]
             if core.ref_id != core.mate_id:
-                mate = row._ref_slice(True)
+                mate = row._ref_slice(True).get(row._references)
             var end = len(row._data)
             var split = end + len(reference)
-            dst.reserve(split + (mate.end - mate.start))
+            dst.reserve(split + len(mate))
             dst.extend(row._data)
             dst.extend(reference)
-            dst.extend(mate.get(row._references))
+            if len(mate):
+                dst.extend(mate)
             # RNAME follows the body. A distinct RNEXT occupies the tail.
             return _Packed(row._layout.bounds, _Slice(end, split))
         else:
