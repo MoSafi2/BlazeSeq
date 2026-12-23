@@ -298,24 +298,19 @@ trait TagValue(Deinitable, ImplicitlyCopyable):
         ...
 
 
-trait TagIterator(Deinitable, Movable):
-    """Iterate borrowed tag values."""
+trait TagCollection(Deinitable, ImplicitlyCopyable):
+    """Auxiliary fields with ordered iteration and lookup."""
 
     comptime Element: TagValue
+    comptime Iter = Self
+
+    def __iter__(self) -> Self:
+        ...
 
     def __next__(mut self) raises StopIteration -> Self.Element:
         ...
 
-
-trait TagCollection(Deinitable, ImplicitlyCopyable):
-    """Auxiliary fields with ordered iteration and lookup."""
-
-    comptime Iter: TagIterator
-
-    def __iter__(self) -> Self.Iter:
-        ...
-
-    def get(self, name: StringSpan) raises -> Optional[Self.Iter.Element]:
+    def get(self, name: StringSpan) raises -> Optional[Self.Element]:
         ...
 
 
@@ -500,7 +495,7 @@ def _validate_tags(data: Span[Byte, _], packed: Bool) raises:
         _check_tags[True](data)
 
 
-struct AlignmentTags[o: ImmOrigin](Iterator, TagCollection, TagIterator):
+struct AlignmentTags[o: ImmOrigin](Iterator, TagCollection):
     """Ordered access to native auxiliary fields without an index or copies.
 
     Parameters:
@@ -509,8 +504,6 @@ struct AlignmentTags[o: ImmOrigin](Iterator, TagCollection, TagIterator):
 
     var _data: Span[Byte, Self.o]
     var _packed: Bool
-
-    comptime Iter = Self
 
     def __init__(out self, data: Span[Byte, Self.o], packed: Bool) raises:
         """Check standalone BAM (packed) or SAM auxiliary bytes before iteration.

@@ -392,7 +392,6 @@ struct IndexBuilder(Movable):
     var _previous_pos: Int
     var _unplaced: UInt64
 
-    var _count: Int
     var _sam: Bool
     var _next: Optional[UInt64]
     var _failed: Bool
@@ -403,11 +402,9 @@ struct IndexBuilder(Movable):
         """Require SO:coordinate and resolve the requested scheme before scanning.
         """
         var sorted = False
-        for line in header.records():
-            if line.kind() == "@HD":
-                if case .some(order) = line.get("SO"):
-                    sorted = order == "coordinate"
-            break
+        if case .some(info) = header.info():
+            if case .some(order) = info.get("SO"):
+                sorted = order == "coordinate"
         if not sorted:
             raise Error("Alignment indexing requires @HD SO:coordinate")
         var longest = 0
@@ -421,7 +418,7 @@ struct IndexBuilder(Movable):
             depth = 0
             while longest > 1 << (14 + 3 * depth):
                 depth += 1
-        self._refs = List[_Reference]()
+        self._refs = List[_Reference](capacity=header.reference_count())
         self._depth = depth
         self._shift = 14
         self._csi = csi
@@ -431,7 +428,10 @@ struct IndexBuilder(Movable):
         self._previous_pos = -1
         self._unplaced = 0
         self._sam = header._sam
-        self._count = header.reference_count()
+        for _ in range(header.reference_count()):
+            self._refs.append(
+                _Reference(List[_Bin](), List[_Chunk](), List[UInt64](), None)
+            )
         self._next = None
         self._failed = False
 
@@ -445,12 +445,6 @@ struct IndexBuilder(Movable):
             entry.bins.append(_Bin(number, first, len(entry.chunks)))
         _sort(entry.bins)
         self._pending.clear()
-
-    def _fill_through(mut self, id: Int):
-        while len(self._refs) <= id:
-            self._refs.append(
-                _Reference(List[_Bin](), List[_Chunk](), List[UInt64](), None)
-            )
 
     def _add_interval(
         mut self,
@@ -476,7 +470,6 @@ struct IndexBuilder(Movable):
             raise Error("Alignment outside index coordinate range")
         if id != self._previous_id:
             self._flush()
-            self._fill_through(id)
             self._previous_id = id
         self._previous_pos = start
         ref entry = self._refs[id]
@@ -531,7 +524,7 @@ struct IndexBuilder(Movable):
                 and String(row.mate_reference_name()).byte_length()
             ):
                 raise Error("Unknown SAM mate reference")
-        if id >= self._count:
+        if id >= len(self._refs):
             raise Error("Invalid alignment index reference ID")
         self._add_interval(
             id,
@@ -549,5 +542,4 @@ struct IndexBuilder(Movable):
         if self._failed:
             raise Error("Alignment index builder failed")
         self._flush()
-        self._fill_through(self._count - 1)
         return Index(_built=self^)

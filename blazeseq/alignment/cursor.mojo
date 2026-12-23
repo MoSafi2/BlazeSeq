@@ -39,8 +39,7 @@ trait _QuerySource(_IndexSource):
         o: MutOrigin
     ](ref[o] self, index: Index, region: Region) raises -> _Query[Self, o]:
         """Build a private plan and traverse its matching records."""
-        var plan = index.plan(self.header(), region)
-        return _Query(Pointer(to=self), plan^, 0, 0, False, False)
+        return self.query(index, region.name, region.start, region.end)
 
     def query_many[
         o: MutOrigin

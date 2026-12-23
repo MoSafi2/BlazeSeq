@@ -420,9 +420,8 @@ struct AlignmentHeader(Movable):
         """
         if id < 0 or id >= len(self._locations):
             return None
-        var name = self._locations[id].get(Span(self._bytes))
         return AlignmentReference(
-            id, StringSpan(unsafe_from_utf8=name), self.lengths[id]
+            id, self._locations[id].text(Span(self._bytes)), self.lengths[id]
         )
 
     def sequence(

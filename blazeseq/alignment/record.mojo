@@ -173,7 +173,7 @@ trait Alignment:
     def tag[
         borrow: ImmOrigin
     ](ref[borrow] self, name: StringSpan) raises -> Optional[
-        Self.Tags[borrow].Iter.Element
+        Self.Tags[borrow].Element
     ]:
         """Look up a two-character auxiliary key."""
         return self.tags().get(name)
@@ -192,7 +192,7 @@ trait Alignment:
         """
         # Validate a deferred section only once across MM, Mm and MN.
         var tags: type_of(self.tags())
-        var tag: Optional[type_of(tags).Iter.Element]
+        var tag: Optional[type_of(tags).Element]
         try:
             tags = self.tags()
             tag = _lookup_modification(tags, "MM", "Mm")

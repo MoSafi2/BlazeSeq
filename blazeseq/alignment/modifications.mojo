@@ -310,7 +310,7 @@ struct _MMParser[o: ImmOrigin](Movable):
 def _lookup_modification[
     T: TagCollection
 ](tags: T, standard: StringSpan, legacy: StringSpan) raises -> Optional[
-    T.Iter.Element
+    T.Element
 ]:
     """Prefer the standard spelling even when its value is malformed."""
     var tag = tags.get(standard)
@@ -323,7 +323,7 @@ def _validate_mn[
     T: TagCollection
 ](tags: T, sequence_length: Int) raises ModificationError:
     """Check MN even when missing SEQ prevents a length comparison."""
-    var tag: Optional[T.Iter.Element]
+    var tag: Optional[T.Element]
     try:
         tag = tags.get("MN")
     except:

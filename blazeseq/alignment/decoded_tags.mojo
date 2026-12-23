@@ -4,7 +4,6 @@ from std.memory import bitcast
 from std.sys import size_of
 from .tags import (
     TagValue,
-    TagIterator,
     TagCollection,
     AlignmentTag,
     _subtype,
@@ -232,7 +231,7 @@ struct DecodedTag[o: ImmOrigin](TagValue):
         ]
 
 
-struct DecodedTags[o: ImmOrigin](Iterator, Sized, TagCollection, TagIterator):
+struct DecodedTags[o: ImmOrigin](Iterator, Sized, TagCollection):
     """Borrow ordered decoded tags until the owner is replaced."""
 
     var _store: Pointer[_TagStore, Self.o]
@@ -250,8 +249,6 @@ struct DecodedTags[o: ImmOrigin](Iterator, Sized, TagCollection, TagIterator):
     def __len__(self) -> Int:
         """Count logical fields."""
         return self._end - self._start
-
-    comptime Iter = Self
 
     def __iter__(self) -> Self:
         """Visit tags in input order."""
