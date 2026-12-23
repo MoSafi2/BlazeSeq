@@ -20,7 +20,9 @@ def _native_fd(handle: FileHandle) -> Int32:
 
 
 def seekable(handle: FileHandle) raises -> Bool:
-    if external_call["lseek", Int](_native_fd(handle), Int(0), Int32(1)) >= 0:
+    # Match FileHandle.seek on Mojo 1.3 LP64. Mixed declarations of lseek
+    # in the same module cause a conflicting LLVM signature.
+    if external_call["lseek", Int](_native_fd(handle), Int(0), Int(1)) >= 0:
         return True
     var code: Int32
     comptime if CompilationTarget.is_linux():

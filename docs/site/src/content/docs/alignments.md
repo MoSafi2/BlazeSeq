@@ -1,0 +1,783 @@
+---
+title: Read SAM and BAM
+description: Stream alignments with checked reads and choose how long to keep a record.
+---
+
+Use `SamReader` for text or gzip-compressed SAM and `BamReader` for BGZF-compressed BAM. Both expose the header before the first alignment. BAM readers deliver verified BGZF members in file order.
+
+```mojo
+from blazeseq import BamReader
+
+def main() raises:
+    var reader = BamReader("reads.bam")
+    while case .some(row) = reader.next_view():
+        if row.flags().is_unmapped():
+            continue
+        print(row.qname(), row.reference_name(), row.position(), row.sequence_length())
+```
+
+Positions are zero-based. Unavailable positions and MAPQ return `None`. Sequence indexing returns ASCII bytes and quality indexing returns numeric Phred scores. Missing sequence and quality fields have length zero. `raw_tags()` exposes the original SAM or BAM auxiliary bytes.
+
+An encoded BAM read checks the record length and field boundaries through QUAL.
+BAM checks names, reference IDs, positions and tags when accessed.
+Indexing a quality score or CIGAR operation checks that element. Ordinary
+iteration checks the entire field before yielding anything. You can filter on flags, MAPQ and sequence length before paying for
+those checks. Copying into an `AlignmentRecord` preserves deferred checks.
+To validate every field, call `row.validate()` on each encoded row or read
+directly into a `DecodedAlignment`.
+
+Use the loop above to propagate parse failures. The convenience `views()` and `records()` loops report errors and stop. Borrowed rows and their fields expire on advancement. Keep a row with `AlignmentRecord(row)` or `reader.next_record()`. The existing `row.to_record()` makes the same copy. Access retained fields directly with `record.qname()`, `record.sequence()` and `record.tags()`. For repeated reads into the same allocation, pass an `AlignmentRecord` to `reader.read_into(record)`.
+
+## Reuse a decoded alignment
+
+Use `DecodedAlignment` when you need repeated access to decoded fields. Both
+readers and their indexed queries support the same three operations.
+
+| Operation | Ownership | EOF and errors |
+| --- | --- | --- |
+| `read_into(row)` | Reuse the owner's allocations | Returns false at EOF and raises on failure. Both preserve the last successful row. |
+| `next_decoded()` | New independent owner per call | Returns None at EOF and raises on failure. |
+| `decoded_records()` | New independent owner per iteration | Reports errors and stops. |
+
+```mojo
+from blazeseq import BamReader, DecodedAlignment
+
+def main() raises:
+    var reader = BamReader("reads.bam")
+    var row = DecodedAlignment()
+    while reader.read_into(row):
+        print(row.qname(), row.position(), row.cigar(), row.sequence())
+        if case .some(nm) = row.tag("NM"):
+            print(nm.as_int())
+```
+
+The owner stores the query and resolved reference names, ASCII bases in
+stored orientation, numeric Phred scores, CIGAR operations and typed tags.
+It remains valid after the reader advances or closes. Both owner types
+start unmapped with missing fields when constructed without arguments.
+
+### Convert an existing alignment
+
+The source can be an `AlignmentView` or an `AlignmentRecord`. Choose the
+destination type according to how you want to store its fields.
+
+| Destination | New independent owner | Reuse existing storage |
+| --- | --- | --- |
+| Encoded | `AlignmentRecord(source)` | `encoded.replace(source)` |
+| Decoded | `DecodedAlignment(source)` | `decoded.replace(source)` |
+
+For a scan, pass the desired owner directly to `reader.read_into(row)`.
+Encoded owners retain their source format. A decoded owner can be filled
+from either reader.
+Decoding directly from the reader avoids making an intermediate encoded copy.
+
+Borrowed fields expire when the owner is replaced. `row.cigar()[i]` returns
+a standalone operation. `row.tag("XY").value().as_array[DType.int16]()` borrows
+a contiguous typed span when XY is a signed 16-bit array. Array indexing
+is constant time for decoded SAM and BAM. The owner reuses storage by element
+type across rows and retains capacity for the largest fields seen.
+
+A long BAM CIGAR expands into logical operations. The decoded tag list omits
+the consumed `CG` field. Use the encoded view or `AlignmentRecord` when you
+need physical tags or the original bytes.
+
+## Write a generic alignment consumer
+
+Pass an `AlignmentView`, an `AlignmentRecord` or a `DecodedAlignment`
+directly to a function constrained by `Alignment`. Use `ref` to borrow
+the argument. The same calls expose names, coordinates, flags, bases,
+scores, CIGARs and ordered auxiliary fields.
+
+```mojo
+from blazeseq import Alignment, BamReader, DecodedAlignment
+
+def report[A: Alignment](ref row: A) raises:
+    if case .some(nm) = row.tag("NM"):
+        print(row.qname(), row.reference_name(), row.alignment_end(), nm.as_int())
+
+def main() raises:
+    var reader = BamReader("reads.bam")
+    var decoded = DecodedAlignment()
+    while case .some(row) = reader.next_view():
+        report(row)
+        decoded.replace(row)
+        report(decoded)
+```
+
+Generic tag code can call `tag.decode_array_into(dst)` with a typed list
+such as `List[Int16]`. A type mismatch raises before replacing `dst`.
+Use `as_array[dtype]()` on a concrete tag for zero-copy access.
+
+For generic functions that return a borrowed field, supply the origin
+of the argument to the associated type, for example
+`def bases[A: Alignment, src: ImmOrigin](ref[src] row: A) -> A.Sequence[src]`.
+The same applies to `Quality` and `Cigar`. Callers that infer field types
+can continue using `row.sequence()`, `row.quality()` and `row.cigar()`.
+
+## Choose a BAM decoder
+
+By default, `BamReader` and `BgzfReader` use `backend=.auto`. They prefer libdeflate and select zlib if the library or a required symbol is unavailable. Use `backend=.libdeflate` to require libdeflate or `backend=.zlib` to skip probing. Both path and byte-source BAM constructors accept this option.
+
+```mojo
+from blazeseq import BamReader, BgzfBackend
+
+def main() raises:
+    var reader = BamReader("reads.bam", backend=.auto)
+    if reader.backend() == BgzfBackend.libdeflate:
+        print("Using libdeflate")
+    while case .some(row) = reader.next_view():
+        print(row.qname())
+```
+
+The selection lasts for the reader's lifetime. Allocation errors fail construction. Both decoders check the gzip checksum, compressed member boundary and decoded size. A corrupt block stops the reader at the failing compressed offset. The reader never retries damaged input with another codec.
+
+## Save and restore alignment positions
+
+Use `SamReader.open_bgzf(path)` for BGZF SAM when you need virtual offsets.
+The usual `SamReader(path)` reads plain or gzipped text sequentially.
+`BamReader(path)` opens BGZF by default.
+
+```mojo
+from blazeseq import SamReader
+
+def main() raises:
+    var reader = SamReader.open_bgzf("reads.sam.bgz", workers=2)
+    var start = reader.tell()
+    if case .some(row) = reader.next_view():
+        print(row.qname())
+    reader.seek(start)
+```
+
+Save a position before reading a record and reuse it only on the same input.
+Seeking invalidates borrowed rows and restarts diagnostic counts. A BGZF reader
+can report a `VirtualOffset` even on a forward-only stream. Seeking and BAM
+queries require a seekable byte source. A file descriptor backed by a pipe can
+still fail at runtime.
+
+`Tellable` defines `Position` and `tell()`. `Seekable` adds `seek(position)`.
+`MemoryReader` and `FileReader` use `Int` byte offsets. The alignment readers
+account for buffered data when reporting BGZF positions.
+
+### Inject a source
+
+- `BamReader(source)` takes BGZF-compressed bytes. For an explicit type annotation,
+  use `BamReader[BgzfReader[MemoryReader]]` for compressed in-memory BAM.
+- `BamReader(decoded=source)` takes a stream of BAM bytes starting with the
+  binary header. Supply an existing `BgzfReader` to retain virtual offsets, or a
+  `MemoryReader` containing raw BAM for sequential reading.
+- `SamReader(source)` takes decoded SAM text. Pass a `BgzfReader` to retain
+  virtual offsets.
+
+## Parallel BGZF decoding
+
+Use `BamReader("reads.bam", workers=4)` for a parallel scan. Both BAM constructors and `BgzfReader` accept `workers` from 1 to 64. The default of 1 keeps decoding serial. The `workers()` method reports the configured task limit. The Mojo runtime schedules those tasks on its CPU pool.
+
+Each libdeflate or zlib call decodes one member on one thread. With multiple workers, BlazeSeq reads ahead by up to four members per worker and decodes independent members concurrently. The reader waits for the batch, delivers verified output in file order and reports errors when it reaches the failed member. Record parsing and user code remain serial. Seeking discards pending output.
+
+Budget about 512 KiB per worker for the compressed and decoded batch buffers, plus codec state and the normal reader buffers. Start with one worker for small indexed regions and pipes where waiting for more input can delay the first result. Ordinary gzip-compressed SAM uses the streaming gzip reader.
+
+## Choose how to read scores and operations
+
+These examples work with either reader and with retained records. A score
+is a numeric Phred byte. A CIGAR operation has a length and a kind.
+
+| Call | What it checks on encoded BAM |
+| --- | --- |
+| `row.phred(i)` or `row.quality()[i]` | Index, missing marker and selected score |
+| `row.cigar()[i]` | Logical operation index and selected opcode |
+| `for q in row.quality()` or `for op in row.cigar()` | Entire selected field before entering the loop body |
+| `field.checked()` | Entire field once, returning a reusable, printable borrow |
+| `field.decode_into(dst)` | Entire field before replacing the destination |
+| `field.cursor()` | Individual values as you request them, plus final consistency at exhaustion |
+
+`len(scores)` uses the first BAM byte to identify missing quality. It does
+not verify the rest of the missing run. Use `scores.checked()` or finish
+the cursor to verify every byte. SAM checks mandatory fields during parsing.
+Decoded alignments already contain validated values.
+
+For repeated passes, keep the checked borrow. Use `field.values()` with
+`enumerate` or `zip`. Both plain loops and `values()` can raise during
+setup. The loop body receives ordinary values.
+
+```mojo
+from blazeseq import BamReader
+
+def main() raises:
+    var reader = BamReader("reads.bam")
+    while case .some(row) = reader.next_view():
+        var scores = row.quality().checked()
+        for i, q in enumerate(scores.values()):
+            if q < 10:
+                print(row.qname(), i, q)
+        print(scores, row.cigar().checked())
+```
+
+For one pass with field-relative errors, use a cursor. Only clean
+exhaustion returns `None`. A malformed suffix can follow a valid prefix.
+An early `break` leaves the suffix unchecked. For CIGAR, the final call to
+`next_op()` compares the total query length with SEQ when both are present.
+
+```mojo
+from blazeseq import Alignment
+
+def score_sum[A: Alignment](ref row: A) raises -> Int:
+    var scores = row.quality().cursor()
+    var total = 0
+    try:
+        while case .some(q) = scores.next_score():
+            total += Int(q)
+    except err:
+        print("Bad quality at index", err.index, "value", err.observed)
+        raise err
+    return total
+```
+
+`next_score()` and `next_op()` raise `AlignmentFieldError`. Match
+`err.kind` on `.invalid_score`, `.mixed_missing`, `.invalid_opcode`
+or `.query_length`. Indices start at zero. A length mismatch reports
+the operation count, observed query length and expected sequence length.
+A malformed BAM long-CIGAR tag can raise earlier, when resolving `row.cigar()`.
+
+## Work with CIGARs and coordinates
+
+Iterate over `row.cigar()` to decode one `CigarOp` at a time. The iterator borrows the alignment, while each operation is a value you can keep. The same calls work on SAM, BAM, retained record views and generic `Alignment` arguments.
+
+```mojo
+from blazeseq import BamReader, CigarKind
+
+def main() raises:
+    var reader = BamReader("reads.bam")
+    while case .some(row) = reader.next_view():
+        if case .some(end) = row.alignment_end():
+            print(row.position().value(), end, row.reference_span())
+            for op in row.cigar():
+                if op.kind == CigarKind.SKIP:
+                    print("Skipped reference bases", op.length)
+```
+
+Use `op.kind.code` for the ASCII symbol. To walk coordinates, advance each cursor by `op.length` when the corresponding predicate returns true.
+
+| Symbol | `CigarKind` | `consumes_query()` | `consumes_reference()` |
+| --- | --- | --- | --- |
+| M | `MATCH` (match or mismatch) | Yes | Yes |
+| I | `INSERTION` | Yes | No |
+| D | `DELETION` | No | Yes |
+| N | `SKIP` | No | Yes |
+| S | `SOFT_CLIP` | Yes | No |
+| H | `HARD_CLIP` | No | No |
+| P | `PAD` | No | No |
+| = | `EQUAL` | Yes | Yes |
+| X | `MISMATCH` | Yes | Yes |
+
+On an encoded BAM row, `row.cigar()` resolves a long CIGAR from `CG`
+when needed. This can require a scan of the auxiliary section. Once located,
+packed CIGAR indexing and `len(ops)` take constant time. Text SAM indexing
+walks variable-width operations, so use iteration for sequential access.
+
+`var ops = row.cigar().checked()` computes and saves both spans on BAM.
+`ops.query_length()` and `ops.reference_span()` then take constant time.
+Calling either method directly on a lazy BAM field scans its operations.
+SAM and decoded alignments already store both spans. Use
+`row.sequence_length()` for bases actually stored in SEQ.
+
+Both end coordinates are zero-based and exclusive. For example, SAM POS 11 with `2S3M4N2M` starts at 10, consumes 7 query bases, spans 9 reference bases and ends at 19.
+
+| Condition | `alignment_end()` | `overlap_end()` |
+| --- | --- | --- |
+| No position | `None` | `None` |
+| Positioned but unmapped or missing CIGAR | `None` | start + 1 |
+| Mapped with a CIGAR consuming zero reference bases | start | start + 1 |
+| Mapped with positive reference span | start + span | start + span |
+
+Use `overlap_end()` for the one-base minimum interval used in overlap tests. Check `row.flags().is_unmapped()` separately when filtering for mapped reads.
+
+### Project between query and reference
+
+Query offsets index the stored SEQ, including soft clips. Reverse reads use
+the same increasing offsets. Projection follows the logical CIGAR even when
+SEQ is missing. Unmapped records and records without POS or CIGAR produce
+no pairs or blocks. Coordinates outside the corresponding span return `None`.
+
+```mojo
+from blazeseq import MemoryReader, SamReader
+
+
+def main() raises:
+    var reader = SamReader(
+        MemoryReader("q\t16\tr\t11\t60\t2S3M4N2M\t*\t0\t0\tACGTTAA\t*")
+    )
+    var row = reader.next_view().value()
+    print(row.query_position(10).value())      # 2
+    print(row.reference_position(5).value())   # 17
+    print(row.project_reference(13).value().kind)  # N
+    for block in row.aligned_blocks():
+        print(block.query_start, block.reference_start, block.length)
+```
+
+| Operation | Query offset | Reference position |
+| --- | --- | --- |
+| `M`, `=`, `X` | Present | Present |
+| `I`, `S` | Present | Absent |
+| `D`, `N` | Absent | Present |
+| `H`, `P` | No pair | No pair |
+
+`query_position(reference)` and `reference_position(query)` return the
+corresponding coordinate only for paired bases. Use `project_reference()`
+or `project_query()` to distinguish a gap from an out-of-range lookup.
+Each returns an optional `AlignedPair` with `query`, `reference` and `kind`.
+
+Point lookups start at the first operation. For a full traversal use
+`aligned_pairs()` for aligned bases or `aligned_pairs(include_gaps=True)`
+to include one-sided steps. `aligned_blocks()` returns one `AlignedBlock`
+per nonempty `M`, `=` or `X` run, preserving operation boundaries. Both
+iterators borrow the CIGAR and yield independent values. The default pair
+iterator skips an entire intron in one step.
+
+## Stream pileup columns
+
+Use a coordinate-sorted input with a reference dictionary. Move the reader
+into the pileup with `reader^.pileup()`. The pileup reads ahead by one
+mapped record with a positive reference span. Each active alignment retains
+its encoded record and logical CIGAR. Storage is reused as records expire.
+
+```mojo
+from blazeseq import MemoryReader, SamReader
+
+
+def main() raises:
+    var reader = SamReader(
+        MemoryReader(
+            "@SQ\tSN:r\tLN:100\n"
+            "a\t0\tr\t1\t60\t1M1D1M\t*\t0\t0\tAG\tII\n"
+            "b\t0\tr\t2\t60\t2M\t*\t0\t0\tCT\tII\n"
+        )
+    )
+    var pileup = reader^.pileup()
+    while case .some(column) = pileup.next_column():
+        var bases = 0
+        for entry in column:
+            if entry.base():
+                bases += 1
+        print(column.reference_id, column.position, len(column), bases)
+```
+
+Columns use zero-based reference positions. `len(column)` includes deletions
+and skips. The example prints two entries and one available base at position 1.
+Entries with the same position retain file order. Finish using a column,
+its entries and borrowed records before calling `next_column()` again.
+Clean EOF returns `None`. Read errors, missing mapped coordinates and sort
+violations raise and terminate the stream.
+
+| Entry operation | Result |
+| --- | --- |
+| `record()` | Borrowed `AlignmentRecord` including flags and tags |
+| `kind()`, `is_deletion()`, `is_refskip()` | Distinct `D` and `N` operations |
+| `query_position()` | Stored offset, absent for `D` and `N` |
+| `base()`, `quality()` | Optional ASCII byte and numeric Phred score |
+| `is_head()`, `is_tail()` | First and last reference positions of the original alignment |
+| `indel()` | Following insertion length, negative deletion length, or zero |
+| `insertion_start()` | First stored offset of the following insertion, if present |
+
+Only covered positions are emitted. Insertions have no column of their own.
+A leading insertion has no preceding anchor and is available through
+`aligned_pairs(include_gaps=True)`. Unmapped and zero-reference-span reads
+contribute no columns. The stream applies no depth cap, duplicate removal,
+mate overlap correction, quality threshold or BAQ adjustment.
+
+For indexed input, call `var hits = reader.query(index, region)` followed by
+`var pileup = hits^.pileup()`. This consumes the query cursor. Output is
+clipped to the requested half-open interval. `query_many()` and `execute()`
+use the normalized interval union, avoiding duplicate columns or traversal
+of gaps between windows.
+
+## Read auxiliary tags
+
+Use `row.tag("NM")` for a single lookup. Names are case-sensitive. A missing tag returns `None`. Invalid names and mismatched accessors raise errors. The same calls work on a BAM row and on an `AlignmentRecord`.
+
+```mojo
+from blazeseq import SamReader
+
+def main() raises:
+    var reader = SamReader("reads.sam")
+    while case .some(row) = reader.next_view():
+        if case .some(nm) = row.tag("NM"):
+            print(nm.as_int())
+        if case .some(xy) = row.tag("XY"):
+            var values = xy.as_array[DType.int16]()
+            for value in values:
+                print(value)
+```
+
+Lookup scans from the first tag. For several fields, use `for tag in row.tags()` to visit them once in storage order. Inspect `tag.name()` and `tag.kind()` to identify the name and native type. For example, samtools may encode SAM `NM:i:1` as BAM type `C`. Both support `as_int()`.
+
+| Type | Accessor | Result |
+| --- | --- | --- |
+| `i` and BAM `c C s S I` | `as_int()` | `Int` including unsigned values through 4294967295 |
+| `f` and BAM `d` | `as_float()` | `Float64` with single precision for `f` |
+| `A` | `as_char()` | ASCII byte |
+| `Z` | `as_string()` | Borrowed UTF-8 text |
+| `H` | `as_hex()` | Borrowed hex digits |
+| `B` | `as_array[dtype]()` | Borrowed array with the exact element type |
+
+For arrays, `tag.subtype()` returns `c`, `C`, `s`, `S`, `i`, `I`, or `f`. These map to `DType.int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, and `float32` respectively.
+
+Both readers borrow the original bytes. BAM supports constant-time length and indexing, including unaligned data. Opening a SAM array counts delimiters once for `len(values)`. Each indexed read scans from the beginning, so use a loop for linear traversal. Negative and past-end indices raise. Empty arrays have length zero.
+
+`tag.raw_value()` includes the array subtype and framing. `values.raw_bytes()` returns only the comma-separated SAM elements or little-endian BAM payload. Finish using tags, text and arrays before advancing the reader or replacing the owning record. A physical BAM `CG` tag remains accessible even when it supplies the logical CIGAR.
+
+## Read base modifications
+
+Call `row.base_modifications()` on a borrowed view, retained record or
+decoded alignment. It reads `MM` first and uses legacy `Mm` only if `MM`
+is absent. If both are missing, it returns `None`. An empty `MM:Z:` returns
+an empty list. Invalid groups and positions raise even if a valid `Mm` follows.
+The returned groups own their data and survive reader advancement.
+
+```mojo
+from blazeseq import SamReader, MemoryReader
+
+def main() raises:
+    var reader = SamReader(MemoryReader(
+        "r\t20\t*\t0\t0\t*\t*\t0\t0\tACGGGT\t*\tMM:Z:C+mh?,0,1;\n"
+    ))
+    while case .some(row) = reader.next_view():
+        if case .some(groups) = row.base_modifications():
+            for group in groups:
+                match group.codes:
+                    case .letters(ref letters):
+                        print(letters.text(), group.positions)
+                    case .chebi(id):
+                        print(id, group.positions)
+```
+
+This prints `mh [4, 2]`. The reverse flag makes the parser count from
+the end of the stored sequence. Positions are zero-based indices into
+`row.sequence()` in the order reported by the tag.
+
+The parser borrows the tag bytes, decodes groups one at a time internally
+and returns the complete list. An error in any group fails the call.
+
+| `BaseModificationGroup` field | Meaning |
+| --- | --- |
+| `base` | `FundamentalBase` preserves the MM letter, including `.U` and `.N`. |
+| `strand` | `ModificationStrand.plus` or `.minus` relative to the original read. The sign does not change scan order. |
+| `status` | `ModificationStatus.omitted` and `.implicit` (dot) indicate low probability at skipped bases. `.unknown` (question mark) leaves their status unspecified. |
+| `codes` | `ModificationCodes.letters` contains nonempty, ordered ASCII letters. `.chebi` contains one `UInt32` identifier. |
+| `positions` | Owned `List[Int]` of stored sequence indices. An empty list is valid. |
+
+Use `strand` in place of `reverse_strand` and match `codes` in place of the
+former string and optional `chebi_id` pair. Construct letter codes with
+`ModificationCodes("mh")` and numeric codes with `ModificationCodes.chebi(76792)`.
+
+Sequence matching ignores case and treats U and T as equivalent. N counts
+every position. Modification letters retain their original case and order,
+including duplicates. Deltas allow leading zeros and reject signs.
+Missing SEQ permits groups without positions.
+
+Catch `ModificationError` directly around `base_modifications()` to inspect
+`kind`, `group_index` and `byte_offset`. Both indices start at zero. The
+offset starts after `MM:Z:`. An invalid position points to the first digit
+of its delta, overflow points to the offending digit and unexpected EOF
+points to the value length. Tag-level failures have no group or offset.
+
+When `MM` or `Mm` is present, `base_modifications()` checks optional `MN`
+before parsing groups. A negative or non-integer value raises `.invalid_mn`.
+A length different from the stored SEQ length raises
+`.sequence_length_mismatch`, which can indicate stale calls after hard
+clipping. If SEQ is missing, only the length comparison is skipped.
+
+Read `ML` (legacy `Ml`) separately. Generic `row.tag()` lookups
+are case-sensitive and use the exact spelling requested.
+
+### Parse an MM value without a record
+
+Pass the value without the `MM:Z:` prefix and the sequence in stored order.
+The `reverse=` keyword is required. Set it to `True` when the stored sequence
+is reverse complemented, regardless of the strand signs in the tag.
+
+```mojo
+from blazeseq import parse_base_modifications
+
+def main() raises:
+    var groups = parse_base_modifications("C+mh?,0,1;", "ACGGGT", reverse=True)
+    print(groups[0].positions)
+```
+
+This prints `[4, 2]`. The result is an owned `List[BaseModificationGroup]`.
+An empty MM value returns an empty list. Invalid MM values raise the same
+`ModificationError` as `row.base_modifications()`.
+
+For a `StringSpan` or `Span[Byte]`, the parser checks the entire sequence
+for ASCII letters, `=` or `.` before parsing MM. Invalid input raises
+`.invalid_sequence` without an MM location. An empty sequence or a lone
+`*` means missing SEQ. Requesting positions then raises `.missing_sequence`.
+
+With an existing alignment, use
+`parse_base_modifications(mm, row.sequence(), reverse=row.flags().is_reverse())`.
+The `AlignmentBases` trait lets generic `Alignment` code pass validated
+bases directly. Packed BAM bases stay lazy. Quality fields are rejected
+at compile time.
+
+## Inspect the header
+
+Both readers expose the header before the first alignment. Iterate over `reader.header().records()` for text records in input order. Each record yields its fields in storage order. Comments preserve tabs and have no fields.
+
+```mojo
+from blazeseq import BamReader
+
+def main() raises:
+    var reader = BamReader("reads.bam")
+    for record in reader.header().records():
+        if case .some(text) = record.comment():
+            print(text)
+        for field in record:
+            print(record.kind(), field.name(), field.value())
+
+    while case .some(row) = reader.next_view():
+        if case .some(id) = row.reference_id():
+            print(reader.header().reference(id).value().length)
+        if case .some(rg) = row.tag("RG"):
+            var key = rg.as_string()
+            if case .some(group) = reader.header().read_group(key):
+                if case .some(sample) = group.get("SM"):
+                    print(sample)
+```
+
+| Header call | Result when present |
+| --- | --- |
+| `raw_text()` | Borrowed bytes of the SAM header or the entire BAM `l_text` payload |
+| `line_count()` | Number of parsed header records, including comments |
+| `line(i)` | Bytes of the zero-based record without its terminator. An invalid index raises. |
+| `reference_count()` | Size of the reference dictionary |
+| `info()` | File metadata from `@HD`, including version (`VN`) and sort order (`SO`) |
+| `version()` | Numeric major and minor components of `VN`, or `None` if there is no `@HD` |
+| `is_empty()` | True only if both header text and reference dictionary are empty |
+| `references()` | All references in dictionary order, including binary-only entries |
+| `read_group_records()` | Read groups in header order |
+| `program_records()` | Programs in header order |
+| `program_roots()` | Programs with no previous program |
+| `program_leaves()` | Terminal programs after checking all previous-program links |
+| `comments()` | Borrowed comment text in order, preserving tabs, empty comments and duplicates |
+| `reference_id(name)` | Zero-based numeric reference ID |
+| `reference(id)` | Reference with `id`, `name` and `length`, including binary-only BAM entries |
+| `sequence(id)` | Original `@SQ` record with optional metadata such as `M5` and `UR` |
+| `read_group(id)` | `@RG` record for a read group |
+| `program(id)` | `@PG` record for a program |
+
+Lookups return `None` for missing entries. For example, a BAM binary dictionary can supply a reference even when `sequence(id)` returns `None`. Read a program's `PP` field with `record.get("PP")` and pass its borrowed value directly to `program()` to find the previous program.
+
+Program links can point forward or branch. `program_leaves()` raises for an
+unknown `PP` or a cycle. Other header operations remain available. Roots
+follow header order. Leaves follow noodles' order, which can differ from
+header order when a parent is removed from the candidate list.
+
+For SAM versions before 1.6, repeated keys within a header record resolve
+to the last value. Iteration preserves all original fields. Without `@HD`
+or from 1.6 onward, duplicate keys raise. Duplicate sequence names,
+read group IDs and program IDs across records always raise.
+
+Field names are case-sensitive. `get()` returns borrowed text or `None` for a missing field. Invalid keys raise. A value containing colons or spaces stays intact. The reader checks UTF-8 when you request text. Use `field.value_bytes()`, `record.comment_bytes()` or `header.line(i)` for the original field or line bytes.
+
+`header.raw_text()` preserves mixed LF and CRLF endings, a missing final
+newline, non-UTF-8 bytes and BAM NUL padding. It excludes BAM framing and
+the binary dictionary. A BAM with only a binary dictionary has empty
+`raw_text()` and can still have references. Both readers validate headers
+during construction.
+
+Use `line_count()` and `line(i)` in place of the old `lines` list.
+Use `reference_count()` and `reference(i).value().name` in place of `names`.
+The header stores text in one buffer. Records and reference names borrow
+slices of it. The dictionaries own their keys and accept borrowed names
+through `reference_id()`, `read_group()` and `program()`.
+
+Header views borrow the reader. Finish using them before the next read, or copy text into a `String` to keep it.
+
+## References and validation
+
+With an `@SQ` dictionary, every named SAM reference and mate must match a declared `SN`. The reader resolves `=` to the current reference. Unknown names raise a parse error. The reader preserves FLAG bits, including on placed unmapped reads.
+
+Without a dictionary, SAM names are available but their IDs are absent. Pass `require_dictionary=True` to reject named references in that case. Unplaced reads with `*` names remain valid.
+
+Use `row.reference_id()` and `row.mate_reference_id()` for zero-based IDs for `reader.header().reference(id)`. Owned records retain these indices and the resolved names. The header maps read group and program IDs to zero-based record positions through `read_groups` and `programs`.
+
+On an encoded row, `tags()` and `tag()` check the whole auxiliary section and reject duplicate tags. A malformed tag can raise even when the requested tag appears earlier. Reuse the collection returned by `tags()` for multiple lookups. For repeated passes, retain `row.quality().checked()` or `row.cigar().checked()`. An accessor error leaves the reader usable. A failed decoded read stops the reader and preserves the previous destination.
+
+Full validation checks auxiliary field boundaries and rejects duplicate tags. SAM checks integer and array ranges, decimal floats, character tags and hex bytes. BAM checks binary payload lengths, character tags and hex bytes. A matching BAM CIGAR placeholder with a valid `CG:B,I` array exposes the decoded operations through `cigar()`. The original bytes remain in `raw_tags()`.
+
+## Check completion
+
+Drive `next_view()` or `next_record()` to clean EOF to check framing. Call `validate()` on every row to include fields you skip. `has_more()` is a hint and can return false after failure. Ordinary loops report errors to standard error and stop.
+
+After a clean BAM scan, `reader.missing_eof_marker()` reports whether the final empty BGZF member was absent. A missing marker can indicate a file cut between complete blocks. A truncated block or record raises an error during the scan.
+
+## Choose a record lifetime
+
+| Goal | Checked call | Ordinary iteration |
+| --- | --- | --- |
+| Inspect the current alignment | `reader.next_view()` | `reader.views()` |
+| Keep an alignment after advancing | `reader.next_record()` | `reader.records()` |
+| Keep decoded fields after advancing | `reader.next_decoded()` | `reader.decoded_records()` |
+| Reuse either owner | `reader.read_into(record)` | Use a `while` loop |
+
+Use `reader.views().enumerate(start=1)` for numbered borrowed rows. Use `enumerate(reader.records())` for numbered owned records. Both loops stop after reporting a parse error.
+
+## Reuse a record
+
+```mojo
+from blazeseq import SamReader
+
+def main() raises:
+    var reader = SamReader("reads.sam.gz")
+    var record = reader.Record()
+    while reader.read_into(record):
+        print(record.qname(), record.sequence_length())
+```
+
+`reader.Record()` creates an unmapped encoded owner with missing fields.
+It selects `AlignmentRecord[SAM]` or `AlignmentRecord[BAM]` at compile time.
+Import `SAM` and `BAM` from `blazeseq.alignment` for explicit annotations.
+`AlignmentRecord(row)` infers the encoding. Passing an owner to a reader
+of the other format is a compile-time error.
+
+A BAM owner copies its record bytes and referenced names into one buffer.
+It remains usable after the reader or header is gone. A function accepting
+`row: AlignmentView[o, h, e, _]` can borrow a record implicitly. For a
+`ref` view parameter, bind `var row = record.view()` first. Most generic
+consumers can accept `ref row: A` with `A: Alignment` directly.
+
+A successful read replaces the previous alignment. At clean EOF, `read_into` returns false. A malformed record raises `ParseError` and stops the reader. Both outcomes preserve the last successful record. Finish using borrowed fields and views before replacing the record.
+
+## Input limits
+
+Set `capacity` for the initial buffer, `max_capacity` for the maximum SAM line or BAM record body, and `max_header_bytes` for the header. BAM includes the binary reference dictionary in the header limit. A record can span several BGZF blocks.
+
+## Indexed BGZF SAM and BAM
+
+### Build or load an index
+
+BGZF SAM and BAM share `Index`, `IndexBuilder` and zero-based, half-open
+`Region` intervals. Plain SAM and ordinary gzip streams support sequential
+reading only.
+
+`Index.build(path)` opens its own BGZF reader, detects BAM by its decompressed
+signature and scans the alignments once. The result lives in memory.
+`Index.build(reader)` consumes an existing BGZF reader through EOF and requires
+it to be positioned at the first alignment. A seekable reader can query the
+index immediately after construction.
+
+```mojo
+from blazeseq import Index, Region, SamReader
+
+def main() raises:
+    var reader = SamReader.open_bgzf("sample.sam.bgz")
+    var index = Index.build(reader)
+    var hits = reader.query(index, Region("chr1", 0, 5))
+    while case .some(row) = hits.next_view():
+        print(row.qname())
+```
+
+Both build methods and `IndexBuilder(header)` accept the same `format` keyword.
+`index.format()` reports the resolved `IndexFormat`.
+
+| Selection | Behavior |
+| --- | --- |
+| `.auto` (default) | Use BAI if every declared reference is at most 536,870,912 bases, otherwise use CSI for the whole file. |
+| `.bai` | Reject longer references before scanning records. |
+| `.csi` | Use a minimum shift of 14 and choose the depth from the longest reference. |
+
+To load a raw or BGZF-wrapped sidecar, use `Index("sample.bam.bai")`.
+`Index.discover(path)` checks for an adjacent `.csi` first and then `.bai`.
+Discovery follows this order independently of the build default.
+
+```mojo
+from blazeseq import Index, BamReader, Region
+
+def main() raises:
+    var index = Index.build("sample.bam", format=.csi)
+    var reader = BamReader("sample.bam")
+    var hits = reader.query(index, Region("chr1", 0, 5))
+    while case .some(row) = hits.next_view():
+        print(row.qname())
+```
+
+Construction requires `@HD SO:coordinate` and checks dictionary order and
+nondecreasing positions. Ties are allowed. A row with only one of reference
+ID and position raises an error. Unplaced unmapped reads must form a final
+tail. SAM requires a dictionary entry for every named reference.
+
+Use `index.metadata(id)` for the first and exclusive last virtual offsets
+and mapped and unmapped counts. Placed unmapped records count toward their
+reference. An empty reference in a newly built index has no metadata.
+`index.unplaced_count()` counts the tail.
+
+### Build while reading
+
+Use `IndexBuilder` when processing the same records during construction.
+This also works on a forward-only BGZF source. Query execution requires seeking.
+
+```mojo
+from blazeseq import IndexBuilder, BamReader
+
+def main() raises:
+    var reader = BamReader("sample.bam")
+    var builder = IndexBuilder(reader.header())
+    var start = reader.tell()
+    while case .some(row) = reader.next_view():
+        var end = reader.tell()
+        builder.add(row, start, end)
+        print(row.qname())
+        start = end
+    var index = builder^.finish()
+    print(index.unplaced_count())
+```
+
+Start at the first alignment and add every row, including unmapped reads.
+Each virtual range must be nonempty and begin where the previous one ended.
+An error from `add()` invalidates the builder. Call `finish()` only after a
+checked read reaches clean EOF. The builder cannot detect a missing prefix
+or suffix or a read failure outside `add()`.
+
+### Reuse a query plan
+
+`reader.query(index, region)` and `reader.query_many(index, regions)` own their
+plans. The index borrow ends after planning. For repeated execution, build an
+`AlignmentQueryPlan` once. Each cursor borrows its plan and its own reader.
+
+```mojo
+from blazeseq import Index, BamReader, Region
+
+def main() raises:
+    var reader = BamReader("sample.bam")
+    var index = Index.discover("sample.bam")
+    var regions: List[Region] = [
+        Region("chr1", 0, 5),
+        Region("chr1", 3, 10),
+    ]
+    var plan = index.plan(reader.header(), regions)
+    print(plan.interval_count(), plan.chunk_count())
+    var hits = reader.execute(plan)
+    while case .some(hit) = hits.next_view():
+        print(hit.qname())
+```
+
+Use each index and plan only with the exact input it describes. In-memory
+indexes retain the SAM or BAM encoding. Queries check reference counts
+and reject known encoding mismatches at runtime. Sidecars do not identify
+the original encoding or file.
+The plan owns resolved intervals and candidate virtual ranges, so the header
+and index used to build it can be released. Execution filters candidate records
+for exact overlaps. Reusing the plan on a second reader repeats the full query.
+
+Intervals are zero-based and half-open. Empty intervals return no hits. Reversed intervals, negative starts and unknown references raise. Overlap includes deletions and reference skips. A placed unmapped alignment or zero-span alignment occupies one base. Multiple intervals return the union in file order, preserving distinct records with identical names.
+
+A query borrows and repositions its reader. It supports the same checked
+reads and owner types as a sequential reader. Use `hits.views()` for borrowed
+rows, `hits.records()` for encoded owners or `hits.decoded_records()` for
+decoded owners. Use `hits.read_into(record)` to reuse either owner. A loop reports a diagnostic and stops on a read error. Save a `VirtualOffset` with `tell()` before querying to resume at the same record with `seek()`. After seeking, diagnostic record numbers and decoded byte counts restart at the new position.
+
+Use `reader.query_unmapped(index)` for the unplaced tail (samtools region `*`). To include placed reads with flag 0x4, use `reader.query_unmapped(index, include_placed=True)`, which scans the entire file.
+
+For reusable unmapped queries, pass `index.plan_unmapped()` or
+`index.plan_unmapped(include_placed=True)` to `execute()` via a named plan.
+BlazeSeq builds indexes in memory. To write a sidecar, use an external tool
+such as `samtools index -c sample.bam`.

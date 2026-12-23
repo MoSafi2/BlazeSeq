@@ -236,6 +236,13 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
         var raw = self._storage.unsafe_ptr().unsafe_bitcast[MaybeUninit[Byte]]()
         return Span(unsafe_ptr=raw, length=self._end).unsafe_assume_init()
 
+    def _after_seek(mut self, offset: Int):
+        # The source has moved. No unread byte or EOF flag remains valid.
+        self._head = 0
+        self._end = 0
+        self._stream_position = offset
+        self._is_eof = False
+
     def view(self) -> type_of(self._prefix()):
         return self._prefix()[self._head :]
 
@@ -391,6 +398,12 @@ struct LineIterator[R: Reader](Movable):
         self._current_line_number = 0
         self._file_position = 0
 
+    def _after_seek(mut self):
+        self.buffer._after_seek(0)
+        self._limit_failed = False
+        self._current_line_number = 0
+        self._file_position = 0
+
     @inline(.always)
     def stream_position(self) -> Int:
         """Logical byte position of next line start (for errors and compaction).
@@ -443,18 +456,28 @@ struct LineIterator[R: Reader](Movable):
         return self.buffer.take(at + 1)[:end]
 
     def read_line(mut self) raises -> Optional[type_of(self.buffer.view())]:
+        return self._read_line[False]()
+
+    def _read_line[
+        keep_ending: Bool
+    ](mut self) raises -> Optional[type_of(self.buffer.view())]:
+        """Optionally retain the exact terminator, including a final bare CR."""
         self._file_position = Int64(self.buffer.stream_position())
         var scanned = 0
         while True:
             var view = self.buffer.view()
             var at = memchr(haystack=view[scanned:], chr=new_line)
             if at >= 0:
-                return self._take_buffered_line(at + scanned)
+                comptime if keep_ending:
+                    self._current_line_number += 1
+                    return self.buffer.take(at + scanned + 1)
+                else:
+                    return self._take_buffered_line(at + scanned)
             if self.buffer.is_eof():
                 if not len(view):
                     return None
                 var size = len(view)
-                var end = _trim_trailing_cr(view, size)
+                var end = size if keep_ending else _trim_trailing_cr(view, size)
                 self._current_line_number += 1
                 return self.buffer.take(size)[:end]
             scanned = len(view)

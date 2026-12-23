@@ -8,6 +8,7 @@ it pass through to a normal reader that is quite fast when paired with a
 
 """
 
+from std.builtin.rebind import downcast
 from std.memory import unsafe_memset_zero, Pointer, unsafe_memcpy
 from std.ffi import OwnedDLHandle, c_char
 from std.sys.info import CompilationTarget
@@ -76,6 +77,31 @@ trait ByteSink:
 
     def decompress(mut self, mut stream: GZFile) raises:
         ...
+
+
+trait Tellable:
+    """Report the next logical position in the source's own coordinate system.
+    """
+
+    comptime Position: Deinitable & Copyable
+
+    def tell(self) raises -> Self.Position:
+        ...
+
+
+trait Seekable(Tellable):
+    """Restore a position returned by tell() on the same stream."""
+
+    def seek(mut self, position: Self.Position) raises:
+        ...
+
+
+comptime _can_seek[R: AnyType, P: AnyType] = (
+    conforms_to(R, Seekable) and downcast[R, Seekable].Position == P
+)
+comptime _can_tell[R: AnyType, P: AnyType] = (
+    conforms_to(R, Tellable) and downcast[R, Tellable].Position == P
+)
 
 
 trait Reader(Deinitable, Movable):
@@ -184,7 +210,7 @@ def read_into_span[
     return UInt64(sink._written)
 
 
-struct FileReader(Movable, Reader):
+struct FileReader(Movable, Reader, Seekable):
     """Reader that reads from a file on disk. Use with `FastqReader` for .fastq files.
 
     Example:
@@ -199,6 +225,20 @@ struct FileReader(Movable, Reader):
     """
 
     var handle: FileHandle
+
+    comptime Position = Int
+
+    def tell(self) raises -> Int:
+        """Return the descriptor position in bytes. Pipes cannot report it."""
+        return Int(self.handle.seek(0, 1))
+
+    def seek(mut self, offset: Int) raises:
+        """Move to an absolute byte offset, including EOF."""
+        var previous = self.tell()
+        if offset < 0 or UInt64(offset) > self.handle.seek(0, 2):
+            _ = self.handle.seek(previous)
+            raise Error("Offset beyond EOF")
+        _ = self.handle.seek(offset)
 
     def __init__(out self, path: Path) raises:
         """Open a file for reading.
@@ -222,7 +262,7 @@ struct FileReader(Movable, Reader):
         dst.read_from(self.handle)
 
 
-struct MemoryReader(Movable, Reader):
+struct MemoryReader(Movable, Reader, Seekable):
     """Reader that reads from an in-memory buffer.
 
     Use for testing, benchmarking (without disk I/O), or when FASTQ data is
@@ -261,6 +301,18 @@ struct MemoryReader(Movable, Reader):
     def exhausted(self) -> Bool:
         return self.position == len(self.data)
 
+    comptime Position = Int
+
+    def tell(self) -> Int:
+        """Return the next byte offset."""
+        return self.position
+
+    def seek(mut self, offset: Int) raises:
+        """Move to an absolute byte offset, including EOF."""
+        if offset < 0 or offset > len(self.data):
+            raise Error("Offset beyond EOF")
+        self.position = offset
+
     def reset(mut self):
         """Reset the read position to the start. Use to re-read the same buffer (e.g. for benchmarking).
         """
@@ -270,6 +322,19 @@ struct MemoryReader(Movable, Reader):
         """Move constructor for Movable trait compliance."""
         self.data = move.data^
         self.position = move.position
+
+
+def _can_prefetch[R: Reader](source: R) -> Bool:
+    # A FileReader may wrap a pipe. Never wait for speculative input from
+    # a source that cannot be repositioned or interrupted on early exit.
+    comptime if R == FileReader:
+        try:
+            _ = rebind[FileReader](source).tell()
+            return True
+        except:
+            return False
+    else:
+        return R == MemoryReader
 
 
 @doc_hidden
