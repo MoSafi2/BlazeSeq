@@ -1,0 +1,10 @@
+Generated with the built-in image generation tool for design exploration.
+
+A crisp, realistic, pixel-perfect 3:2 landscape desktop screenshot of the BlazeSeq documentation homepage, edge to edge, straight on, light mode, no browser chrome, no outside labels, no device frame. Header with small original flame mark and BlazeSeq wordmark, Guides, API reference, Python, search field, Stable dropdown, GitHub icon. Main title exactly “Streaming bioinformatics I/O for Mojo” and short sentence “Read and write sequencing data with control over memory and errors.” Two equally prominent links “Try BlazeSeq” and “Start a project”. Include a legible syntax-highlighted code sample labeled read.mojo with copy icon and exactly this text:
+from blazeseq import FastqReader
+
+def main() raises:
+    var reader = FastqReader("reads.fastq")
+    while case .some(row) = reader.next_view():
+        print(row.id(), len(row))
+Include a clearly navigable section “File formats” with FASTQ, FASTA, FAI, BED, GFF3, GTF, Delimited. All lettering carefully typeset, no fake metrics, no invented version numbers. Direction 2, scientific and academic. A contemporary scholarly reference handbook for genomics. White background, deep ink navy and muted teal, thin slate rules, elegant serif headline, clean sans navigation, precise editorial typesetting. Slim left documentation sidebar with Getting started, File formats expanded with all seven links, Core concepts, How-to guides, Advanced usage. Main column starts with title, description and two restrained teal action links. Then a fine scientific figure showing short staggered aligned sequencing reads in teal and blue with tiny base letters on a horizontal position ruler, carefully drawn and labeled “Read alignment” as a modest visual motif. Below this, a wide pale blue-gray code listing headed read.mojo. Compact calm scholarly layout, no shadows or gradients, no card grid.
