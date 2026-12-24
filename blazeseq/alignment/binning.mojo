@@ -2,7 +2,7 @@
 
 from blazeseq.io import VirtualOffset
 
-from .query import _Chunk, _Ordered, _PlannedChunk
+from .query import _Chunk, _PlannedChunk
 
 
 @fieldwise_init
@@ -20,13 +20,13 @@ struct IndexMetadata(ImplicitlyCopyable):
 
 
 @fieldwise_init
-struct _Bin(_Ordered):
+struct _Bin(ImplicitlyCopyable):
     var number: Int
     var first: Int
     var limit: Int
 
     def before(self, other: Self) -> Bool:
-        return self.number <= other.number
+        return self.number < other.number
 
 
 @fieldwise_init

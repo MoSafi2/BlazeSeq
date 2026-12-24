@@ -3,12 +3,10 @@
 from .record import Alignment
 
 
-trait _Ordered(Deinitable, ImplicitlyCopyable):
+trait _Range(Deinitable, ImplicitlyCopyable):
     def before(self, other: Self) -> Bool:
         ...
 
-
-trait _Range(_Ordered):
     def absorb(mut self, other: Self) -> Bool:
         ...
 
@@ -80,9 +78,9 @@ struct _ResolvedRegion(_Range):
     var end: Int
 
     def before(self, other: Self) -> Bool:
-        return self.id < other.id or (
-            self.id == other.id and self.start <= other.start
-        )
+        if self.id == other.id:
+            return self.start < other.start
+        return self.id < other.id
 
     def absorb(mut self, other: Self) -> Bool:
         if self.id != other.id or other.start > self.end:
@@ -107,7 +105,7 @@ struct _PlannedChunk(_Range):
     var last_window: Int
 
     def before(self, other: Self) -> Bool:
-        return self.start <= other.start
+        return self.start < other.start
 
     def absorb(mut self, other: Self) -> Bool:
         if other.start > self.end:
@@ -176,32 +174,12 @@ struct _PlanView[w: ImmOrigin, c: ImmOrigin](_PlanStorage):
         return False
 
 
-def _sort[T: _Ordered](mut chunks: List[T]):
-    var n = len(chunks)
-    if n < 2:
-        return
-    var temp = List[T](length=n, fill=chunks[0])
-    var width = 1
-    while width < n:
-        for start in range(0, n, width * 2):
-            var mid = min(start + width, n)
-            var end = min(mid + width, n)
-            var a = start
-            var b = mid
-            for k in range(start, end):
-                if a < mid and (b == end or chunks[a].before(chunks[b])):
-                    temp[k] = chunks[a]
-                    a += 1
-                else:
-                    temp[k] = chunks[b]
-                    b += 1
-        chunks, temp = temp^, chunks^
-        width *= 2
-
-
 def _merge[T: _Range](mut chunks: List[T]):
     # Union genomic intervals or virtual file ranges.
-    _sort(chunks)
+    def less(a: T, b: T) -> Bool:
+        return a.before(b)
+
+    sort[stable=True](chunks, less)
     var j = 0
     for i in range(1, len(chunks)):
         var chunk = chunks[i]

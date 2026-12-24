@@ -6,9 +6,10 @@ from std.memory import pack_bits
 from blazeseq.CONSTS import simd_width
 from blazeseq.alignment.fields import CigarKind, _CigarStats, _valid_sequence
 from blazeseq.alignment.header import AlignmentHeader
-from blazeseq.alignment.record import AlignmentFlags, _Core, _Layout, _Slice
+from blazeseq.alignment.record import AlignmentFlags, _Core, _Layout
 from blazeseq.alignment.tags import _TagNames, _hex
 from blazeseq.errors import ParseContext
+from blazeseq.io import ByteRange
 from blazeseq.io.fields import feature_score
 
 
@@ -18,14 +19,14 @@ def scan[
     """Split only the required fields. Optional tags have no field count cap."""
     if not len(d) or d[0] == 64:
         raise Error("Expected SAM alignment")
-    var f = Array[_Slice, 11](fill=_Slice(0, 0))
+    var f = Array[ByteRange, 11](fill=ByteRange(0, 0))
     var i = 0
     for j in range(11):
         var start = i
         i = _field_end(d, start)
         if start == i or (j < 10 and i == len(d)):
             raise Error("Expected 11 nonempty SAM fields")
-        f[j] = _Slice(start, i)
+        f[j] = ByteRange(start, i)
         if i < len(d):
             i += 1
             if i == len(d):
@@ -89,7 +90,7 @@ def add_header_line(
     if len(line) < 3 or line[0] != 64 or (len(line) > 3 and line[3] != 9):
         raise Error("Invalid SAM header line")
     if line[1] == 67 and line[2] == 79:  # @CO has free-form text
-        header._lines.append(_Slice(offset, offset + len(line)))
+        header._lines.append(ByteRange(offset, offset + len(line)))
         return
     var hd = line[1] == 72 and line[2] == 68
     var sq = line[1] == 83 and line[2] == 81
@@ -99,7 +100,7 @@ def add_header_line(
         raise Error("Unknown SAM header record")
     if hd and header.line_count():
         raise Error("@HD must be first")
-    var name = _Slice(0, 0)
+    var name = ByteRange(0, 0)
     var length = 0
     if line[len(line) - 1] == 9:
         raise Error("Empty SAM header field")
@@ -121,7 +122,7 @@ def add_header_line(
             for c in value:
                 if Int(c) < (33 if sq else 32) or c > 126:
                     raise Error("Invalid SAM header identifier")
-            name = _Slice(offset + start + 3, offset + i)
+            name = ByteRange(offset + start + 3, offset + i)
         elif sq and field[0] == 76 and field[1] == 78:
             length = _unsigned(value, 2147483647)
         elif hd and field[0] == 86 and field[1] == 78:
@@ -144,7 +145,7 @@ def add_header_line(
                 raise Error("Duplicate @RG ID")
         elif header.programs.insert(key^, index):
             raise Error("Duplicate @PG ID")
-    header._lines.append(_Slice(offset, offset + len(line)))
+    header._lines.append(ByteRange(offset, offset + len(line)))
 
 
 def _unsigned(d: Span[Byte, _], limit: Int) raises -> Int:
@@ -166,9 +167,9 @@ def _tlen(d: Span[Byte, _]) raises -> Int:
     return _unsigned(d[1:] if d[0] == 43 else d, 2147483647)
 
 
-def _optional(d: Span[Byte, _], field: _Slice) -> _Slice:
+def _optional(d: Span[Byte, _], field: ByteRange) -> ByteRange:
     if field.end == field.start + 1 and d[field.start] == 42:
-        return _Slice(field.start, field.start)
+        return ByteRange(field.start, field.start)
     return field
 
 

@@ -1,9 +1,9 @@
 """Ordered alignment header and reference dictionary."""
 
 from blazeseq._dict import _lookup
+from blazeseq.io import ByteRange
 
 from .fields import _valid_tag_name
-from .record import _Slice
 
 
 @fieldwise_init
@@ -134,7 +134,7 @@ struct AlignmentHeader(Movable):
     """Own contiguous header bytes and index records and names by offset."""
 
     # Fields
-    var _lines: List[_Slice]
+    var _lines: List[ByteRange]
     var _text_end: Int  # Binary-only reference names follow the raw text.
     var lengths: List[Int]
     """Reference lengths indexed by reference ID."""
@@ -143,7 +143,7 @@ struct AlignmentHeader(Movable):
     var programs: Dict[String, Int]
     """Map each @PG ID to its zero-based header record index."""
     var _bytes: List[Byte]
-    var _locations: List[_Slice]
+    var _locations: List[ByteRange]
     var _sequences: List[Int]
     var _ids: Dict[String, Int]
     var _version: Optional[Tuple[UInt32, UInt32]]
@@ -153,13 +153,13 @@ struct AlignmentHeader(Movable):
     # Lifecycle methods
     def __init__(out self):
         """Create an empty header."""
-        self._lines = List[_Slice]()
+        self._lines = List[ByteRange]()
         self._text_end = 0
         self.lengths = List[Int]()
         self.read_groups = Dict[String, Int]()
         self.programs = Dict[String, Int]()
         self._bytes = List[Byte]()
-        self._locations = List[_Slice]()
+        self._locations = List[ByteRange]()
         self._sequences = List[Int]()
         self._ids = Dict[String, Int]()
         self._version = None
@@ -385,11 +385,11 @@ struct AlignmentHeader(Movable):
         self,
     ) -> Tuple[
         Span[Byte, origin_of(self._bytes[0], self._locations[0])],
-        Span[_Slice, origin_of(self._bytes[0], self._locations[0])],
+        Span[ByteRange, origin_of(self._bytes[0], self._locations[0])],
     ]:
         return Span(self._bytes), Span(self._locations)
 
-    def _add_reference(mut self, location: _Slice, length: Int) raises:
+    def _add_reference(mut self, location: ByteRange, length: Int) raises:
         if location.start == location.end or length <= 0 or length > 2147483647:
             raise Error("Invalid reference name or length")
         # SAM reserves leading '*' and '=' for missing and same-reference fields.
@@ -427,7 +427,7 @@ struct _HeaderFields[o: ImmOrigin](Iterator):
 @fieldwise_init
 struct _HeaderRecords[o: ImmOrigin, l: ImmOrigin](Movable):
     var text: Span[Byte, Self.o]
-    var lines: Span[_Slice, Self.l]
+    var lines: Span[ByteRange, Self.l]
     var offset: Int
     var kind: StringSpan[origin=ImmStaticOrigin]
 
@@ -452,7 +452,7 @@ struct _HeaderRecords[o: ImmOrigin, l: ImmOrigin](Movable):
 @fieldwise_init
 struct _References[o: ImmOrigin, l: ImmOrigin, n: ImmOrigin](Movable):
     var text: Span[Byte, Self.o]
-    var locations: Span[_Slice, Self.l]
+    var locations: Span[ByteRange, Self.l]
     var lengths: Span[Int, Self.n]
     var index: Int
 

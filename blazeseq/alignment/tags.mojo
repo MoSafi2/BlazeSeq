@@ -5,6 +5,7 @@ from std.memory import bitcast, unsafe_memcpy
 from std.os import abort
 from std.sys import Endian, size_of
 
+from blazeseq.io import ByteRange
 from blazeseq.utils import memchr
 
 from .fields import _le32, _valid_tag_name
@@ -563,9 +564,8 @@ def _subtype[d: DType]() -> Byte:
 def _validate_tags(data: Span[Byte, _], packed: Bool) raises:
     from blazeseq.bam.decode import _check_aux
     from blazeseq.sam.scan import _check_tags
-    from .record import _Slice
 
     if packed:
-        _ = _check_aux(data, 0, _Slice(0, 0), False)
+        _ = _check_aux(data, 0, ByteRange(0, 0), False)
     else:
         _check_tags[True](data)

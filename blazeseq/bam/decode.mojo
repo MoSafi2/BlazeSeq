@@ -4,8 +4,9 @@ from std.os import abort
 
 from blazeseq.CONSTS import simd_width
 from blazeseq.alignment.fields import CigarKind, _CigarStats, _le32
-from blazeseq.alignment.record import AlignmentFlags, _Core, _Layout, _Slice
+from blazeseq.alignment.record import AlignmentFlags, _Core, _Layout
 from blazeseq.alignment.tags import _TagNames, _hex, _width
+from blazeseq.io import ByteRange
 from blazeseq.utils import memchr
 
 
@@ -43,19 +44,19 @@ struct _BamBounds(ImplicitlyCopyable):
     def sequence_length(self) -> Int:
         return Int(self.aux) - Int(self.qual)
 
-    def name(self, d: Span[Byte, _]) raises -> _Slice:
+    def name(self, d: Span[Byte, _]) raises -> ByteRange:
         var end = Int(self.cigar) - 1
         if end < 33 or d[end] != 0:
             raise Error("Invalid BAM record layout")
         if not _valid_name(d[32:end]):
             raise Error("Invalid BAM QNAME")
         if end == 33 and d[32] == 42:
-            return _Slice(32, 32)
-        return _Slice(32, end)
+            return ByteRange(32, 32)
+        return ByteRange(32, end)
 
     @inline(.always)
-    def logical_cigar[full: Bool](self, d: Span[Byte, _]) raises -> _Slice:
-        var cigar = _Slice(Int(self.cigar), Int(self.seq))
+    def logical_cigar[full: Bool](self, d: Span[Byte, _]) raises -> ByteRange:
+        var cigar = ByteRange(Int(self.cigar), Int(self.seq))
         var aux = Int(self.aux)
         if aux < len(d):
             var placeholder = self._placeholder(d)
@@ -81,7 +82,11 @@ struct _BamBounds(ImplicitlyCopyable):
 
     @inline(.always)
     def checked(
-        self, d: Span[Byte, _], core: _Core, reference: _Slice, mate: _Slice
+        self,
+        d: Span[Byte, _],
+        core: _Core,
+        reference: ByteRange,
+        mate: ByteRange,
     ) raises -> _Layout:
         _check_id(core.ref_id, reference)
         _check_id(core.mate_id, mate)
@@ -92,14 +97,14 @@ struct _BamBounds(ImplicitlyCopyable):
         var qual = Int(self.qual)
         var aux = Int(self.aux)
         var stats = _cigar_stats(cigar.get(d), aux - qual)
-        var scores = _Slice(qual, qual + _score_count(d[qual:aux]))
+        var scores = ByteRange(qual, qual + _score_count(d[qual:aux]))
         return _Layout(
             name,
             reference,
             cigar,
             stats,
             mate,
-            _Slice(Int(self.seq), qual),
+            ByteRange(Int(self.seq), qual),
             scores,
             aux,
             core,
@@ -132,8 +137,8 @@ def _signed(d: Span[Byte, _], p: Int) -> Int:
 
 
 def _check_aux(
-    d: Span[Byte, _], start: Int, cigar: _Slice, placeholder: Bool
-) raises -> _Slice:
+    d: Span[Byte, _], start: Int, cigar: ByteRange, placeholder: Bool
+) raises -> ByteRange:
     var actual = cigar
     var names = _TagNames()
     var i = start
@@ -162,7 +167,7 @@ def _check_aux(
                     raise Error(
                         "Expected nonempty CG:B,I for BAM CIGAR placeholder"
                     )
-                actual = _Slice(i, i + 4 * count)
+                actual = ByteRange(i, i + 4 * count)
             width = _width(kind)
             if width == 0 or kind == 65 or kind == 100:
                 raise Error("Invalid BAM tag type")
@@ -251,7 +256,7 @@ def _check_position(pos: Int) raises:
         raise Error("Invalid BAM position or sequence length")
 
 
-def _check_id(id: Int, name: _Slice) raises:
+def _check_id(id: Int, name: ByteRange) raises:
     # Every reference in a validated BAM dictionary has a nonempty name.
     # An out-of-range ID keeps its original value and an empty slice on copy.
     if id != -1 and name.start == name.end:

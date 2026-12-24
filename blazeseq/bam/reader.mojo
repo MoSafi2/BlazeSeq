@@ -9,13 +9,14 @@ from blazeseq.alignment.cursor import _Query, _QuerySource
 from blazeseq.alignment.fields import BAM, _CHECKED_BAM, _le32
 from blazeseq.alignment.query import AlignmentQueryPlan, _PlanStorage
 from blazeseq.alignment.reader import _AlignmentReader, _IndexSource
-from blazeseq.alignment.record import _Packed, _Slice
+from blazeseq.alignment.record import _Packed
 from blazeseq.bam.decode import _BamBounds, _body_size
 from blazeseq.errors import ParseError
 from blazeseq.io import (
     BgzfBackend,
     BgzfReader,
     BufferedReader,
+    ByteRange,
     FileReader,
     Reader,
     Seekable,
@@ -365,7 +366,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
                     raise Error("Conflicting BAM reference dictionaries")
             else:
                 self._header._add_reference(
-                    _Slice(start, start + length - 1), bases
+                    ByteRange(start, start + length - 1), bases
                 )
 
     @inline(.always)

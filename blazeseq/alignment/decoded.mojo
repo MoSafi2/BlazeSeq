@@ -1,5 +1,7 @@
 """Reusable, independently owned logical alignment fields."""
 
+from blazeseq.io import ByteRange
+
 from .decoded_tags import DecodedTags, _TagStore
 from .fields import (
     AlignmentQuality,
@@ -11,7 +13,7 @@ from .fields import (
     _CigarIter,
     _CigarStats,
 )
-from .record import AlignmentView, _Core, _DecodedScalars, _Layout, _Slice
+from .record import AlignmentView, _Core, _DecodedScalars, _Layout
 from .tags import AlignmentTags
 
 
@@ -97,9 +99,9 @@ struct DecodedAlignment(Movable, _DecodedScalars):
 
     # Fields
     var _names: List[Byte]
-    var _name: _Slice
-    var _reference: _Slice
-    var _mate: _Slice
+    var _name: ByteRange
+    var _reference: ByteRange
+    var _mate: ByteRange
     var _scalars: _Core
     var _bases: List[Byte]
     var _scores: List[Byte]
@@ -111,9 +113,9 @@ struct DecodedAlignment(Movable, _DecodedScalars):
     def __init__(out self):
         """Create an empty reusable alignment."""
         self._names = List[Byte]()
-        self._name = _Slice(0, 0)
-        self._reference = _Slice(0, 0)
-        self._mate = _Slice(0, 0)
+        self._name = ByteRange(0, 0)
+        self._reference = ByteRange(0, 0)
+        self._mate = ByteRange(0, 0)
         self._scalars = _Core.missing()
         self._bases = List[Byte]()
         self._scores = List[Byte]()
@@ -287,7 +289,7 @@ struct DecodedAlignmentView[o: ImmOrigin](ImplicitlyCopyable, _DecodedScalars):
             self._pool[].index[self._index - 1].names
         ) if self._index else 0
         var end = Int(self._pool[].index[self._index].name)
-        return _Slice(start, end).text(Span(self._pool[].names))
+        return ByteRange(start, end).text(Span(self._pool[].names))
 
     def reference_name[
         b: ImmOrigin
@@ -295,7 +297,7 @@ struct DecodedAlignmentView[o: ImmOrigin](ImplicitlyCopyable, _DecodedScalars):
         origin=type_of(Span(self._pool[].names)).origin
     ]:
         ref m = self._pool[].index[self._index]
-        return _Slice(Int(m.name), Int(m.ref_end)).text(
+        return ByteRange(Int(m.name), Int(m.ref_end)).text(
             Span(self._pool[].names)
         )
 
@@ -305,7 +307,7 @@ struct DecodedAlignmentView[o: ImmOrigin](ImplicitlyCopyable, _DecodedScalars):
         origin=type_of(Span(self._pool[].names)).origin
     ]:
         ref m = self._pool[].index[self._index]
-        return _Slice(Int(m.mate_start), Int(m.names)).text(
+        return ByteRange(Int(m.mate_start), Int(m.names)).text(
             Span(self._pool[].names)
         )
 
@@ -452,10 +454,10 @@ struct _DecodedPool(Movable):
         )
 
 
-def _save(mut names: List[Byte], name: StringSpan) -> _Slice:
+def _save(mut names: List[Byte], name: StringSpan) -> ByteRange:
     var start = len(names)
     names.extend(name.as_bytes())
-    return _Slice(start, len(names))
+    return ByteRange(start, len(names))
 
 
 def _append_fields[
@@ -469,7 +471,7 @@ def _append_fields[
     mut scores: List[Byte],
     mut ops: List[CigarOp],
     mut store: _TagStore,
-) -> Tuple[_Slice, _Slice, _Slice]:
+) -> Tuple[ByteRange, ByteRange, ByteRange]:
     var name = _save(names, layout.name.text(data))
     var reference = _save(names, layout.reference.text(references))
     var mate = reference if layout._same_reference() else _save(

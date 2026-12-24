@@ -150,16 +150,6 @@ trait CigarOperations(Deinitable, Sized):
         return self.__iter__()
 
 
-trait _CheckedOps(CigarCursor, CigarIterator):
-    """A validated iterator can only fail at exhaustion."""
-
-    def next_op(mut self) raises AlignmentFieldError -> Optional[CigarOp]:
-        try:
-            return self.__next__()
-        except:
-            return None
-
-
 enum AlignmentFieldErrorKind(Equatable, TrivialRegisterPassable):
     """Reason a score or CIGAR operation could not be read."""
 
@@ -568,7 +558,7 @@ struct _CigarStats(ImplicitlyCopyable):
 
 @fieldwise_init
 struct _CigarIter[o: ImmOrigin, packed: Bool, decoded: Bool = False](
-    IterableOwned, Iterator, _CheckedOps
+    CigarCursor, CigarIterator, IterableOwned, Iterator
 ):
     comptime Element = CigarOp
     comptime IteratorOwnedType = Self
@@ -598,6 +588,13 @@ struct _CigarIter[o: ImmOrigin, packed: Bool, decoded: Bool = False](
                 i += 1
             self.offset = i + 1
             return CigarOp(length, CigarKind(self.data[i]))
+
+    def next_op(mut self) raises AlignmentFieldError -> Optional[CigarOp]:
+        """Return None only at exhaustion of the validated operations."""
+        try:
+            return self.__next__()
+        except:
+            return None
 
 
 def _letter(c: Byte) -> Bool:

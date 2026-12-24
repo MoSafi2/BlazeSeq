@@ -24,6 +24,7 @@ from blazeseq.io.buffered import (
     BufferedWriter,
     LineIterator,
 )
+from blazeseq.io.byte_range import ByteRange
 from blazeseq.io.delimited import (
     DelimitedRecord,
     DelimitedReader,

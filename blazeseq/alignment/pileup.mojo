@@ -1,11 +1,12 @@
 """Single-source coordinate-sorted pileup with borrowed columns."""
 
 from blazeseq.bam.decode import _cigar_stats
+from blazeseq.io import ByteRange
 
 from .fields import AlignmentCigar, BAM, CigarKind, CigarOp, _CigarStats
 from .projection import _Run
 from .reader import _AlignmentReader
-from .record import AlignmentRecord, _Slice
+from .record import AlignmentRecord
 
 
 @fieldwise_init
@@ -126,7 +127,7 @@ struct Pileup[R: _AlignmentReader](Movable):
     var _pending_id: Int
     var _pending_start: Int
     var _pending_end: Int
-    var _cigar: _Slice
+    var _cigar: ByteRange
     var _stats: _CigarStats
     var _reference_id: Int
     var _next_position: Int
@@ -142,7 +143,7 @@ struct Pileup[R: _AlignmentReader](Movable):
         self._pending = AlignmentRecord[Self.e]()
         self._pending_id = -1
         self._pending_start = -1
-        self._cigar = _Slice(0, 0)
+        self._cigar = ByteRange(0, 0)
         self._stats = _CigarStats(0, 0, 0)
         self._pending_end = 0  # No lookahead yet. EOF is -1.
         self._reference_id = -1
@@ -291,7 +292,7 @@ struct _Active[e: Int](Movable):
         mut incoming: AlignmentRecord[Self.e],
         start: Int,
         end: Int,
-        cigar: _Slice,
+        cigar: ByteRange,
         stats: _CigarStats,
     ) raises:
         swap(self.row, incoming)

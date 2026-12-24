@@ -12,7 +12,6 @@ from blazeseq.alignment.query import (
     _QueryMode,
     _ResolvedRegion,
     _merge,
-    _sort,
 )
 from blazeseq.alignment.record import Alignment
 from blazeseq.features import Interval, Region
@@ -112,7 +111,7 @@ struct Index(Movable, Sized):
                     chunks.append(_Chunk(start, end))
                     self._last = max(self._last, end)
                 bins.append(_Bin(number, first, len(chunks)))
-            _sort(bins)
+            sort[stable=True](bins, _Bin.before)
             if self._csi:
                 offsets.reserve(len(bins))
                 for b in bins:
@@ -414,7 +413,7 @@ struct IndexBuilder(Movable):
             var first = len(entry.chunks)
             entry.chunks.extend(Span(self._pending[number]))
             entry.bins.append(_Bin(number, first, len(entry.chunks)))
-        _sort(entry.bins)
+        sort[stable=True](entry.bins, _Bin.before)
         self._pending.clear()
 
     def _add_interval(

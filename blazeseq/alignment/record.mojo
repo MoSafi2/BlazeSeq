@@ -3,6 +3,7 @@
 from blazeseq.bam.decode import _BamBounds, _check_id, _check_position
 from blazeseq.bam.fields import _BamCigar, _BamQuality
 from blazeseq.features import Interval, Position, Region
+from blazeseq.io import ByteRange
 
 from .decoded import DecodedAlignment
 from .fields import (
@@ -499,7 +500,7 @@ struct AlignmentView[
     ] if Self.encoding == BAM else AlignmentCigar[Self.o, Self.encoding != SAM]
     """Borrowed CIGAR type."""
     comptime _LayoutType = _Packed[
-        _Slice if Self.retained else Span[_Slice, Self.h]
+        ByteRange if Self.retained else Span[ByteRange, Self.h]
     ] if Self.encoding == BAM else _Layout
     comptime _is_bam = Self.encoding != SAM
 
@@ -649,17 +650,17 @@ struct AlignmentView[
 
     # Private helpers
     @inline(.always)
-    def _ref_slice(self, mate: Bool) -> _Slice:
+    def _ref_slice(self, mate: Bool) -> ByteRange:
         comptime if Self.encoding == BAM:
             var names = self._layout.names
             comptime if Self.retained:
                 if mate and self._core().mate_id != self._core().ref_id:
-                    return _Slice(names.end, len(self._references))
+                    return ByteRange(names.end, len(self._references))
                 return names
             else:
                 var id = self._core().mate_id if mate else self._core().ref_id
                 if id < 0 or id >= len(names):
-                    return _Slice(0, 0)
+                    return ByteRange(0, 0)
                 return names[id]
         else:
             return self._layout.mate if mate else self._layout.reference
@@ -688,7 +689,9 @@ struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
     """
 
     # Compile-time members
-    comptime _LayoutType = _Packed[_Slice] if Self.encoding == BAM else _Layout
+    comptime _LayoutType = _Packed[
+        ByteRange
+    ] if Self.encoding == BAM else _Layout
     # Project the list element origin from a hypothetical borrow of the owner.
     comptime _DataOrigin[borrow: ImmOrigin] = type_of(
         Span(Span[Self, borrow]()[0]._data)
@@ -728,10 +731,12 @@ struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
             self._data[9] = 255
             self._data[14] = 4
             self._data[32] = 42
-            self._layout = _Packed(_BamBounds(34, 34, 34, 34), _Slice(34, 34))
+            self._layout = _Packed(
+                _BamBounds(34, 34, 34, 34), ByteRange(34, 34)
+            )
         else:
             self._data = List[Byte]()
-            var missing = _Slice(0, 0)
+            var missing = ByteRange(0, 0)
             self._layout = _Layout(
                 missing,
                 missing,
@@ -847,22 +852,10 @@ struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
             if len(mate):
                 dst.extend(mate)
             # RNAME follows the body. A distinct RNEXT occupies the tail.
-            return _Packed(row._layout.bounds, _Slice(end, split))
+            return _Packed(row._layout.bounds, ByteRange(end, split))
         else:
             dst.extend(row._data)
             return row._layout
-
-
-@fieldwise_init
-struct _Slice(ImplicitlyCopyable):
-    var start: Int
-    var end: Int
-
-    def get[o: ImmOrigin](self, data: Span[Byte, o]) -> Span[Byte, o]:
-        return data[self.start : self.end]
-
-    def text[o: ImmOrigin](self, data: Span[Byte, o]) -> StringSpan[origin=o]:
-        return StringSpan(unsafe_from_utf8=self.get(data))
 
 
 @fieldwise_init
@@ -886,13 +879,13 @@ struct _Core(ImplicitlyCopyable):
 struct _Layout(ImplicitlyCopyable):
     # Reference offsets address the name dictionary for borrowed BAM rows.
     # Other offsets are relative to the record, never to its input buffer.
-    var name: _Slice
-    var reference: _Slice
-    var cigar: _Slice
+    var name: ByteRange
+    var reference: ByteRange
+    var cigar: ByteRange
     var stats: _CigarStats
-    var mate: _Slice
-    var bases: _Slice
-    var scores: _Slice
+    var mate: ByteRange
+    var bases: ByteRange
+    var scores: ByteRange
     var tags_start: Int
     var core: _Core
 
