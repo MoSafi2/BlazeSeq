@@ -2,7 +2,6 @@
 
 from blazeseq import (
     Alignment,
-    AlignmentRecord,
     AlignmentHeader,
     BamReader,
     DecodedAlignment,
@@ -105,7 +104,7 @@ def owners[R: _AlignmentReader](mut reader: R, mode: String) raises:
                     + len(row.tags())
                 )
     elif mode == "encoded" or mode == "validate-encoded":
-        var record = AlignmentRecord[R.encoding]()
+        var record = R.Record()
         var validate = mode == "validate-encoded"
         while reader.read_into(record):
             if validate:
@@ -113,7 +112,7 @@ def owners[R: _AlignmentReader](mut reader: R, mode: String) raises:
             count += 1
             total += record.sequence_length()
     elif mode == "dump-owned":
-        var record = AlignmentRecord[R.encoding]()
+        var record = R.Record()
         while reader.read_into(record):
             emit(record)
     elif mode == "dump-record":

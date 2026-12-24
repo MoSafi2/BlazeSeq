@@ -8,7 +8,7 @@ from blazeseq.alignment import AlignmentHeader
 from blazeseq.alignment.cursor import _Query, _QuerySource
 from blazeseq.alignment.fields import SAM
 from blazeseq.alignment.query import AlignmentQueryPlan, _PlanStorage
-from blazeseq.alignment.reader import _AlignmentReader, _IndexSource
+from blazeseq.alignment.reader import _AlignmentReader, _Checked, _IndexSource
 from blazeseq.errors import ParseError
 from blazeseq.io import (
     BgzfBackend,
@@ -23,7 +23,8 @@ from blazeseq.io import (
     VirtualOffset,
 )
 from blazeseq.io.bgzf import _BgzfSource, _indexed, _positioned
-from .record import SamView
+
+from .record import SamRecord, SamView
 from .scan import add_header_line, scan
 
 comptime SamQuery[
@@ -45,9 +46,10 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
 
     # Compile-time members
     comptime encoding = SAM
+    comptime Record = SamRecord
     comptime Position = VirtualOffset
     comptime _Source = downcast[Self.R, _BgzfSource]
-    comptime _Row[o: MutOrigin, decoded: Bool] = SamView[
+    comptime _Row[o: MutOrigin] = SamView[
         type_of(Span[Self, o]()[0]._lines.buffer.view()).origin
     ]
 
@@ -70,8 +72,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         max_header_bytes: Int = MAX_CAPACITY,
         require_dictionary: Bool = False,
     ) raises:
-        """Read plain SAM from a byte source. Require named references to resolve with require_dictionary=True.
-        """
+        """Read plain SAM from a byte source. Require named references to resolve with require_dictionary=True."""
         if capacity <= 0 or max_capacity < capacity or max_header_bytes < 0:
             raise Error("Invalid SAM capacity")
         self._lines = LineIterator(reader^, capacity, True, max_capacity)
@@ -117,8 +118,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         max_header_bytes: Int = MAX_CAPACITY,
         require_dictionary: Bool = False,
     ) raises:
-        """Open plain or gzip SAM by path. Named references must match a supplied dictionary.
-        """
+        """Open plain or gzip SAM by path. Named references must match a supplied dictionary."""
         self = type_of(self)(
             GzipReader[FileReader](path, threads=threads),
             capacity=capacity,
@@ -187,7 +187,9 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
 
     def _next_view[
         decoded: Bool, o: MutOrigin
-    ](ref[o] self) raises ParseError -> Optional[Self._Row[o, decoded]]:
+    ](
+        ref[o] self, mut checked: _Checked[decoded]
+    ) raises ParseError -> Optional[Self._Row[o]]:
         var pos = Int64(self._lines.stream_position())
         var number = self._lines.get_line_number() + 1
         if self._failed:
@@ -203,9 +205,11 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
                 var layout = scan[decoded](
                     line, self._header, self._require_dictionary
                 )
+                comptime if decoded:
+                    checked = layout
                 self._number += 1
                 self._failed = False
-                return Self._Row[o, decoded](line, layout, None, line)
+                return Self._Row[o](line, layout)
         except e:
             raise ParseError(String(e), self._number + 1, number, pos)
         self._failed = False

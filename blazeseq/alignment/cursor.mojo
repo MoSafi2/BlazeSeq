@@ -7,7 +7,7 @@ from blazeseq.io.bgzf import _BgzfSource
 
 from .index import Index
 from .query import AlignmentQueryPlan, _PlanStorage
-from .reader import _AlignmentReader, _IndexSource
+from .reader import _AlignmentReader, _Checked, _IndexSource
 
 
 trait _QuerySource(_IndexSource):
@@ -55,8 +55,7 @@ trait _QuerySource(_IndexSource):
     ](
         ref[o] self, index: Index, *, include_placed: Bool = False
     ) raises -> _Query[Self, o]:
-        """Read the unplaced tail or scan all flag-unmapped rows if requested.
-        """
+        """Read the unplaced tail or scan all flag-unmapped rows if requested."""
         index._check(self.header())
         var plan = index.plan_unmapped(include_placed=include_placed)
         return _Query(Pointer(to=self), plan^)
@@ -66,8 +65,7 @@ trait _QuerySource(_IndexSource):
     ](ref[o] self, plan: AlignmentQueryPlan) raises -> _Query[
         Self, o, type_of(plan._view())
     ]:
-        """Borrow a plan built for this exact input and reposition this reader on iteration.
-        """
+        """Borrow a plan built for this exact input and reposition this reader on iteration."""
         if plan._sam.or_else(self.header()._sam) != self.header()._sam:
             raise Error("Alignment plan format mismatch")
         if plan._reference_count != self.header().reference_count():
@@ -78,14 +76,12 @@ trait _QuerySource(_IndexSource):
 struct _Query[
     S: _QuerySource, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan
 ](_AlignmentReader):
-    """Borrow an alignment reader while traversing indexed chunks in file order.
-    """
+    """Borrow an alignment reader while traversing indexed chunks in file order."""
 
     # Compile-time members
     comptime encoding = Self.S.encoding
-    comptime _Row[borrow: MutOrigin, decoded: Bool] = Self.S._Row[
-        Self.o, decoded
-    ]
+    comptime Record = Self.S.Record
+    comptime _Row[borrow: MutOrigin] = Self.S._Row[Self.o]
 
     # Fields
     var _src: Pointer[Self.S, Self.o]
@@ -110,7 +106,7 @@ struct _Query[
 
     def __next__(
         mut self,
-    ) raises StopIteration -> Self.S._Row[Self.o, False]:
+    ) raises StopIteration -> Self.S._Row[Self.o]:
         var rows = self.views()
         return rows.__next__()
 
@@ -121,9 +117,9 @@ struct _Query[
     @inline(.always)
     def _next_view[
         decoded: Bool, borrow: MutOrigin
-    ](ref[borrow] self) raises ParseError -> Optional[
-        Self._Row[borrow, decoded]
-    ]:
+    ](
+        ref[borrow] self, mut checked: _Checked[decoded]
+    ) raises ParseError -> Optional[Self._Row[borrow]]:
         if self._failed:
             raise ParseError("Indexed query stopped after an earlier failure")
         self._failed = True
@@ -160,7 +156,7 @@ struct _Query[
                 self._started = False
                 self._i += 1
                 continue
-            if case .some(row) = self._src[]._next_view[decoded]():
+            if case .some(row) = self._src[]._next_view[decoded](checked):
                 # Compare the last byte, since the following boundary can
                 # be encoded as either member end or next member start.
                 ref buffer = self._src[]._input()

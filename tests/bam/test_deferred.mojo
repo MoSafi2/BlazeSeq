@@ -1,9 +1,8 @@
 """Encoded rows check the fields used. Decoding validates before mutation."""
 
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
-from blazeseq.alignment import BAM
 from blazeseq import (
-    AlignmentRecord,
+    BamRecord,
     BamReader,
     DecodedAlignment,
     Index,
@@ -144,7 +143,7 @@ def test_cigar_consumers() raises:
     var data = mapped()
     data[34] = 16  # 1M with two stored bases
     var source = BamReader(MemoryReader(stream(data)))
-    var saved = AlignmentRecord[BAM]()
+    var saved = BamRecord()
     assert_true(source.read_into(saved))
     assert_equal(String(saved.sequence()), "AC")
     with assert_raises(contains="lengths differ"):
@@ -175,7 +174,7 @@ def test_missing_scores_and_pileup() raises:
         _ = pileup.next_column()
     data[40] = 255
     var r = BamReader(MemoryReader(stream(data)))
-    var saved = AlignmentRecord[BAM]()
+    var saved = BamRecord()
     assert_true(r.read_into(saved))
     assert_equal(len(saved.quality()), 0)
     var decoded = DecodedAlignment(saved)
@@ -215,7 +214,7 @@ def test_failed_replacement() raises:
     var view = r.next_view().value()
     with assert_raises(contains="Truncated BAM tag"):
         dst.replace(view)
-    var saved = AlignmentRecord(view)
+    var saved = view.to_record()
     with assert_raises(contains="Truncated BAM tag"):
         dst.replace(saved)
     assert_equal(String(dst.qname()), "q")

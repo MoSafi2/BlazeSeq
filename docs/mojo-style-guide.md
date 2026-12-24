@@ -62,7 +62,7 @@ Keep existing API names and trait requirements stable during such edits.
 
 | Declaration | Convention | Example |
 | --- | --- | --- |
-| Struct, trait, enum, union or type alias | `PascalCase` | `AlignmentView` |
+| Struct, trait, enum, union or type alias | `PascalCase` | `BamView` |
 | Associated type | `PascalCase` | `ReferenceName` |
 | Function, method, field or local variable | `snake_case` | `reference_span` |
 | Named constant | `UPPER_SNAKE_CASE` | `PROPER_PAIR` |

@@ -6,7 +6,10 @@ from blazeseq.io import ByteRange
 from .fields import AlignmentCigar, BAM, CigarKind, CigarOp, _CigarStats
 from .projection import _Run
 from .reader import _AlignmentReader
-from .record import AlignmentRecord
+from blazeseq.bam.record import BamRecord
+from blazeseq.sam.record import SamRecord
+
+comptime _Owner[e: Int] = BamRecord if e == BAM else SamRecord
 
 
 @fieldwise_init
@@ -16,7 +19,7 @@ struct PileupEntry[o: ImmOrigin, e: Int](ImplicitlyCopyable):
     var _slot: Pointer[_Active[Self.e], Self.o]
     var _position: Int
 
-    def record(self) -> ref[Self.o] AlignmentRecord[Self.e]:
+    def record(self) -> ref[Self.o] _Owner[Self.e]:
         """Borrow the entire encoded alignment."""
         return self._slot[].row
 
@@ -123,7 +126,7 @@ struct Pileup[R: _AlignmentReader](Movable):
     var _slots: List[_Active[Self.e]]
     var _active: List[Int]
     var _free: List[Int]
-    var _pending: AlignmentRecord[Self.e]
+    var _pending: _Owner[Self.e]
     var _pending_id: Int
     var _pending_start: Int
     var _pending_end: Int
@@ -140,7 +143,7 @@ struct Pileup[R: _AlignmentReader](Movable):
         self._slots = List[_Active[Self.e]]()
         self._active = List[Int]()
         self._free = List[Int]()
-        self._pending = AlignmentRecord[Self.e]()
+        self._pending = _Owner[Self.e]()
         self._pending_id = -1
         self._pending_start = -1
         self._cigar = ByteRange(0, 0)
@@ -206,7 +209,8 @@ struct Pileup[R: _AlignmentReader](Movable):
             _ = self._active.pop()
 
     def _read_ahead(mut self) raises:
-        while self._src.read_into(self._pending):
+        comptime assert Self.R.Record == _Owner[Self.e]
+        while self._src.read_into(rebind[Self.R.Record](self._pending)):
             if self._pending.flags().is_unmapped():
                 continue
             var tid = self._pending.reference_id().or_else(-1)
@@ -272,7 +276,7 @@ struct Pileup[R: _AlignmentReader](Movable):
 struct _Active[e: Int](Movable):
     # No self-references. Reuse both encoded storage and the logical CIGAR
     # when this slot becomes free, without unpacking bases or tags.
-    var row: AlignmentRecord[Self.e]
+    var row: _Owner[Self.e]
     var ops: List[CigarOp]
     var run: _Run
     var index: Int
@@ -280,7 +284,7 @@ struct _Active[e: Int](Movable):
     var quality_length: Int
 
     def __init__(out self):
-        self.row = AlignmentRecord[Self.e]()
+        self.row = _Owner[Self.e]()
         self.ops = List[CigarOp]()
         self.run = _Run(0, 0, CigarOp(0, CigarKind.MATCH))
         self.index = 0
@@ -289,7 +293,7 @@ struct _Active[e: Int](Movable):
 
     def reset(
         mut self,
-        mut incoming: AlignmentRecord[Self.e],
+        mut incoming: _Owner[Self.e],
         start: Int,
         end: Int,
         cigar: ByteRange,
@@ -297,10 +301,13 @@ struct _Active[e: Int](Movable):
     ) raises:
         swap(self.row, incoming)
         # The validated range is relative to the retained body, including CG.
-        var data = cigar.get(Span(self.row._data))
-        AlignmentCigar[type_of(data).origin, Self.e == BAM](
-            data, stats
-        ).decode_into(self.ops)
+        comptime if Self.e == BAM:
+            var data = cigar.get(Span(self.row._data))
+            AlignmentCigar[type_of(data).origin, True](
+                data, stats
+            ).decode_into(self.ops)
+        else:
+            self.row.cigar().decode_into(self.ops)
         # Validate once per active row, never once per pileup column.
         self.quality_length = len(self.row.quality().checked())
         self.run = _Run(0, start, CigarOp(0, CigarKind.MATCH))

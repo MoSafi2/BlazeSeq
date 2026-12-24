@@ -41,7 +41,7 @@ from .modifications import (
 from .pileup import Pileup, PileupColumn, PileupEntry
 from .projection import AlignedBlock, AlignedPair
 from .query import AlignmentQueryPlan
-from .record import Alignment, AlignmentFlags, AlignmentRecord, AlignmentView
+from .record import Alignment, AlignmentFlags
 from .tags import AlignmentArray, AlignmentTag, AlignmentTags
 from blazeseq.bam.record import BamRecord, BamView
 from blazeseq.sam.record import SamRecord, SamView

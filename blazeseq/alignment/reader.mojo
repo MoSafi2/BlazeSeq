@@ -6,7 +6,13 @@ from blazeseq.io import VirtualOffset
 from .decoded import DecodedAlignment
 from .header import AlignmentHeader
 from .pileup import Pileup
-from .record import Alignment, AlignmentRecord
+from .record import Alignment, _EncodedAlignment, _Layout
+
+# Only decoded reads need scratch space for the validated field boundaries.
+# Passing an unused layout on ordinary reads adds work to every query hit.
+comptime _Checked[decoded: Bool] = Optional[_Layout] if decoded else type_of(
+    None
+)
 
 
 trait _AlignmentReader(Deinitable, Movable):
@@ -14,16 +20,16 @@ trait _AlignmentReader(Deinitable, Movable):
 
     # Compile-time members
     comptime encoding: Int
-    comptime Record = AlignmentRecord[Self.encoding]
+    comptime Record: _EncodedAlignment & Movable & Defaultable & Deinitable
     """Format-specific owner accepted by read_into()."""
-    comptime _Row[borrow: MutOrigin, decoded: Bool]: _ReaderRow
+    comptime _Row[borrow: MutOrigin]: _ReaderRow
 
     # Required methods
     def _next_view[
         decoded: Bool, borrow: MutOrigin
-    ](ref[borrow] self) raises ParseError -> Optional[
-        Self._Row[borrow, decoded]
-    ]:
+    ](
+        ref[borrow] self, mut checked: _Checked[decoded]
+    ) raises ParseError -> Optional[Self._Row[borrow]]:
         ...
 
     # Default implementations
@@ -50,22 +56,23 @@ trait _AlignmentReader(Deinitable, Movable):
     @inline(.always)
     def next_view[
         borrow: MutOrigin
-    ](ref[borrow] self) raises ParseError -> Optional[Self._Row[borrow, False]]:
+    ](ref[borrow] self) raises ParseError -> Optional[Self._Row[borrow]]:
         """Borrow a bounded row. Field access checks its contents."""
-        return self._next_view[False]()
+        var unused = None
+        return self._next_view[False](unused)
 
     def read_into(
         mut self, mut record: DecodedAlignment
     ) raises ParseError -> Bool:
         """Replace the decoded owner on success. Preserve it on EOF or error."""
-        guard case .some(row) = self._next_view[True]() else:
+        # Validate before query filtering and reuse the checked fields when decoding.
+        var checked = Optional[_Layout]()
+        guard case .some(row) = self._next_view[True](checked) else:
             return False
-        row._store_checked(record)
+        row._store_checked(record, checked.value())
         return True
 
-    def read_into(
-        mut self, mut record: AlignmentRecord[Self.encoding]
-    ) raises ParseError -> Bool:
+    def read_into(mut self, mut record: Self.Record) raises ParseError -> Bool:
         """Preserve the previous record on EOF or error."""
         guard case .some(row) = self.next_view() else:
             return False
@@ -78,10 +85,12 @@ trait _AlignmentReader(Deinitable, Movable):
 
     def next_record(
         mut self,
-    ) raises ParseError -> Optional[AlignmentRecord[Self.encoding]]:
+    ) raises ParseError -> Optional[Self.Record]:
         """Read an independent encoded owner, returning None at clean EOF."""
         if case .some(row) = self.next_view():
-            return row.to_record[Self.encoding]()
+            comptime assert Self.Record == type_of(row).Record
+            var result = Optional(row.to_record())
+            return rebind[Optional[Self.Record]](result).take()
         return None
 
     def next_decoded(mut self) raises ParseError -> Optional[DecodedAlignment]:
@@ -107,13 +116,16 @@ trait _AlignmentReader(Deinitable, Movable):
 
 
 trait _ReaderRow(Alignment, Deinitable, ImplicitlyCopyable):
-    def to_record[e: Int](self) -> AlignmentRecord[e]:
+    comptime Record: _EncodedAlignment & Movable & Defaultable & Deinitable
+
+    def to_record(self) -> Self.Record:
         ...
 
-    def _store[e: Int](self, mut record: AlignmentRecord[e]):
+    # Bind the owner in each concrete view so it cannot inherit the row borrow.
+    def _store[T: Movable](self, mut record: T):
         ...
 
-    def _store_checked(self, mut record: DecodedAlignment):
+    def _store_checked(self, mut record: DecodedAlignment, layout: _Layout):
         ...
 
 
@@ -134,9 +146,7 @@ trait _IndexSource(_AlignmentReader):
 struct _Records[R: _AlignmentReader, o: MutOrigin, decoded: Bool = False](
     IterableOwned, Iterator
 ):
-    comptime Element = DecodedAlignment if Self.decoded else AlignmentRecord[
-        Self.R.encoding
-    ]
+    comptime Element = DecodedAlignment if Self.decoded else Self.R.Record
     comptime IteratorOwnedType = Self
 
     var src: Pointer[Self.R, Self.o]
@@ -159,7 +169,7 @@ struct _Records[R: _AlignmentReader, o: MutOrigin, decoded: Bool = False](
 
 @fieldwise_init
 struct _Views[R: _AlignmentReader, o: MutOrigin](IterableOwned, Iterator):
-    comptime Element = Self.R._Row[Self.o, False]
+    comptime Element = Self.R._Row[Self.o]
     comptime IteratorOwnedType = Self
 
     var src: Pointer[Self.R, Self.o]
@@ -169,7 +179,7 @@ struct _Views[R: _AlignmentReader, o: MutOrigin](IterableOwned, Iterator):
 
     def __next__(
         mut self,
-    ) raises StopIteration -> Self.R._Row[Self.o, False]:
+    ) raises StopIteration -> Self.R._Row[Self.o]:
         try:
             if case .some(row) = self.src[].next_view():
                 return row

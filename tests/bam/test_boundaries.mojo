@@ -1,8 +1,7 @@
 """Exercise the public reader with independently framed, byte-exact BAM data."""
 
 from blazeseq.CONSTS import simd_width
-from blazeseq.alignment import BAM
-from blazeseq import AlignmentRecord, BamReader, MemoryReader, BgzfReader
+from blazeseq import BamReader, BamRecord, MemoryReader, BgzfReader
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
 
@@ -190,7 +189,7 @@ def test_record_truncation_and_failure_state() raises:
         var data = first.copy()
         data.extend(second[:i])
         var r = BamReader(MemoryReader(member(data)), capacity=3)
-        var record = AlignmentRecord[BAM]()
+        var record = BamRecord()
         assert_true(r.read_into(record))
         try:
             _ = r.read_into(record)
@@ -277,7 +276,7 @@ def test_every_member_split() raises:
         stream.extend(member(List[Byte]()))
         stream.extend(member(List(data[i:])))
         var r = BamReader(MemoryReader(stream^), capacity=3)
-        var rec = AlignmentRecord[BAM]()
+        var rec = BamRecord()
         assert_true(r.read_into(rec))
         var second = r.next_view().value()
         assert_equal(String(second.reference_name()), "r")
@@ -309,7 +308,7 @@ def test_corrupt_member_after_record() raises:
     bad[len(bad) - 8] ^= 1
     stream.extend(bad^)
     var r = BamReader(MemoryReader(stream^))
-    var rec = AlignmentRecord[BAM]()
+    var rec = BamRecord()
     assert_true(r.read_into(rec))
     with assert_raises(contains="BGZF at compressed byte"):
         _ = r.read_into(rec)

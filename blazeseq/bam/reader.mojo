@@ -4,11 +4,11 @@ from std.builtin.rebind import downcast
 from std.pathlib import Path
 
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
-from blazeseq.alignment import AlignmentHeader, AlignmentView
+from blazeseq.alignment import AlignmentHeader
 from blazeseq.alignment.cursor import _Query, _QuerySource
-from blazeseq.alignment.fields import BAM, _CHECKED_BAM, _le32
+from blazeseq.alignment.fields import BAM, _le32
 from blazeseq.alignment.query import AlignmentQueryPlan, _PlanStorage
-from blazeseq.alignment.reader import _AlignmentReader, _IndexSource
+from blazeseq.alignment.reader import _AlignmentReader, _Checked, _IndexSource
 from blazeseq.bam.decode import _BamBounds, _body_size
 from blazeseq.errors import ParseError
 from blazeseq.io import (
@@ -26,6 +26,7 @@ from blazeseq.io.bgzf import _BgzfSource, _indexed, _positioned
 from blazeseq.sam.scan import add_header_line
 
 from .batch import _Batches
+from .record import BamRecord, BamView
 
 comptime BamQuery[
     R: Reader, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan
@@ -47,16 +48,16 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
 
     # Compile-time members
     comptime encoding = BAM
+    comptime Record = BamRecord
     comptime Position = VirtualOffset
     comptime _Source = downcast[Self.R, _BgzfSource]
     comptime _HeaderOrigin[o: MutOrigin] = origin_of(
         Span[Self, o]()[0]._header._bytes[0],
         Span[Self, o]()[0]._header._locations[0],
     )
-    comptime _Row[o: MutOrigin, decoded: Bool] = AlignmentView[
+    comptime _Row[o: MutOrigin] = BamView[
         type_of(Span[Self, o]()[0]._buffer.view()).origin,
         Self._HeaderOrigin[o],
-        _CHECKED_BAM if decoded else BAM,
     ]
 
     # Fields
@@ -210,7 +211,9 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
 
     def _next_view[
         decoded: Bool, o: MutOrigin
-    ](ref[o] self) raises ParseError -> Optional[Self._Row[o, decoded]]:
+    ](
+        ref[o] self, mut checked: _Checked[decoded]
+    ) raises ParseError -> Optional[Self._Row[o]]:
         var pos = Int64(self._buffer.stream_position())
         if self._failed:
             raise ParseError(
@@ -226,23 +229,17 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
                 return None
             var bounds = _BamBounds.scan(data)
             var names, locations = self._header._dictionary()
-            var row = Self._Row[o, False](
+            var row = Self._Row[o](
                 data,
                 bounds,
                 locations,
                 names,
             )
-            var result: Self._Row[o, decoded]
             comptime if decoded:
-                var layout = row._checked_layout()
-                result = rebind[Self._Row[o, decoded]](
-                    Self._Row[o, True](data, layout, None, names)
-                )
-            else:
-                result = rebind[Self._Row[o, decoded]](row)
+                checked = row._checked_layout()
             self._number += 1
             self._failed = False
-            return result
+            return row
         except e:
             raise ParseError(String(e), self._number + 1, 0, pos)
 

@@ -1,6 +1,5 @@
 """Typed auxiliary fields across SAM text, binary BAM and retained records."""
 
-from blazeseq import AlignmentRecord
 from blazeseq import (
     DecodedAlignment,
     AlignmentTags,
@@ -164,21 +163,21 @@ def test_lookup_and_storage() raises:
     var text = sam.next_record()
     _ = bam.next_view()
     _ = sam.next_view()
-    _check_retained(binary.value())
-    _check_retained(text.value())
+    check_retained(binary.value().tags(), binary.value().raw_tags(), True)
+    check_retained(text.value().tags(), text.value().raw_tags(), False)
 
 
-def _check_retained[e: Int](ref record: AlignmentRecord[e]) raises:
-    var binary = record.is_bam()
-    var row = record.view()
+def check_retained(
+    tags: AlignmentTags, raw: Span[Byte, _], binary: Bool
+) raises:
     var names = String()
-    for field in row.tags():
+    for field in tags:
         names += String(field.name())
     assert_equal(names, "NMZZXY")
-    assert_true(not row.tag("nm"))
-    assert_equal(row.tag("NM").value().as_int(), 1)
-    assert_equal(String(row.tag("ZZ").value().as_string()), "a b")
-    var tag = row.tag("XY").value()
+    assert_true(not tags.get("nm"))
+    assert_equal(tags.get("NM").value().as_int(), 1)
+    assert_equal(String(tags.get("ZZ").value().as_string()), "a b")
+    var tag = tags.get("XY").value()
     assert_equal(String(tag.kind()), "B")
     assert_equal(String(tag.subtype()), "s")
     var a = tag.as_array[DType.int16]()
@@ -188,7 +187,7 @@ def _check_retained[e: Int](ref record: AlignmentRecord[e]) raises:
     )
     assert_equal(
         Int(a.raw_bytes().unsafe_ptr()) + len(a.raw_bytes()),
-        Int(row.raw_tags().unsafe_ptr()) + len(row.raw_tags()),
+        Int(raw.unsafe_ptr()) + len(raw),
     )
     assert_equal(a[0], Int16(-2))
     with assert_raises(contains="dtype"):
@@ -196,10 +195,10 @@ def _check_retained[e: Int](ref record: AlignmentRecord[e]) raises:
     with assert_raises(contains="integer"):
         _ = tag.as_int()
     with assert_raises(contains="array"):
-        _ = row.tag("NM").value().as_array[DType.int8]()
+        _ = tags.get("NM").value().as_array[DType.int8]()
     for bad in ["", "N", "XYZ", "0A", "A:"]:
         with assert_raises(contains="name"):
-            _ = row.tag(bad)
+            _ = tags.get(bad)
 
 
 def test_empty_and_mismatched_tags() raises:

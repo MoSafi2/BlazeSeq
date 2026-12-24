@@ -134,8 +134,6 @@ from blazeseq.alignment import (
     AlignmentTag,
     AlignmentTags,
     AlignmentArray,
-    AlignmentView,
-    AlignmentRecord,
     DecodedAlignment,
     DecodedAlignmentView,
     DecodedCigar,

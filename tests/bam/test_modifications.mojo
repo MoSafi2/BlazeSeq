@@ -4,8 +4,6 @@ from std.testing import TestSuite, assert_equal, assert_true, assert_raises
 from blazeseq.alignment.modifications import _lookup_modification
 from blazeseq import (
     Alignment,
-    AlignmentRecord,
-    AlignmentView,
     BaseModificationGroup,
     DecodedAlignment,
     MemoryReader,
@@ -94,14 +92,14 @@ def test_groups() raises:
         var binary = bam.next_view().value()
         generic(text, reverse)
         generic(binary, reverse)
-        generic(AlignmentRecord(text), reverse)
-        generic(AlignmentRecord(binary), reverse)
+        generic(text.to_record(), reverse)
+        generic(binary.to_record(), reverse)
         generic(DecodedAlignment(text), reverse)
         var decoded = DecodedAlignment(binary)
         generic(decoded, reverse)
         var saved = decoded.base_modifications()
         var from_view = text.base_modifications()
-        var retained = AlignmentRecord(binary)
+        var retained = binary.to_record()
         var from_record = retained.base_modifications()
         _ = sam.next_view()
         var replacement_bam = reader(packed(False, MM))
@@ -288,8 +286,8 @@ def test_invalid() raises:
         var binary = bam.next_view().value()
         expect_error(text, kind, 1, offset + 6)
         expect_error(binary, kind, 1, offset + 6)
-        expect_error(AlignmentRecord(text), kind, 1, offset + 6)
-        expect_error(AlignmentRecord(binary), kind, 1, offset + 6)
+        expect_error(text.to_record(), kind, 1, offset + 6)
+        expect_error(binary.to_record(), kind, 1, offset + 6)
         expect_error(DecodedAlignment(text), kind, 1, offset + 6)
         expect_error(DecodedAlignment(binary), kind, 1, offset + 6)
 
@@ -314,8 +312,8 @@ def test_tag_error() raises:
     var binary = bam.next_view().value()
     wrong_type(text)
     wrong_type(binary)
-    wrong_type(AlignmentRecord(text))
-    wrong_type(AlignmentRecord(binary))
+    wrong_type(text.to_record())
+    wrong_type(binary.to_record())
     wrong_type(DecodedAlignment(text))
     wrong_type(DecodedAlignment(binary))
 
@@ -357,8 +355,8 @@ def test_legacy_tags() raises:
         var b = bam.next_view().value()
         check_legacy(s, standard)
         check_legacy(b, standard)
-        check_legacy(AlignmentRecord(s), standard)
-        check_legacy(AlignmentRecord(b), standard)
+        check_legacy(s.to_record(), standard)
+        check_legacy(b.to_record(), standard)
         check_legacy(DecodedAlignment(s), standard)
         check_legacy(DecodedAlignment(b), standard)
 
@@ -402,16 +400,6 @@ def check_mn[
     assert_equal(len(groups.value()), 1)
 
 
-def check_mn_forms[
-    o: ImmOrigin, h: ImmOrigin, e: Int
-](
-    row: AlignmentView[o, h, e], expected: Optional[ModificationErrorKind]
-) raises:
-    check_mn(row, expected)
-    check_mn(AlignmentRecord(row), expected)
-    check_mn(DecodedAlignment(row), expected)
-
-
 def test_mn() raises:
     comptime K = ModificationErrorKind
     for missing in [False, True]:
@@ -443,8 +431,14 @@ def test_mn() raises:
                 for _ in range(1 if binary == "c" else 4):
                     data.append(255)
             var bam = reader(data)
-            check_mn_forms(sam.next_view().value(), expected)
-            check_mn_forms(bam.next_view().value(), expected)
+            var sam_row = sam.next_view().value()
+            check_mn(sam_row, expected)
+            check_mn(sam_row.to_record(), expected)
+            check_mn(DecodedAlignment(sam_row), expected)
+            var bam_row = bam.next_view().value()
+            check_mn(bam_row, expected)
+            check_mn(bam_row.to_record(), expected)
+            check_mn(DecodedAlignment(bam_row), expected)
 
 
 def test_mn_validation_order() raises:

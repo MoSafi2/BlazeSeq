@@ -22,11 +22,11 @@ An encoded BAM read checks the record length and field boundaries through QUAL.
 BAM checks names, reference IDs, positions and tags when accessed.
 Indexing a quality score or CIGAR operation checks that element. Ordinary
 iteration checks the entire field before yielding anything. You can filter on flags, MAPQ and sequence length before paying for
-those checks. Copying into an `AlignmentRecord` preserves deferred checks.
+those checks. Copying into a `BamRecord` preserves deferred checks.
 To validate every field, call `row.validate()` on each encoded row or read
 directly into a `DecodedAlignment`.
 
-Use the loop above to propagate parse failures. The convenience `views()` and `records()` loops report errors and stop. Borrowed rows and their fields expire on advancement. Keep a row with `AlignmentRecord(row)` or `reader.next_record()`. The existing `row.to_record()` makes the same copy. Access retained fields directly with `record.qname()`, `record.sequence()` and `record.tags()`. For repeated reads into the same allocation, pass an `AlignmentRecord` to `reader.read_into(record)`.
+Use the loop above to propagate parse failures. The convenience `views()` and `records()` loops report errors and stop. Borrowed rows and their fields expire on advancement. Keep a borrowed row with `row.to_record()` or read an independent record directly with `reader.next_record()`. Access retained fields with `record.qname()`, `record.sequence()` and `record.tags()`. To reuse storage, create `var record = reader.Record()` once and call `reader.read_into(record)` in your loop.
 
 ## Print records and fields
 
@@ -86,12 +86,13 @@ start unmapped with missing fields when constructed without arguments.
 
 ### Convert an existing alignment
 
-The source can be an `AlignmentView` or an `AlignmentRecord`. Choose the
-destination type according to how you want to store its fields.
+Start with a borrowed view or a retained record. To keep the original encoding,
+use the record type for the source format. Either format can be decoded.
 
 | Destination | New independent owner | Reuse existing storage |
 | --- | --- | --- |
-| Encoded | `AlignmentRecord(source)` | `encoded.replace(source)` |
+| SAM | `SamRecord(source)` | `sam.replace(source)` |
+| BAM | `BamRecord(source)` | `bam.replace(source)` |
 | Decoded | `DecodedAlignment(source)` | `decoded.replace(source)` |
 
 For a scan, pass the desired owner directly to `reader.read_into(row)`.
@@ -106,12 +107,12 @@ is constant time for decoded SAM and BAM. The owner reuses storage by element
 type across rows and retains capacity for the largest fields seen.
 
 A long BAM CIGAR expands into logical operations. The decoded tag list omits
-the consumed `CG` field. Use the encoded view or `AlignmentRecord` when you
+the consumed `CG` field. Use the encoded view or record when you
 need physical tags or the original bytes.
 
 ## Write a generic alignment consumer
 
-Pass an `AlignmentView`, an `AlignmentRecord` or a `DecodedAlignment`
+Pass a SAM or BAM view, a retained record or a `DecodedAlignment`
 directly to a function constrained by `Alignment`. Use `ref` to borrow
 the argument. The same calls expose names, coordinates, flags, bases,
 scores, CIGARs and ordered auxiliary fields.
@@ -399,7 +400,7 @@ violations raise and terminate the stream.
 
 | Entry operation | Result |
 | --- | --- |
-| `record()` | Borrowed `AlignmentRecord` including flags and tags |
+| `record()` | Borrowed `SamRecord` or `BamRecord` including flags and tags |
 | `kind()`, `is_deletion()`, `is_refskip()` | Distinct `D` and `N` operations |
 | `query_position()` | Stored offset, absent for `D` and `N` |
 | `base()`, `quality()` | Optional ASCII byte and numeric Phred score |
@@ -421,7 +422,7 @@ of gaps between windows.
 
 ## Read auxiliary tags
 
-Use `row.tag("NM")` for a single lookup. Names are case-sensitive. A missing tag returns `None`. Invalid names and mismatched accessors raise errors. The same calls work on a BAM row and on an `AlignmentRecord`.
+Use `row.tag("NM")` for a single lookup. Names are case-sensitive. A missing tag returns `None`. Invalid names and mismatched accessors raise errors. The same calls work on a BAM row and on either retained record type.
 
 ```mojo
 from blazeseq import SamReader
@@ -674,17 +675,16 @@ Both forms provide the same field access. For example, `record.sequence()`
 works directly on a `SamRecord` or `BamRecord`. A view expires when its
 source advances. A record keeps its bytes until you replace or drop it.
 
-The names specialize `AlignmentView` and `AlignmentRecord` at compile time.
-For explicit generic annotations such as `AlignmentRecord[SAM]` or
-`AlignmentRecord[BAM]`, import `SAM` and `BAM` from `blazeseq.alignment`.
-`AlignmentRecord(row)` infers the encoding. Passing an owner to a reader
-of the other format is a compile-time error.
+`SamRecord` owns the SAM line and keeps the numbers and field boundaries
+parsed by the reader. `BamRecord` owns the binary record body and its
+referenced names in one buffer. It keeps field boundaries and reads the
+fixed-width fields directly from the body. Both records remain usable after
+the reader and its header are gone.
 
-A BAM owner copies its record bytes and referenced names into one buffer.
-It remains usable after the reader or header is gone. A function accepting
-`row: AlignmentView[o, h, e, _]` can borrow a record implicitly. For a
-`ref` view parameter, bind `var row = record.view()` first. Most generic
-consumers can accept `ref row: A` with `A: Alignment` directly.
+Passing a record to a reader of the other format is a compile-time error.
+For a function that works across formats, accept `ref row: A` with
+`A: Alignment`. For an explicit borrow of an owned record, use
+`var row = record.view()`.
 
 A successful read replaces the previous alignment. At clean EOF, `read_into` returns false. A malformed record raises `ParseError` and stops the reader. Both outcomes preserve the last successful record. Finish using borrowed fields and views before replacing the record.
 

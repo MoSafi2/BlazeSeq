@@ -2,12 +2,11 @@
 
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 from blazeseq import (
-    AlignmentRecord,
-    AlignmentView,
     BamRecord,
     BamReader,
     Index,
     SamReader,
+    SamRecord,
     MemoryReader,
     DecodedAlignment,
     CigarKind,
@@ -89,43 +88,57 @@ def check_missing(row: DecodedAlignment) raises:
         _ = row.phred(0)
 
 
-def check_conversions[
-    o: ImmOrigin, h: ImmOrigin, e: Int
-](row: AlignmentView[o, h, e]) raises:
-    var direct = DecodedAlignment(row)
-    check_pair(direct)
-    var retained = AlignmentRecord(row)
+def test_sam_conversions() raises:
+    var sam = SamReader(ROOT + "reads.sam")
+    var row = sam.next_view().value()
+    check_pair(DecodedAlignment(row))
+    var retained = row.to_record()
     var expected = len(row._data)
-    if row.is_bam():
-        expected += (
-            row.reference_name().byte_length()
-            + row.mate_reference_name().byte_length()
-        )
-    var dst = type_of(retained)()
+    var dst = SamRecord()
     for _ in range(5):
         assert_equal(len(retained._data), expected)
         assert_equal(len(retained.view()._data), len(row._data))
         assert_equal(len(retained.raw_tags()), len(row.raw_tags()))
         dst.replace(retained)
-        var copied = dst.view().to_record()
+        var copied = SamRecord(dst)
         retained = copied^
     var decoded = DecodedAlignment(retained)
     dst.replace(row)
-    retained.replace(type_of(retained)())
+    retained.replace(SamRecord())
     check_pair(decoded)
     check_pair(DecodedAlignment(dst))
     check_missing(DecodedAlignment(retained))
 
 
-def test_conversions() raises:
+def test_bam_conversions() raises:
     var bam = BamReader(ROOT + "reads.bam")
-    var sam = SamReader(ROOT + "reads.sam")
-    check_conversions(bam.next_view().value())
-    check_conversions(sam.next_view().value())
-    var missing = AlignmentRecord(bam.next_view().value())
+    var row = bam.next_view().value()
+    check_pair(DecodedAlignment(row))
+    var retained = row.to_record()
+    var expected = (
+        len(row._data)
+        + row.reference_name().byte_length()
+        + row.mate_reference_name().byte_length()
+    )
+    var dst = BamRecord()
+    for _ in range(5):
+        assert_equal(len(retained._data), expected)
+        assert_equal(len(retained.view()._data), len(row._data))
+        assert_equal(len(retained.raw_tags()), len(row.raw_tags()))
+        dst.replace(retained)
+        var copied = BamRecord(dst)
+        retained = copied^
+    var decoded = DecodedAlignment(retained)
+    dst.replace(row)
+    retained.replace(BamRecord())
+    check_pair(decoded)
+    check_pair(DecodedAlignment(dst))
+    check_missing(DecodedAlignment(retained))
+
+    var missing = bam.next_view().value().to_record()
     check_missing(DecodedAlignment(missing))
-    var placed = AlignmentRecord(bam.next_view().value())
-    var copied = AlignmentRecord(placed)
+    var placed = bam.next_view().value().to_record()
+    var copied = BamRecord(placed)
     assert_equal(len(copied._data), len(placed._data))
     assert_equal(String(copied.reference_name()), "chr1")
     assert_equal(String(copied.mate_reference_name()), "")
@@ -278,8 +291,8 @@ def test_long_cigar() raises:
     assert_equal(row.reference_span(), 32768)
     assert_true(not row.tag("CG"))
     var source = BamReader(ROOT + "long.bam", capacity=1)
-    var encoded = AlignmentRecord(source.next_view().value())
-    var copied = AlignmentRecord(encoded)
+    var encoded = source.next_view().value().to_record()
+    var copied = encoded.view().to_record()
     assert_equal(len(copied._data), len(encoded._data))
     assert_true(Bool(copied.tag("CG")))
     var decoded = DecodedAlignment(copied)

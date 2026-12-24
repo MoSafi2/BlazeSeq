@@ -1,6 +1,8 @@
 """Reusable, independently owned logical alignment fields."""
 
+from blazeseq.bam.record import BamView
 from blazeseq.io import ByteRange
+from blazeseq.sam.record import SamView
 
 from .decoded_tags import DecodedTags, _TagStore
 from .fields import (
@@ -13,7 +15,7 @@ from .fields import (
     _CigarIter,
     _CigarStats,
 )
-from .record import AlignmentView, _Core, _DecodedScalars, _Layout
+from .record import _Core, _DecodedScalars, _Layout
 from .tags import AlignmentTags
 
 
@@ -134,8 +136,15 @@ struct DecodedAlignment(Movable, _DecodedScalars):
         self._tags = _TagStore()
 
     def __init__[
-        o: ImmOrigin, h: ImmOrigin, e: Int
-    ](out self, row: AlignmentView[o, h, e, _]) raises:
+        o: ImmOrigin
+    ](out self, row: SamView[o]) raises:
+        """Materialize an encoded alignment into independent storage."""
+        self = Self()
+        self.replace(row)
+
+    def __init__[
+        o: ImmOrigin, h: ImmOrigin, r: Bool
+    ](out self, row: BamView[o, h, r]) raises:
         """Materialize an encoded alignment into independent storage."""
         self = Self()
         self.replace(row)
@@ -236,11 +245,18 @@ struct DecodedAlignment(Movable, _DecodedScalars):
             self._tags._copy_from(tags._store[], i)
 
     def replace[
-        o: ImmOrigin, h: ImmOrigin, e: Int
-    ](mut self, row: AlignmentView[o, h, e, _]) raises:
+        o: ImmOrigin
+    ](mut self, row: SamView[o]) raises:
+        """Validate before replacing any field of the previous alignment."""
+        row.validate()
+        self._replace[SAM](row._data, row._data, row._layout)
+
+    def replace[
+        o: ImmOrigin, h: ImmOrigin, r: Bool
+    ](mut self, row: BamView[o, h, r]) raises:
         """Validate before replacing any field of the previous alignment."""
         var layout = row._checked_layout()
-        self._replace[e](row._data, row._references, layout)
+        self._replace[BAM](row._data, row._references, layout)
 
     # Private helpers
     def _replace[
@@ -476,6 +492,7 @@ def _save(mut names: List[Byte], name: StringSpan) -> ByteRange:
     return ByteRange(start, len(names))
 
 
+@inline(.always)
 def _append_fields[
     e: Int
 ](

@@ -1,13 +1,9 @@
-"""Shared alignment operations and storage. Starts are zero based."""
+"""Shared alignment operations and checked fields."""
 
-from blazeseq.bam.decode import _BamBounds, _check_id, _check_position
-from blazeseq.bam.record import _BamNames, _copy_bam, _empty_bam, _bam_name
-from blazeseq.bam.fields import _BamCigar, _BamQuality
+from blazeseq.bam.decode import _check_position
 from blazeseq.features import Interval, Position, Region
 from blazeseq.io import ByteRange
-from blazeseq.sam.record import _empty_sam
 
-from .decoded import DecodedAlignment
 from .fields import (
     AlignmentBases,
     AlignmentCigar,
@@ -29,8 +25,7 @@ from .modifications import (
     _validate_mn,
 )
 from .projection import AlignedPair, _Blocks, _Pairs, _Run
-from .reader import _ReaderRow
-from .tags import AlignmentTags, TagCollection, _validate_tags
+from .tags import TagCollection
 
 
 def _write_field(mut writer: Some[Writer], field: Some[Writable & Sized]):
@@ -77,8 +72,7 @@ trait Alignment(Writable):
         ...
 
     def tags[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Tags[borrow]:
-        """Validate any deferred auxiliary data and borrow the whole collection.
-        """
+        """Validate any deferred auxiliary data and borrow the whole collection."""
         ...
 
     def sequence[borrow: ImmOrigin](ref[borrow] self) -> Self.Sequence[borrow]:
@@ -129,8 +123,7 @@ trait Alignment(Writable):
 
     # Default implementations
     def _display_row(self, mut writer: Some[Writer]):
-        """Display a SAM-style row without a newline, checking deferred fields.
-        """
+        """Display a SAM-style row without a newline, checking deferred fields."""
         try:
             var name = String(self.qname())
             var ref_name = String(self.reference_name())
@@ -251,13 +244,11 @@ trait Alignment(Writable):
         )
 
     def project_reference(self, position: Int) raises -> Optional[AlignedPair]:
-        """Resolve a reference base, preserving deletions and reference skips.
-        """
+        """Resolve a reference base, preserving deletions and reference skips."""
         return self.aligned_blocks().project(position, from_query=False)
 
     def project_query(self, position: Int) raises -> Optional[AlignedPair]:
-        """Resolve a stored query offset, preserving insertions and soft clips.
-        """
+        """Resolve a stored query offset, preserving insertions and soft clips."""
         return self.aligned_blocks().project(position, from_query=True)
 
     def aligned_pairs[
@@ -382,14 +373,17 @@ trait _DecodedScalars(_AlignmentScalars):
 trait _EncodedAlignment(_AlignmentScalars):
     """Encoded rows check each fallible field on access."""
 
-    comptime _is_bam: Bool
+    comptime encoding: Int
+
+    def validate(self) raises:
+        ...
 
     def _id(self, mate: Bool) raises -> Int:
         ...
 
     def is_bam(self) -> Bool:
         """Return whether the backing record uses BAM encoding."""
-        return Self._is_bam
+        return Self.encoding == BAM
 
     def reference_id(self) raises -> Optional[Int]:
         return _position(self._id(False))
@@ -525,369 +519,6 @@ struct AlignmentFlags(Equatable, ImplicitlyCopyable, Writable):
     def is_primary(self) -> Bool:
         """Return true when neither secondary nor supplementary."""
         return not (self.is_secondary() or self.is_supplementary())
-
-
-@fieldwise_init
-struct AlignmentView[
-    o: ImmOrigin, h: ImmOrigin = o, encoding: Int = SAM, retained: Bool = False
-](ImplicitlyCopyable, _EncodedAlignment, _ReaderRow):
-    """Immutable borrowed alignment. Retain it with to_record() before advancing.
-
-    Indexing checks the selected score or operation. Ordinary iteration
-    checks the whole field first. Use cursor() for incremental checks or
-    checked() to reuse a validated field. Use validate() for the entire row.
-    """
-
-    # Compile-time members
-    comptime Name[borrow: ImmOrigin] = StringSpan[origin=Self.o]
-    """Query name borrowed from record bytes."""
-    comptime ReferenceName[borrow: ImmOrigin] = StringSpan[origin=Self.h]
-    """Reference names borrowed from the dictionary."""
-    comptime Tags[borrow: ImmOrigin] = AlignmentTags[Self.o]
-    """Encoded auxiliary fields."""
-    comptime Sequence[borrow: ImmOrigin] = AlignmentSequence[
-        Self.o, Self.encoding
-    ]
-    """Borrowed sequence type."""
-    comptime Quality[borrow: ImmOrigin] = _BamQuality[
-        Self.o
-    ] if Self.encoding == BAM else AlignmentQuality[
-        Self.o, Self.encoding == SAM
-    ]
-    """Borrowed quality type."""
-    comptime Cigar[borrow: ImmOrigin] = _BamCigar[
-        Self.o
-    ] if Self.encoding == BAM else AlignmentCigar[Self.o, Self.encoding != SAM]
-    """Borrowed CIGAR type."""
-    comptime _StoredName = ByteRange if Self.encoding == BAM else NoneType
-    comptime _is_bam = Self.encoding != SAM
-
-    # Fields
-    var _data: Span[Byte, Self.o]
-    var _layout: _BamBounds if Self.encoding == BAM else _Layout
-    # BAM resolves IDs lazily. SAM names already live in _data.
-    var _names: _BamNames[
-        Self.h, Self.retained
-    ] if Self.encoding == BAM else NoneType
-    var _references: Span[Byte, Self.h]
-
-    # Trait implementations
-    def write_to(self, mut writer: Some[Writer]):
-        self._display_row(writer)
-
-    def write_repr_to(self, mut writer: Some[Writer]):
-        self.write_to(writer)
-
-    # Lifecycle methods
-    @implicit
-    def __init__[
-        src: ImmOrigin, e: Int
-    ](
-        out self: AlignmentView[
-            AlignmentRecord[e]._DataOrigin[src], encoding=e, retained=True
-        ],
-        ref[src] record: AlignmentRecord[e],
-    ):
-        """Borrow an encoded owner without copying its bytes."""
-        self = record.view()
-
-    # Trait implementations
-    @inline(.always)
-    def _core(self) -> _Core:
-        comptime if Self.encoding == BAM:
-            return self._layout.core(self._data)
-        else:
-            return self._layout.core
-
-    def _id(self, mate: Bool) raises -> Int:
-        var core = self._core()
-        var id = core.mate_id if mate else core.ref_id
-        comptime if Self.encoding == BAM:
-            comptime if Self.retained:
-                _check_id(id, self._ref_slice(mate))
-            else:
-                if id < -1 or id >= len(self._names):
-                    raise Error("Invalid BAM reference ID")
-        return id
-
-    def qname[
-        borrow: ImmOrigin
-    ](ref[borrow] self) raises -> StringSpan[origin=Self.o]:
-        """Borrow the checked query name, empty for an unavailable name."""
-        comptime if Self.encoding == BAM:
-            return self._layout.name(self._data).text(self._data)
-        else:
-            return self._layout.name.text(self._data)
-
-    def reference_name[
-        borrow: ImmOrigin
-    ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
-        """Borrow the reference name, empty when absent."""
-        return self._reference_name(False)
-
-    def mate_reference_name[
-        borrow: ImmOrigin
-    ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
-        """Borrow the mate reference name, resolving SAM equals notation."""
-        return self._reference_name(True)
-
-    def sequence_length(self) -> Int:
-        comptime if Self.encoding == BAM:
-            return self._layout.sequence_length()
-        else:
-            return self._layout.sequence_length[Self.encoding]()
-
-    def sequence[
-        borrow: ImmOrigin
-    ](ref[borrow] self) -> AlignmentSequence[Self.o, Self.encoding]:
-        """Borrow bases in stored orientation, indexed as ASCII bytes."""
-        comptime if Self.encoding == BAM:
-            var b = self._layout
-            return AlignmentSequence[Self.o, Self.encoding](
-                self._data[Int(b.seq) : Int(b.qual)], b.sequence_length()
-            )
-        else:
-            return self._layout.sequence_view[Self.encoding](self._data)
-
-    def quality[borrow: ImmOrigin](ref[borrow] self) -> Self.Quality[borrow]:
-        """Borrow scores. BAM checks individual scores on indexing and all on iteration.
-        """
-        comptime if Self.encoding == BAM:
-            var b = self._layout
-            return _BamQuality(self._data[Int(b.qual) : Int(b.aux)])
-        else:
-            return self._layout.quality_view[Self.encoding](self._data)
-
-    def cigar[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Cigar[borrow]:
-        """Resolve CG if necessary. BAM operations are checked on use."""
-        comptime if Self.encoding == BAM:
-            var b = self._layout
-            var cigar = b.logical_cigar[False](self._data)
-            return _BamCigar(cigar.get(self._data), b.sequence_length())
-        else:
-            return self._layout.cigar_view[Self.encoding](self._data)
-
-    def tags[
-        borrow: ImmOrigin
-    ](ref[borrow] self) raises -> AlignmentTags[Self.o]:
-        """Check the complete tag section before exposing any typed field.
-
-        Retain the returned collection for repeated lookups on a deferred row.
-        """
-        comptime if Self.encoding == BAM:
-            _ = self._layout.logical_cigar[True](self._data)
-        else:
-            if Self.encoding == SAM and len(self.raw_tags()):
-                _validate_tags(self.raw_tags(), False)
-        return AlignmentTags(_checked=self.raw_tags(), packed=self.is_bam())
-
-    def _store[e: Int](self, mut record: AlignmentRecord[e]):
-        # A reader and its borrowed row have the same encoding.
-        rebind[AlignmentRecord[Self.encoding]](record).replace(self)
-
-    def _store_checked(self, mut record: DecodedAlignment):
-        comptime assert (
-            Self.encoding != BAM
-        ), "Decoded reads require a checked layout"
-        record._replace[Self.encoding](
-            self._data, self._references, self._layout
-        )
-
-    def to_record[e: Int = Self.encoding](self) -> AlignmentRecord[e]:
-        """Copy this row and referenced names into an independent owner."""
-        comptime assert e == Self.encoding
-        return AlignmentRecord(
-            rebind[AlignmentView[Self.o, Self.h, e, Self.retained]](self)
-        )
-
-    # Public methods
-    def validate(self) raises:
-        """Finish all deferred checks without copying or decoding the row."""
-        _ = self._checked_layout()
-
-    def raw_tags(self) -> Span[Byte, Self.o]:
-        """Native auxiliary bytes. This intentionally skips deferred checks."""
-        comptime if Self.encoding == BAM:
-            return self._data[Int(self._layout.aux) :]
-        else:
-            return self._data[self._layout.tags_start :]
-
-    # Private helpers
-    def _copy_into(self, mut dst: List[Byte]) -> Self._StoredName:
-        dst.clear()
-        comptime if Self.encoding == BAM:
-            return _copy_bam(dst, self)
-        else:
-            dst.extend(self._data)
-            return None
-
-    def _reference_name(self, mate: Bool) raises -> StringSpan[origin=Self.h]:
-        var name = self._ref_slice(mate)
-        if self.is_bam():
-            var core = self._core()
-            _check_id(core.mate_id if mate else core.ref_id, name)
-        return name.text(self._references)
-
-    @inline(.always)
-    def _ref_slice(self, mate: Bool) -> ByteRange:
-        comptime if Self.encoding == BAM:
-            return _bam_name[Self.retained, Self.h](
-                self._core(), self._names, len(self._references), mate
-            )
-        else:
-            return self._layout.mate if mate else self._layout.reference
-
-    @inline(.always)
-    def _checked_layout(self) raises -> _Layout:
-        comptime if Self.encoding == BAM:
-            return self._layout.checked(
-                self._data,
-                self._core(),
-                self._ref_slice(False),
-                self._ref_slice(True),
-            )
-        else:
-            comptime if Self.encoding == SAM:
-                if len(self.raw_tags()):
-                    _validate_tags(self.raw_tags(), False)
-            return self._layout
-
-
-struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
-    """Reusable encoded alignment. Borrowed fields expire on replacement.
-
-    Use reader.Record() for an empty owner, or AlignmentRecord(row) to
-    infer the encoding from a view. Replacement requires the same encoding.
-    """
-
-    # Compile-time members
-    # Project the list element origin from a hypothetical borrow of the owner.
-    comptime _DataOrigin[borrow: ImmOrigin] = type_of(
-        Span(Span[Self, borrow]()[0]._data)
-    ).origin
-    comptime _View[borrow: ImmOrigin] = AlignmentView[
-        Self._DataOrigin[borrow], encoding=Self.encoding, retained=True
-    ]
-    comptime Name[borrow: ImmOrigin] = Self._View[borrow].Name[borrow]
-    """Query name borrowed from record bytes."""
-    comptime ReferenceName[borrow: ImmOrigin] = Self.Name[borrow]
-    """Reference names borrowed from this record."""
-    comptime Tags[borrow: ImmOrigin] = Self._View[borrow].Tags[borrow]
-    """Encoded auxiliary fields."""
-    comptime Sequence[borrow: ImmOrigin] = Self._View[borrow].Sequence[borrow]
-    """Borrowed sequence type."""
-    comptime Quality[borrow: ImmOrigin] = Self._View[borrow].Quality[borrow]
-    """Borrowed quality type."""
-    comptime Cigar[borrow: ImmOrigin] = Self._View[borrow].Cigar[borrow]
-    """Borrowed CIGAR type."""
-    comptime _is_bam = Self.encoding == BAM
-
-    # Fields
-    var _data: List[Byte]
-    var _layout: _BamBounds if Self.encoding == BAM else _Layout
-    # Retained BAM names follow the body in the same allocation.
-    var _reference: ByteRange if Self.encoding == BAM else NoneType
-
-    # Trait implementations
-    def write_to(self, mut writer: Some[Writer]):
-        self._display_row(writer)
-
-    def write_repr_to(self, mut writer: Some[Writer]):
-        self.write_to(writer)
-
-    # Lifecycle methods
-    def __init__(out self):
-        """Create an unmapped record with missing fields."""
-        comptime assert Self.encoding == SAM or Self.encoding == BAM
-        comptime if Self.encoding == BAM:
-            self._data, self._layout, self._reference = _empty_bam()
-        else:
-            self._data = List[Byte]()
-            self._reference = None
-            self._layout = _empty_sam()
-
-    def __init__[
-        o: ImmOrigin, h: ImmOrigin, e: Int, r: Bool
-    ](out self: AlignmentRecord[e], row: AlignmentView[o, h, e, r]):
-        """Infer the storage format from a borrowed alignment."""
-        self._data = List[Byte]()
-        self._layout = row._layout
-        self._reference = row._copy_into(self._data)
-
-    # Trait implementations
-    def _core(self) -> _Core:
-        comptime if Self.encoding == BAM:
-            return self._layout.core(Span(self._data))
-        else:
-            return self._layout.core
-
-    def _id(self, mate: Bool) raises -> Int:
-        return self.view()._id(mate)
-
-    def sequence_length(self) -> Int:
-        comptime if Self.encoding == BAM:
-            return self._layout.sequence_length()
-        else:
-            return self._layout.sequence_length[SAM]()
-
-    def qname[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Name[borrow]:
-        """Borrow the query name, empty for an unavailable name."""
-        return self.view().qname()
-
-    def reference_name[
-        borrow: ImmOrigin
-    ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
-        """Borrow the reference name, empty when absent."""
-        return self.view().reference_name()
-
-    def mate_reference_name[
-        borrow: ImmOrigin
-    ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
-        """Borrow the mate reference name, resolving SAM equals notation."""
-        return self.view().mate_reference_name()
-
-    def sequence[borrow: ImmOrigin](ref[borrow] self) -> Self.Sequence[borrow]:
-        """Borrow bases in stored orientation, indexed as ASCII bytes."""
-        return self.view().sequence()
-
-    def quality[borrow: ImmOrigin](ref[borrow] self) -> Self.Quality[borrow]:
-        """Borrow numeric Phred scores, empty when missing."""
-        return self.view().quality()
-
-    def cigar[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Cigar[borrow]:
-        """Borrow the logical CIGAR for typed iteration and formatting."""
-        return self.view().cigar()
-
-    def tags[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Tags[borrow]:
-        """Borrow checked tags. Reuse this collection for multiple lookups."""
-        return self.view().tags()
-
-    # Public methods
-    def replace[
-        o: ImmOrigin, h: ImmOrigin, r: Bool
-    ](mut self, row: AlignmentView[o, h, Self.encoding, r]):
-        """Copy an alignment of the same format, reusing this record's storage.
-        """
-        self._layout = row._layout
-        self._reference = row._copy_into(self._data)
-
-    def view[borrow: ImmOrigin](ref[borrow] self) -> Self._View[borrow]:
-        """Borrow the retained row until replacement."""
-        var data = Span(self._data)
-        var end = len(data)
-        comptime if Self.encoding == BAM:
-            end = self._reference.start
-        return Self._View[borrow](
-            data[:end], self._layout, self._reference, data
-        )
-
-    def validate(self) raises:
-        """Finish any deferred checks on the retained encoded bytes."""
-        self.view().validate()
-
-    def raw_tags(self) -> Span[Byte, type_of(Span(self._data)).origin]:
-        """Native auxiliary bytes. This intentionally skips deferred checks."""
-        return self.view().raw_tags()
 
 
 @fieldwise_init

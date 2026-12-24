@@ -1,7 +1,6 @@
-from blazeseq.alignment import SAM
-from blazeseq import AlignmentRecord
+from blazeseq import SamRecord
 
 
 def main():
-    var row = AlignmentRecord[SAM]()
+    var row = SamRecord()
     row.replace(row)

@@ -2,7 +2,6 @@
 
 from blazeseq import (
     Alignment,
-    AlignmentRecord,
     BamReader,
     CigarKind,
     DecodedAlignment,
@@ -62,8 +61,8 @@ def test_projection() raises:
     var b = bam.next_view().value()
     check(a)
     check(b)
-    check(AlignmentRecord(a))
-    check(AlignmentRecord(b))
+    check(a.to_record())
+    check(b.to_record())
     check(DecodedAlignment(a))
     check(DecodedAlignment(b))
 

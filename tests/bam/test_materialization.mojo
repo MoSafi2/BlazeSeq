@@ -4,7 +4,6 @@ from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 from std.memory import bitcast
 from blazeseq import (
     Alignment,
-    AlignmentRecord,
     BamReader,
     DecodedAlignment,
     MemoryReader,
@@ -97,7 +96,7 @@ def test_retained_reference_slices() raises:
     var item = bam.next_record()
     var record = item.take()
     assert_equal(len(record._data), len(data) + 1)
-    var retained = AlignmentRecord(record)
+    var retained = record.view().to_record()
     assert_equal(String(retained.reference_name()), "r")
     assert_equal(String(retained.mate_reference_name()), "r")
     decoded.replace(retained)

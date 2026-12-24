@@ -11,9 +11,6 @@ comptime SAM = 0
 comptime BAM = 1
 """Packed alignment encoding."""
 
-comptime _CHECKED_BAM = 2
-"""Internal BAM row with a validated logical layout ready for decoding."""
-
 comptime _ALPHABET = "=ACMGRSVTWYHKDBN"
 
 comptime _PAIRS = _base_pairs()
