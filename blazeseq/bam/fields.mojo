@@ -51,6 +51,15 @@ struct _BamQuality[o: ImmOrigin](ImplicitlyCopyable, QualityScores):
 
     var _data: Span[Byte, Self.o]
 
+    def write_repr_to(self, mut writer: Some[Writer]):
+        self.write_to(writer)
+
+    def write_to(self, mut writer: Some[Writer]):
+        try:
+            writer.write(self.checked())
+        except e:
+            writer.write("<invalid quality: ", e, ">")
+
     def __getitem__(self, i: Int) raises -> Byte:
         if i < 0 or i >= len(self._data):
             raise Error("Missing quality or invalid quality index")
@@ -116,6 +125,15 @@ struct _BamCigar[o: ImmOrigin](CigarOperations, ImplicitlyCopyable):
 
     var _data: Span[Byte, Self.o]
     var _expected: Int
+
+    def write_repr_to(self, mut writer: Some[Writer]):
+        self.write_to(writer)
+
+    def write_to(self, mut writer: Some[Writer]):
+        try:
+            writer.write(self.checked())
+        except e:
+            writer.write("<invalid CIGAR: ", e, ">")
 
     def __getitem__(self, i: Int) raises -> CigarOp:
         if i < 0 or i >= len(self):

@@ -1,6 +1,5 @@
 """In-memory BAI/CSI construction and indexed reads over BGZF boundaries."""
 
-from blazeseq.alignment import BAM
 from blazeseq.alignment.cursor import _QuerySource
 from blazeseq import (
     BamReader,
@@ -12,7 +11,7 @@ from blazeseq import (
     IndexFormat,
     MemoryReader,
     VirtualOffset,
-    AlignmentRecord,
+    BamRecord,
     DecodedAlignment,
 )
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
@@ -142,7 +141,7 @@ def test_match_error_preserves_owner_and_stops_cursor() raises:
     data[second + 4] = 2
     var reader = BamReader(MemoryReader(member(data)), workers=4)
     var hits = reader.query(idx, "r", 0, 3)
-    var saved = AlignmentRecord[BAM]()
+    var saved = BamRecord()
     assert_true(hits.read_into(saved))
     with assert_raises(contains="reference ID"):
         _ = hits.read_into(saved)
@@ -330,7 +329,7 @@ def test_forward_only() raises:
     var f = open(SAMPLE, "r")
     var r = BamReader(_ForwardOnly(MemoryReader(f.read_bytes())), capacity=1)
     var builder = IndexBuilder(r.header())
-    var encoded = AlignmentRecord[BAM]()
+    var encoded = BamRecord()
     var decoded = DecodedAlignment()
     var start = r.tell()
     assert_true(r.read_into(encoded))

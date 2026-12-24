@@ -64,6 +64,9 @@ struct DecodedCigar[o: ImmOrigin](
         """Count reference bases consumed, including skips."""
         return self._stats.span
 
+    def write_repr_to(self, mut writer: Some[Writer]):
+        self.write_to(writer)
+
     def write_to[w: Writer](self, mut writer: w):
         """Write the logical CIGAR string."""
         for op in self:
@@ -108,6 +111,13 @@ struct DecodedAlignment(Movable, _DecodedScalars):
     var _ops: List[CigarOp]
     var _stats: _CigarStats
     var _tags: _TagStore
+
+    # Trait implementations
+    def write_to(self, mut writer: Some[Writer]):
+        self._display_row(writer)
+
+    def write_repr_to(self, mut writer: Some[Writer]):
+        self.write_to(writer)
 
     # Lifecycle methods
     def __init__(out self):
@@ -277,6 +287,12 @@ struct DecodedAlignmentView[o: ImmOrigin](ImplicitlyCopyable, _DecodedScalars):
     var _index: Int
 
     # Trait implementations
+    def write_to(self, mut writer: Some[Writer]):
+        self._display_row(writer)
+
+    def write_repr_to(self, mut writer: Some[Writer]):
+        self.write_to(writer)
+
     def _core(self) -> _Core:
         return self._pool[].index[self._index].core
 

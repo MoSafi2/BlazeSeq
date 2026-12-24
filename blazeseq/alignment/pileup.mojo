@@ -43,7 +43,7 @@ struct PileupEntry[o: ImmOrigin, e: Int](ImplicitlyCopyable):
             if q < self._slot[].quality_length:
                 ref row = self.record()
                 comptime if Self.e == BAM:
-                    return row._data[Int(row._layout.bounds.qual) + q]
+                    return row._data[Int(row._layout.qual) + q]
                 else:
                     return row._layout.quality_view[Self.e](
                         Span(row._data)
@@ -226,7 +226,7 @@ struct Pileup[R: _AlignmentReader](Movable):
             # A clipped row may never need an operation buffer.
             comptime if Self.e == BAM:
                 var data = self._pending.view()._data
-                var bounds = self._pending._layout.bounds
+                var bounds = self._pending._layout
                 self._cigar = bounds.logical_cigar[False](data)
                 self._stats = _cigar_stats(
                     self._cigar.get(data), bounds.sequence_length()

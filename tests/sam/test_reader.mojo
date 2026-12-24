@@ -1,8 +1,7 @@
-from blazeseq.alignment import SAM
 from blazeseq import (
     SamReader,
     MemoryReader,
-    AlignmentRecord,
+    SamRecord,
     Alignment,
     AlignmentFlags,
 )
@@ -86,7 +85,7 @@ def test_refills() raises:
         assert_true(not reader.next_record())
 
 
-def _retained() raises -> AlignmentRecord[SAM]:
+def _retained() raises -> SamRecord:
     var r = SamReader(MemoryReader(ROW))
     var result = r.next_record()
     return result.take()
@@ -112,7 +111,7 @@ def test_ownership() raises:
 def test_late_error() raises:
     var input = HEADER + ROW + "\n"
     var r = SamReader(MemoryReader(input + "bad\n" + ROW), capacity=5)
-    var saved = AlignmentRecord[SAM]()
+    var saved = SamRecord()
     assert_true(r.read_into(saved))
     for _ in range(2):
         try:
@@ -181,7 +180,7 @@ def test_dictionary_policy() raises:
         "x\t1\tchr1\t1\t30\t1M\tother\t1\t0\tA\t!",
     ]:
         var r = SamReader(MemoryReader(HEADER + ROW + "\n" + row), capacity=1)
-        var saved = AlignmentRecord[SAM]()
+        var saved = SamRecord()
         assert_true(r.has_more())
         assert_true(r.read_into(saved))
         with assert_raises(contains="Unknown SAM reference"):

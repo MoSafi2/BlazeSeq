@@ -7,20 +7,12 @@ from .tags import (
     AlignmentTag,
     TagCollection,
     TagValue,
+    _DTYPES,
+    _write_tag,
     _integer,
     _require_integer,
     _subtype,
     _tag_key,
-)
-
-comptime _DTYPES = (
-    DType.int8,
-    DType.uint8,
-    DType.int16,
-    DType.uint16,
-    DType.int32,
-    DType.uint32,
-    DType.float32,
 )
 
 
@@ -42,6 +34,21 @@ struct DecodedTag[o: ImmOrigin](TagValue):
     var _index: Int
 
     # Trait implementations
+    def write_repr_to(self, mut writer: Some[Writer]):
+        self.write_to(writer)
+
+    def write_to(self, mut writer: Some[Writer]):
+        _write_tag(self, self.kind(), writer)
+
+    def _write_array(self, mut writer: Some[Writer]) raises:
+        var subtype = self.subtype()
+        writer.write("B:", subtype)
+        comptime for j in range(len(_DTYPES)):
+            comptime d = _DTYPES[j]
+            if subtype.as_bytes()[0] == _subtype[d]():
+                for value in self.as_array[d]():
+                    writer.write(",", value)
+
     def name(self) -> Self.Text:
         """Return the two-character key."""
         return Self.Text(unsafe_from_utf8=self._header()[:2])
@@ -140,6 +147,12 @@ struct DecodedTags[o: ImmOrigin](Iterator, Sized, TagCollection):
     var _store: Pointer[_TagStore, Self.o]
     var _start: Int
     var _end: Int
+
+    def write_to(self, mut writer: Some[Writer]):
+        self._display_tags(writer)
+
+    def write_repr_to(self, mut writer: Some[Writer]):
+        self.write_to(writer)
 
     def __init__(
         out self, p: Pointer[_TagStore, Self.o], start: Int = 0, end: Int = -1

@@ -9,7 +9,6 @@ from blazeseq.alignment.cursor import _Query, _QuerySource
 from blazeseq.alignment.fields import BAM, _CHECKED_BAM, _le32
 from blazeseq.alignment.query import AlignmentQueryPlan, _PlanStorage
 from blazeseq.alignment.reader import _AlignmentReader, _IndexSource
-from blazeseq.alignment.record import _Packed
 from blazeseq.bam.decode import _BamBounds, _body_size
 from blazeseq.errors import ParseError
 from blazeseq.io import (
@@ -229,14 +228,15 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             var names, locations = self._header._dictionary()
             var row = Self._Row[o, False](
                 data,
-                _Packed(bounds, locations),
+                bounds,
+                locations,
                 names,
             )
             var result: Self._Row[o, decoded]
             comptime if decoded:
                 var layout = row._checked_layout()
                 result = rebind[Self._Row[o, decoded]](
-                    Self._Row[o, True](data, layout, names)
+                    Self._Row[o, True](data, layout, None, names)
                 )
             else:
                 result = rebind[Self._Row[o, decoded]](row)

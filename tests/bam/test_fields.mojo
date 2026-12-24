@@ -1,10 +1,9 @@
 """Shared field operations on SAM, packed BAM and retained alignments."""
 
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
-from blazeseq.alignment import SAM
 from blazeseq import (
     Alignment,
-    AlignmentRecord,
+    SamRecord,
     DecodedAlignment,
     AlignmentFlags,
     BamReader,
@@ -96,7 +95,7 @@ def check_names[A: Alignment](ref row: A) raises:
 
 
 def test_default_record() raises:
-    var record = AlignmentRecord[SAM]()
+    var record = SamRecord()
     assert_true(record.flags() == AlignmentFlags.UNMAPPED)
     assert_equal(String(record.qname()), "")
     assert_equal(String(record.reference_name()), "")

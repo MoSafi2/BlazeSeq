@@ -28,6 +28,34 @@ directly into a `DecodedAlignment`.
 
 Use the loop above to propagate parse failures. The convenience `views()` and `records()` loops report errors and stop. Borrowed rows and their fields expire on advancement. Keep a row with `AlignmentRecord(row)` or `reader.next_record()`. The existing `row.to_record()` makes the same copy. Access retained fields directly with `record.qname()`, `record.sequence()` and `record.tags()`. For repeated reads into the same allocation, pass an `AlignmentRecord` to `reader.read_into(record)`.
 
+## Print records and fields
+
+Use lowercase accessors such as `row.cigar()` to print field values.
+`print(row)`, `String(row)` and `repr(row)` use the same SAM-style text for
+borrowed, retained and decoded alignments. Only `print` adds a newline.
+
+```mojo
+from blazeseq import BamReader
+
+def main() raises:
+    var reader = BamReader("reads.bam")
+    print(reader.header())
+    while case .some(row) = reader.next_view():
+        print(row)
+        print(row.flags(), row.cigar(), row.sequence(), row.quality())
+        for tag in row.tags():
+            print(tag)
+```
+
+Rows display one-based positions, Phred+33 qualities and integer tags as
+`i` regardless of BAM storage width. Missing CIGAR, sequence and quality
+display as `*` in a row and as empty text on their own. Headers display
+parsed lines without trailing padding.
+
+Formatting is for inspection. It can normalize spelling and shows diagnostics
+such as `<invalid alignment: …>` for deferred errors. Call `row.validate()`
+on encoded rows when errors should propagate.
+
 ## Reuse a decoded alignment
 
 Use `DecodedAlignment` when you need repeated access to decoded fields. Both
@@ -635,8 +663,20 @@ def main() raises:
 ```
 
 `reader.Record()` creates an unmapped encoded owner with missing fields.
-It selects `AlignmentRecord[SAM]` or `AlignmentRecord[BAM]` at compile time.
-Import `SAM` and `BAM` from `blazeseq.alignment` for explicit annotations.
+Use the format-specific names from `blazeseq` when you know the input format.
+
+| Reader | Borrowed from `views()` | Owned by the caller |
+| --- | --- | --- |
+| `SamReader` | `SamView` | `SamRecord` |
+| `BamReader` | `BamView` | `BamRecord` |
+
+Both forms provide the same field access. For example, `record.sequence()`
+works directly on a `SamRecord` or `BamRecord`. A view expires when its
+source advances. A record keeps its bytes until you replace or drop it.
+
+The names specialize `AlignmentView` and `AlignmentRecord` at compile time.
+For explicit generic annotations such as `AlignmentRecord[SAM]` or
+`AlignmentRecord[BAM]`, import `SAM` and `BAM` from `blazeseq.alignment`.
 `AlignmentRecord(row)` infers the encoding. Passing an owner to a reader
 of the other format is a compile-time error.
 

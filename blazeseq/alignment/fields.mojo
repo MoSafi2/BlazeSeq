@@ -31,7 +31,7 @@ trait ScoreCursor(Deinitable, Movable):
         ...
 
 
-trait QualityScores(Deinitable, Sized):
+trait QualityScores(Deinitable, Sized, Writable):
     """Numeric Phred scores with checked and incremental traversal."""
 
     comptime Iter: ScoreIterator
@@ -110,7 +110,7 @@ trait CigarCursor(Deinitable, Movable):
         ...
 
 
-trait CigarOperations(Deinitable, Sized):
+trait CigarOperations(Deinitable, Sized, Writable):
     """Logical CIGAR operations available to generic alignment consumers."""
 
     comptime Iter: CigarIterator
@@ -237,6 +237,9 @@ struct AlignmentSequence[o: ImmOrigin, encoding: Int](
             return
         self._write_packed(dst, 0)
 
+    def write_repr_to(self, mut writer: Some[Writer]):
+        self.write_to(writer)
+
     def write_to[w: Writer](self, mut writer: w):
         """Write bases as ASCII text."""
         for i in range(self._size):
@@ -306,6 +309,9 @@ struct AlignmentQuality[o: ImmOrigin, phred33: Bool](
             dst[i] = self._byte_at(i)
             i += 1
 
+    def write_repr_to(self, mut writer: Some[Writer]):
+        self.write_to(writer)
+
     def write_to[w: Writer](self, mut writer: w):
         """Write quality scores as Phred+33 text."""
         for b in self._bytes:
@@ -358,6 +364,9 @@ struct CigarKind(Equatable, ImplicitlyCopyable, Writable):
         return self.code == other.code
 
     # Trait implementations
+    def write_repr_to(self, mut writer: Some[Writer]):
+        self.write_to(writer)
+
     def write_to[w: Writer](self, mut writer: w):
         """Write the one-character operation symbol.
 
@@ -407,6 +416,9 @@ struct CigarOp(ImplicitlyCopyable, Writable):
     """Run length from the CIGAR."""
     var kind: CigarKind
     """Operation type."""
+
+    def write_repr_to(self, mut writer: Some[Writer]):
+        self.write_to(writer)
 
     def write_to[w: Writer](self, mut writer: w):
         """Write a decimal length followed by the operation symbol.
@@ -492,6 +504,9 @@ struct AlignmentCigar[o: ImmOrigin, packed: Bool](
             The reference span, or zero when absent.
         """
         return self._stats.span
+
+    def write_repr_to(self, mut writer: Some[Writer]):
+        self.write_to(writer)
 
     def write_to[w: Writer](self, mut writer: w):
         """Write the decoded CIGAR or an empty string.

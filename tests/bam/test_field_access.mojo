@@ -3,8 +3,10 @@ from std.sys import size_of
 from std.testing import TestSuite, assert_equal, assert_true, assert_raises
 from blazeseq import (
     Alignment,
-    AlignmentRecord,
-    AlignmentView,
+    BamRecord,
+    BamView,
+    SamRecord,
+    SamView,
     DecodedAlignment,
     BamReader,
     SamReader,
@@ -12,7 +14,7 @@ from blazeseq import (
     CigarKind,
     CigarOp,
 )
-from blazeseq.alignment import AlignmentFieldErrorKind, CigarOperations, BAM
+from blazeseq.alignment import AlignmentFieldErrorKind, CigarOperations
 from blazeseq.bam.decode import _BamBounds
 from test_boundaries import body, put, reader
 
@@ -64,15 +66,15 @@ def check_traversal[A: Alignment](ref row: A) raises:
 def test_generic_traversal() raises:
     var r = reader(sample())
     var row = r.next_view().value()
-    var saved = row.to_record()
+    var saved: BamRecord = row.to_record()
     check_traversal(row)
     check_traversal(saved)
     check_traversal(saved.view())
     var decoded = DecodedAlignment(saved)
     check_traversal(decoded)
     var text = SamReader(MemoryReader("q\t4\t*\t0\t0\t1M1I\t*\t0\t0\tAC\t?@\n"))
-    var sam = text.next_view().value()
-    var owner = sam.to_record()
+    var sam: SamView[_] = text.next_view().value()
+    var owner: SamRecord = sam.to_record()
     check_traversal(sam)
     check_traversal(owner)
     check_traversal(owner.view())
@@ -80,13 +82,37 @@ def test_generic_traversal() raises:
         _ = sam.cigar()[2]
 
 
+def test_format_specific_record_reuse() raises:
+    var sam = SamReader(ROOT + "reads.sam")
+    var bam = BamReader(ROOT + "reads.bam")
+    var text = SamRecord()
+    var binary = BamRecord()
+    for name in ["pair1", "missing", "placed"]:
+        assert_true(sam.read_into(text))
+        assert_true(bam.read_into(binary))
+        assert_equal(String(text.qname()), name)
+        assert_equal(String(binary.qname()), name)
+        assert_equal(
+            String(text.reference_name()), String(binary.reference_name())
+        )
+        assert_equal(
+            String(text.mate_reference_name()),
+            String(binary.mate_reference_name()),
+        )
+        assert_equal(String(text.sequence()), String(binary.sequence()))
+    assert_true(not sam.read_into(text))
+    assert_true(not bam.read_into(binary))
+    assert_equal(String(text.qname()), "placed")
+    assert_equal(String(binary.qname()), "placed")
+
+
 def test_bam_inline_storage() raises:
     # Sizes of the descriptors alone. The payload is borrowed or on the heap.
-    comptime View = AlignmentView[ImmStaticOrigin, encoding=BAM]
+    comptime View = BamView[ImmStaticOrigin]
     assert_equal(size_of[_BamBounds](), 16)
     comptime if size_of[Int]() == 8:
         assert_equal(size_of[View](), 64)
-        assert_equal(size_of[AlignmentRecord[BAM]](), 56)
+        assert_equal(size_of[BamRecord](), 56)
         assert_equal(size_of[View.Quality[ImmStaticOrigin].Checked](), 16)
         assert_equal(size_of[View.Cigar[ImmStaticOrigin].Checked](), 40)
         assert_equal(size_of[View.Cigar[ImmStaticOrigin].Iter](), 24)
@@ -134,7 +160,7 @@ def test_checked_field_encodings() raises:
 
 
 def test_empty_owner() raises:
-    var record = AlignmentRecord[BAM]()
+    var record = BamRecord()
     record.validate()
     assert_true(record.is_bam())
     assert_true(record.flags().is_unmapped())

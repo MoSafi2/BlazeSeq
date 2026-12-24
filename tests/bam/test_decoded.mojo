@@ -1,10 +1,10 @@
 """Ownership, reuse and logical field parity for DecodedAlignment."""
 
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
-from blazeseq.alignment import BAM
 from blazeseq import (
     AlignmentRecord,
     AlignmentView,
+    BamRecord,
     BamReader,
     Index,
     SamReader,
@@ -220,7 +220,7 @@ def test_indexed() raises:
         break
     assert_equal(String(views.next_view().value().qname()), "two")
     var hits = r.query(idx, "chr1", 0, 5)
-    var encoded = AlignmentRecord[BAM]()
+    var encoded = BamRecord()
     assert_true(hits.read_into(encoded))
     assert_equal(String(encoded.qname()), "one")
     for hit in hits.records():

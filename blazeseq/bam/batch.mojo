@@ -3,10 +3,9 @@
 from std.ffi import external_call
 from std.memory import ArcPointer, OwnedPointer
 
-from blazeseq.alignment import AlignmentHeader, AlignmentView, BAM
+from blazeseq.alignment import AlignmentHeader
 from blazeseq.alignment.decoded import DecodedAlignmentView, _DecodedPool
 from blazeseq.alignment.fields import _le32
-from blazeseq.alignment.record import _Packed
 from blazeseq.errors import ParseError, _report_diagnostic
 from blazeseq.io import Reader
 from blazeseq.io._pool import (
@@ -25,6 +24,7 @@ from blazeseq.io.readers import _can_prefetch, read_into_span
 
 from .decode import _BamBounds, _body_size
 from .reader import BamReader
+from .record import BamView
 
 # Soft limit on speculative field work. An oversized row runs alone.
 comptime _BUDGET = 64 * 1024 * 1024
@@ -218,17 +218,15 @@ struct _Window(Movable):
 
     def row(
         self, i: Int
-    ) -> AlignmentView[
+    ) -> BamView[
         type_of(self._data(0)).origin,
         origin_of(self.header[]._bytes[0], self.header[]._locations[0]),
-        BAM,
     ]:
         var names, locations = self.header[]._dictionary()
-        return AlignmentView[
-            type_of(self._data(0)).origin, type_of(names).origin, BAM
-        ](
+        return BamView[type_of(self._data(0)).origin, type_of(names).origin](
             self._data(i),
-            _Packed(self.storage.rows[i].bounds, locations),
+            self.storage.rows[i].bounds,
+            locations,
             names,
         )
 
@@ -315,19 +313,23 @@ struct _Job(_Task):
 
     def run(mut self):
         var batch = self.input.take()
+        ref window = batch._window[]
+        var names, locations = window.header[]._dictionary()
         for i in range(len(batch)):
+            var j = batch._start + i
             try:
-                var row = batch._at(i)
+                var data = window._data(j)
+                var row = BamView[type_of(data).origin, type_of(names).origin](
+                    data, window.storage.rows[j].bounds, locations, names
+                )
                 var layout = row._checked_layout()
                 if self.charge > _BUDGET and not self.output.fits(
-                    layout, row._references, row._data
+                    layout, names, data
                 ):
                     raise Error("Decoded BAM row exceeds field pool capacity")
-                self.output.append(row._data, row._references, layout)
+                self.output.append(data, names, layout)
             except e:
-                var pos = (
-                    batch._window[].storage.rows[batch._start + i].position
-                )
+                var pos = window.storage.rows[j].position
                 self.error = ParseError(String(e), self.first + i, 0, pos)
                 return
 

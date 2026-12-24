@@ -6,8 +6,15 @@ from blazeseq.io import ByteRange
 from .fields import _valid_tag_name
 
 
+def _write_header_text(mut writer: Some[Writer], data: Span[Byte, _]):
+    try:
+        writer.write(StringSpan(from_utf8=data))
+    except:
+        writer.write("<invalid UTF-8>")
+
+
 @fieldwise_init
-struct AlignmentHeaderField[o: ImmOrigin](ImplicitlyCopyable):
+struct AlignmentHeaderField[o: ImmOrigin](ImplicitlyCopyable, Writable):
     """One header field borrowing a validated record.
 
     Parameters:
@@ -15,6 +22,12 @@ struct AlignmentHeaderField[o: ImmOrigin](ImplicitlyCopyable):
     """
 
     var _field: Span[Byte, Self.o]
+
+    def write_to(self, mut writer: Some[Writer]):
+        _write_header_text(writer, self._field)
+
+    def write_repr_to(self, mut writer: Some[Writer]):
+        self.write_to(writer)
 
     def name(self) -> StringSpan[origin=Self.o]:
         """Borrow the field name.
@@ -41,7 +54,7 @@ struct AlignmentHeaderField[o: ImmOrigin](ImplicitlyCopyable):
 
 
 @fieldwise_init
-struct AlignmentHeaderRecord[o: ImmOrigin](ImplicitlyCopyable):
+struct AlignmentHeaderRecord[o: ImmOrigin](ImplicitlyCopyable, Writable):
     """A borrowed SAM header line from either alignment format.
 
     Parameters:
@@ -49,6 +62,12 @@ struct AlignmentHeaderRecord[o: ImmOrigin](ImplicitlyCopyable):
     """
 
     var _line: Span[Byte, Self.o]
+
+    def write_to(self, mut writer: Some[Writer]):
+        _write_header_text(writer, self._line)
+
+    def write_repr_to(self, mut writer: Some[Writer]):
+        self.write_to(writer)
 
     def __iter__(self) -> _HeaderFields[Self.o]:
         """Visit fields in input order.
@@ -115,7 +134,7 @@ struct AlignmentHeaderRecord[o: ImmOrigin](ImplicitlyCopyable):
 
 
 @fieldwise_init
-struct AlignmentReference[o: ImmOrigin](ImplicitlyCopyable):
+struct AlignmentReference[o: ImmOrigin](ImplicitlyCopyable, Writable):
     """One reference in dictionary order, including binary-only BAM entries.
 
     Parameters:
@@ -129,8 +148,14 @@ struct AlignmentReference[o: ImmOrigin](ImplicitlyCopyable):
     var length: Int
     """Reference length in bases."""
 
+    def write_to(self, mut writer: Some[Writer]):
+        writer.write("@SQ\tSN:", self.name, "\tLN:", self.length)
 
-struct AlignmentHeader(Movable):
+    def write_repr_to(self, mut writer: Some[Writer]):
+        self.write_to(writer)
+
+
+struct AlignmentHeader(Movable, Writable):
     """Own contiguous header bytes and index records and names by offset."""
 
     # Fields
@@ -165,6 +190,17 @@ struct AlignmentHeader(Movable):
         self._version = None
         self._allow_duplicate_fields = False
         self._sam = True
+
+    def write_to(self, mut writer: Some[Writer]):
+        var first = True
+        for line in self.records():
+            if not first:
+                writer.write("\n")
+            writer.write(line)
+            first = False
+
+    def write_repr_to(self, mut writer: Some[Writer]):
+        self.write_to(writer)
 
     # Public methods
     def raw_text(self) -> Span[Byte, type_of(Span(self._bytes)).origin]:

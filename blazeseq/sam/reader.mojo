@@ -4,7 +4,7 @@ from std.builtin.rebind import downcast
 from std.pathlib import Path
 
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
-from blazeseq.alignment import AlignmentHeader, AlignmentView
+from blazeseq.alignment import AlignmentHeader
 from blazeseq.alignment.cursor import _Query, _QuerySource
 from blazeseq.alignment.fields import SAM
 from blazeseq.alignment.query import AlignmentQueryPlan, _PlanStorage
@@ -23,7 +23,8 @@ from blazeseq.io import (
     VirtualOffset,
 )
 from blazeseq.io.bgzf import _BgzfSource, _indexed, _positioned
-from blazeseq.sam.scan import add_header_line, scan
+from .record import SamView
+from .scan import add_header_line, scan
 
 comptime SamQuery[
     R: Reader, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan
@@ -46,7 +47,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
     comptime encoding = SAM
     comptime Position = VirtualOffset
     comptime _Source = downcast[Self.R, _BgzfSource]
-    comptime _Row[o: MutOrigin, decoded: Bool] = AlignmentView[
+    comptime _Row[o: MutOrigin, decoded: Bool] = SamView[
         type_of(Span[Self, o]()[0]._lines.buffer.view()).origin
     ]
 
@@ -204,7 +205,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
                 )
                 self._number += 1
                 self._failed = False
-                return AlignmentView(line, layout, line)
+                return Self._Row[o, decoded](line, layout, None, line)
         except e:
             raise ParseError(String(e), self._number + 1, number, pos)
         self._failed = False

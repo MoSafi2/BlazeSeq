@@ -1,10 +1,9 @@
 from compare import compare
-from blazeseq.alignment import BAM
 from blazeseq import (
     SamReader,
     BamReader,
     BgzfBackend,
-    AlignmentRecord,
+    BamRecord,
     MemoryReader,
 )
 from std.testing import TestSuite, assert_equal, assert_true, assert_raises
@@ -33,7 +32,7 @@ def test_backend_selection() raises:
         var f = open(ROOT + "truncated.bam", "r")
         var source = BamReader(MemoryReader(f.read_bytes()), backend=mode)
         assert_true(source.backend() == mode)
-        var record = AlignmentRecord[BAM]()
+        var record = BamRecord()
         assert_true(source.read_into(record))
         assert_true(source.read_into(record))
         with assert_raises():
@@ -45,7 +44,7 @@ def test_backend_selection() raises:
             _ = BamReader(ROOT + "conflict.bam", backend=mode)
 
 
-def retained() raises -> AlignmentRecord[BAM]:
+def retained() raises -> BamRecord:
     var r = BamReader(ROOT + "reads.bam")
     var record = r.next_record()
     return record.take()
@@ -87,7 +86,7 @@ def test_errors() raises:
     with assert_raises(contains="Conflicting"):
         _ = BamReader(ROOT + "conflict.bam")
     var r = BamReader(ROOT + "truncated.bam")
-    var record = AlignmentRecord[BAM]()
+    var record = BamRecord()
     assert_true(r.read_into(record))
     assert_true(r.read_into(record))
     try:
@@ -110,7 +109,7 @@ def check_alternating(cigar: String, count: Int) raises:
 def test_samtools_limits_and_retention() raises:
     var r = BamReader(ROOT + "edges.bam", capacity=1)
     var first = r.next_view().value().to_record()
-    var second = AlignmentRecord[BAM]()
+    var second = BamRecord()
     assert_true(r.read_into(second))
     assert_true(not r.read_into(second))
     # The first owner must survive growth for the second record and EOF.
@@ -181,7 +180,7 @@ def test_alignment_iterators() raises:
     assert_equal(count, 3)
     var a = BamReader(ROOT + "reads.bam", capacity=1)
     var b = SamReader(ROOT + "reads.sam", capacity=1)
-    var saved = List[AlignmentRecord[BAM]]()
+    var saved = List[BamRecord]()
     for rec in a.records():
         saved.append(rec^)
     count = 0

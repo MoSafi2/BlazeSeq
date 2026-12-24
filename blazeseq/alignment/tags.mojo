@@ -15,10 +15,24 @@ comptime _TAG_INDICES = _tag_indices()
 comptime _TAG_WIDTHS = _tag_widths()
 
 
-trait TagValue(Deinitable, ImplicitlyCopyable):
+comptime _DTYPES = (
+    DType.int8,
+    DType.uint8,
+    DType.int16,
+    DType.uint16,
+    DType.int32,
+    DType.uint32,
+    DType.float32,
+)
+
+
+trait TagValue(Deinitable, ImplicitlyCopyable, Writable):
     """Common scalar and text access on native and decoded tags."""
 
     comptime Text: Writable & Deinitable & ImplicitlyCopyable
+
+    def _write_array(self, mut writer: Some[Writer]) raises:
+        ...
 
     def name(self) -> Self.Text:
         ...
@@ -57,8 +71,16 @@ trait TagValue(Deinitable, ImplicitlyCopyable):
         ...
 
 
-trait TagCollection(Deinitable, ImplicitlyCopyable):
+trait TagCollection(Deinitable, ImplicitlyCopyable, Writable):
     """Auxiliary fields with ordered iteration and lookup."""
+
+    def _display_tags(self, mut writer: Some[Writer]):
+        var first = True
+        for tag in self:
+            if not first:
+                writer.write("\t")
+            writer.write(tag)
+            first = False
 
     comptime Element: TagValue
     comptime Iter = Self
@@ -75,7 +97,7 @@ trait TagCollection(Deinitable, ImplicitlyCopyable):
 
 @fieldwise_init
 struct AlignmentArray[d: DType, o: ImmOrigin](
-    ImplicitlyCopyable, Iterator, Sized
+    ImplicitlyCopyable, Iterator, Sized, Writable
 ):
     """Borrow a B array. BAM indexing is constant time. Iterate SAM once for linear traversal.
 
@@ -91,6 +113,20 @@ struct AlignmentArray[d: DType, o: ImmOrigin](
     var _data: Span[Byte, Self.o]
     var _packed: Bool
     var _count: Int
+
+    # Trait implementations
+    def write_repr_to(self, mut writer: Some[Writer]):
+        self.write_to(writer)
+
+    def write_to(self, mut writer: Some[Writer]):
+        writer.write("[")
+        var first = True
+        for value in self:
+            if not first:
+                writer.write(", ")
+            writer.write(value)
+            first = False
+        writer.write("]")
 
     # Operators
     def __iter__(self) -> Self:
@@ -191,6 +227,27 @@ struct AlignmentArray[d: DType, o: ImmOrigin](
             return Scalar[Self.d](_integer(code, token, self._packed))
 
 
+def _write_tag[T: TagValue](tag: T, kind: StringSpan, mut writer: Some[Writer]):
+    writer.write(tag.name(), ":")
+    try:
+        if kind == "Z":
+            writer.write("Z:", tag.as_string())
+        elif kind == "H":
+            writer.write("H:", tag.as_hex())
+        elif kind == "A":
+            writer.write("A:", chr(Int(tag.as_char())))
+        elif kind == "f":
+            writer.write("f:", Float32(tag.as_float()))
+        elif kind == "d":
+            writer.write("d:", tag.as_float())
+        elif kind == "B":
+            tag._write_array(writer)
+        else:
+            writer.write("i:", tag.as_int())
+    except e:
+        writer.write("<invalid tag: ", e, ">")
+
+
 @fieldwise_init
 struct AlignmentTag[o: ImmOrigin](TagValue):
     """One validated native tag borrowed from an alignment.
@@ -209,6 +266,21 @@ struct AlignmentTag[o: ImmOrigin](TagValue):
     var _packed: Bool
 
     # Trait implementations
+    def write_repr_to(self, mut writer: Some[Writer]):
+        self.write_to(writer)
+
+    def write_to(self, mut writer: Some[Writer]):
+        _write_tag(self, self.kind(), writer)
+
+    def _write_array(self, mut writer: Some[Writer]) raises:
+        var subtype = self.subtype()
+        writer.write("B:", subtype)
+        comptime for j in range(len(_DTYPES)):
+            comptime d = _DTYPES[j]
+            if subtype.as_bytes()[0] == _subtype[d]():
+                for value in self.as_array[d]():
+                    writer.write(",", value)
+
     def name(self) -> StringSpan[origin=Self.o]:
         """Return the two-character, case-sensitive tag name.
 
@@ -378,6 +450,12 @@ struct AlignmentTags[o: ImmOrigin](Iterator, TagCollection):
 
     var _data: Span[Byte, Self.o]
     var _packed: Bool
+
+    def write_to(self, mut writer: Some[Writer]):
+        self._display_tags(writer)
+
+    def write_repr_to(self, mut writer: Some[Writer]):
+        self.write_to(writer)
 
     def __init__(out self, data: Span[Byte, Self.o], packed: Bool) raises:
         """Check standalone BAM (packed) or SAM auxiliary bytes before iteration.
