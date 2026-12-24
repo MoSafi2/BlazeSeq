@@ -1,6 +1,7 @@
 from compare import compare
 from blazeseq import (
     SamReader,
+    SamRecord,
     BamReader,
     BgzfBackend,
     BamRecord,
@@ -60,12 +61,10 @@ def test_owner() raises:
     assert_equal(String(row.mate_reference_name()), "chr2")
     assert_equal(row.reference_id().value(), 0)
     assert_equal(row.mate_reference_id().value(), 1)
-    assert_true(row.is_bam())
     assert_true(len(row.raw_tags()) > 0)
     var r = SamReader(ROOT + "reads.sam")
-    var sam_record = r.Record()
+    var sam_record: SamRecord = r.Record()
     assert_true(r.read_into(sam_record))
-    assert_true(not sam_record.is_bam())
     assert_equal(String(sam_record.sequence()), "ACGTN")
 
 

@@ -209,6 +209,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         """Borrow the header and ordered reference dictionary."""
         return self._header
 
+    @inline(.always)
     def _next_view[
         decoded: Bool, o: MutOrigin
     ](

@@ -114,7 +114,6 @@ struct _Query[
     def _pileup_target(self, tid: Int, pos: Int, mut window: Int) -> Int:
         return self._plan._pileup_target(tid, pos, window)
 
-    @inline(.always)
     def _next_view[
         decoded: Bool, borrow: MutOrigin
     ](
@@ -167,7 +166,11 @@ struct _Query[
                         )
                     )
                 try:
-                    if self._plan._matches(row, self._window):
+                    # Decoded reads already validated the full CIGAR.
+                    var span = Optional[Int]()
+                    comptime if decoded:
+                        span = checked.value().stats.span
+                    if self._plan._matches(row, self._window, span):
                         self._failed = False
                         return row
                 except e:

@@ -1,6 +1,5 @@
 """Shared alignment operations and checked fields."""
 
-from blazeseq.bam.decode import _check_position
 from blazeseq.features import Interval, Position, Region
 from blazeseq.io import ByteRange
 
@@ -9,7 +8,6 @@ from .fields import (
     AlignmentCigar,
     AlignmentQuality,
     AlignmentSequence,
-    BAM,
     CigarKind,
     CigarOp,
     CigarOperations,
@@ -48,10 +46,8 @@ trait Alignment(Writable):
     # Compile-time members
     comptime Name[borrow: ImmOrigin]: Writable & ImplicitlyCopyable & Deinitable
     """Borrowed query name."""
-    comptime ReferenceName[
-        borrow: ImmOrigin
-    ]: Writable & ImplicitlyCopyable & Deinitable
-    """Reference names may borrow a separate header."""
+    comptime ReferenceName[borrow: ImmOrigin] = Self.Name[borrow]
+    """Reference names share the query name type unless borrowed from a header."""
     comptime Tags[borrow: ImmOrigin]: TagCollection
     """Auxiliary fields in record order."""
     comptime Sequence[borrow: ImmOrigin]: AlignmentBases
@@ -126,7 +122,7 @@ trait Alignment(Writable):
 
     def sequence_length(self) -> Int:
         """Count stored bases, returning zero for missing sequence."""
-        ...
+        return len(self.sequence())
 
     # Default implementations
     def _display_row(self, mut writer: Some[Writer]):
@@ -323,13 +319,17 @@ trait Alignment(Writable):
         return False
 
     # Private helpers
-    def _overlap_span(self) raises -> Int:
-        return 1 if self.flags().is_unmapped() else max(
-            1, self.reference_span()
-        )
+    def _overlap_span(self, checked: Optional[Int] = None) raises -> Int:
+        if self.flags().is_unmapped():
+            return 1
+        if case .some(span) = checked:
+            return max(1, span)
+        return max(1, self.reference_span())
 
 
-trait _AlignmentScalars(Alignment):
+trait _ParsedScalars(Alignment):
+    """SAM and decoded records have already checked these fields."""
+
     def _core(self) -> _Core:
         ...
 
@@ -339,17 +339,12 @@ trait _AlignmentScalars(Alignment):
 
     def mapping_quality(self) -> Optional[Byte]:
         """Return MAPQ, treating 255 as unavailable."""
-        var value = self._core().mapq
-        if value == 255:
-            return None
-        return value
+        return self._core().mapping_quality()
 
     def template_length(self) -> Int:
         """Return the signed template length."""
         return Int(self._core().tlen)
 
-
-trait _DecodedScalars(_AlignmentScalars):
     def reference_id(self) -> Optional[Int]:
         """Zero-based dictionary index, absent for * or headerless SAM."""
         return _position(self._core().ref_id)
@@ -365,38 +360,6 @@ trait _DecodedScalars(_AlignmentScalars):
     def mate_start(self) -> Optional[Int]:
         """Return the zero-based mate start if available."""
         return _position(Int(self._core().mate_pos))
-
-
-trait _EncodedAlignment(_AlignmentScalars):
-    """Encoded rows check each fallible field on access."""
-
-    comptime encoding: Int
-
-    def validate(self) raises:
-        ...
-
-    def _id(self, mate: Bool) raises -> Int:
-        ...
-
-    def is_bam(self) -> Bool:
-        """Return whether the backing record uses BAM encoding."""
-        return Self.encoding == BAM
-
-    def reference_id(self) raises -> Optional[Int]:
-        return _position(self._id(False))
-
-    def mate_reference_id(self) raises -> Optional[Int]:
-        return _position(self._id(True))
-
-    def start(self) raises -> Optional[Int]:
-        var pos = Int(self._core().pos)
-        _check_position(pos)
-        return _position(pos)
-
-    def mate_start(self) raises -> Optional[Int]:
-        var pos = Int(self._core().mate_pos)
-        _check_position(pos)
-        return _position(pos)
 
 
 @fieldwise_init
@@ -529,6 +492,11 @@ struct _Core(ImplicitlyCopyable):
     var tlen: Int32
     var flags: AlignmentFlags
     var mapq: Byte
+
+    def mapping_quality(self) -> Optional[Byte]:
+        if self.mapq == 255:
+            return None
+        return self.mapq
 
     @staticmethod
     def missing() -> Self:

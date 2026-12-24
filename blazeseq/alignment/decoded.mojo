@@ -15,7 +15,7 @@ from .fields import (
     _CigarIter,
     _CigarStats,
 )
-from .record import _Core, _DecodedScalars, _Layout
+from .record import _Core, _ParsedScalars, _Layout
 from .tags import AlignmentTags
 
 
@@ -75,7 +75,7 @@ struct DecodedCigar[o: ImmOrigin](
             writer.write(op)
 
 
-struct DecodedAlignment(Movable, _DecodedScalars):
+struct DecodedAlignment(Movable, _ParsedScalars):
     """Own decoded fields, reusing storage across successful reads.
 
     A new owner represents an unmapped read with missing fields. Borrowed
@@ -97,8 +97,6 @@ struct DecodedAlignment(Movable, _DecodedScalars):
     """Operations borrowed from this owner."""
     comptime Name[borrow: ImmOrigin] = type_of(Span[Self, borrow]()[0].qname())
     """Names share the owner's name storage."""
-    comptime ReferenceName[borrow: ImmOrigin] = Self.Name[borrow]
-    """Resolved reference names."""
     comptime Tags[borrow: ImmOrigin] = type_of(Span[Self, borrow]()[0].tags())
     """Logical tag collection."""
 
@@ -143,8 +141,8 @@ struct DecodedAlignment(Movable, _DecodedScalars):
         self.replace(row)
 
     def __init__[
-        o: ImmOrigin, h: ImmOrigin, r: Bool
-    ](out self, row: BamView[o, h, r]) raises:
+        o: ImmOrigin, h: ImmOrigin
+    ](out self, row: BamView[o, h]) raises:
         """Materialize an encoded alignment into independent storage."""
         self = Self()
         self.replace(row)
@@ -183,10 +181,6 @@ struct DecodedAlignment(Movable, _DecodedScalars):
 
     def _core(self) -> _Core:
         return self._scalars
-
-    def sequence_length(self) -> Int:
-        """Count stored bases."""
-        return len(self._bases)
 
     def sequence[
         borrow: ImmOrigin
@@ -249,14 +243,13 @@ struct DecodedAlignment(Movable, _DecodedScalars):
     ](mut self, row: SamView[o]) raises:
         """Validate before replacing any field of the previous alignment."""
         row.validate()
-        self._replace[SAM](row._data, row._data, row._layout)
+        row._decode_into(self, row._layout)
 
     def replace[
-        o: ImmOrigin, h: ImmOrigin, r: Bool
-    ](mut self, row: BamView[o, h, r]) raises:
+        o: ImmOrigin, h: ImmOrigin
+    ](mut self, row: BamView[o, h]) raises:
         """Validate before replacing any field of the previous alignment."""
-        var layout = row._checked_layout()
-        self._replace[BAM](row._data, row._references, layout)
+        row._decode_into(self, row._checked_layout())
 
     # Private helpers
     def _replace[
@@ -287,12 +280,11 @@ struct DecodedAlignment(Movable, _DecodedScalars):
 
 
 @fieldwise_init
-struct DecodedAlignmentView[o: ImmOrigin](ImplicitlyCopyable, _DecodedScalars):
+struct DecodedAlignmentView[o: ImmOrigin](ImplicitlyCopyable, _ParsedScalars):
     """Read-only decoded alignment borrowing a batch field pool."""
 
     # Compile-time members
     comptime Name[b: ImmOrigin] = type_of(Span[Self, b]()[0].qname())
-    comptime ReferenceName[b: ImmOrigin] = Self.Name[b]
     comptime Tags[b: ImmOrigin] = type_of(Span[Self, b]()[0].tags())
     comptime Sequence[b: ImmOrigin] = type_of(Span[Self, b]()[0].sequence())
     comptime Quality[b: ImmOrigin] = type_of(Span[Self, b]()[0].quality())

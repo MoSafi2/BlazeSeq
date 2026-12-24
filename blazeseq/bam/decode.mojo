@@ -3,9 +3,16 @@
 from std.os import abort
 
 from blazeseq.CONSTS import simd_width
-from blazeseq.alignment.fields import CigarKind, _CigarStats, _le32
+from blazeseq.alignment.fields import (
+    AlignmentSequence,
+    BAM,
+    CigarKind,
+    _CigarStats,
+    _le32,
+)
 from blazeseq.alignment.record import AlignmentFlags, _Core, _Layout
-from blazeseq.alignment.tags import _TagNames, _hex, _width
+from blazeseq.alignment.tags import AlignmentTags, _TagNames, _hex, _width
+from blazeseq.bam.fields import _BamCigar, _BamQuality
 from blazeseq.io import ByteRange
 from blazeseq.utils import memchr
 
@@ -43,6 +50,28 @@ struct _BamBounds(ImplicitlyCopyable):
     @inline(.always)
     def sequence_length(self) -> Int:
         return Int(self.aux) - Int(self.qual)
+
+    def sequence[
+        o: ImmOrigin
+    ](self, data: Span[Byte, o]) -> AlignmentSequence[o, BAM]:
+        return AlignmentSequence[o, BAM](
+            data[Int(self.seq) : Int(self.qual)], self.sequence_length()
+        )
+
+    def quality[o: ImmOrigin](self, data: Span[Byte, o]) -> _BamQuality[o]:
+        return _BamQuality(data[Int(self.qual) : Int(self.aux)])
+
+    def cigar_view[
+        o: ImmOrigin
+    ](self, data: Span[Byte, o]) raises -> _BamCigar[o]:
+        var cigar = self.logical_cigar[False](data)
+        return _BamCigar(cigar.get(data), self.sequence_length())
+
+    def tags[
+        o: ImmOrigin
+    ](self, data: Span[Byte, o]) raises -> AlignmentTags[o]:
+        _ = self.logical_cigar[True](data)
+        return AlignmentTags(_checked=data[Int(self.aux) :], packed=True)
 
     def name(self, d: Span[Byte, _]) raises -> ByteRange:
         var end = Int(self.cigar) - 1
@@ -151,12 +180,7 @@ def _check_aux(
         i += 3
         if cg and kind != 66:
             raise Error("Expected CG:B,I for BAM CIGAR placeholder")
-        var width = _width(kind)
-        if width:
-            if kind == 65 and i < len(d) and not 33 <= d[i] <= 126:
-                raise Error("Invalid BAM character tag")
-            i += width
-        elif kind == 66:
+        if kind == 66:
             if len(d) - i < 5:
                 raise Error("Truncated BAM array")
             kind = d[i]
@@ -168,7 +192,7 @@ def _check_aux(
                         "Expected nonempty CG:B,I for BAM CIGAR placeholder"
                     )
                 actual = ByteRange(i, i + 4 * count)
-            width = _width(kind)
+            var width = _width(kind)
             if width == 0 or kind == 65 or kind == 100:
                 raise Error("Invalid BAM tag type")
             i += width * count
@@ -181,7 +205,12 @@ def _check_aux(
                 _hex(d[value:i])
             i += 1
         else:
-            raise Error("Invalid BAM tag type")
+            var width = _width(kind)
+            if not width:
+                raise Error("Invalid BAM tag type")
+            if kind == 65 and i < len(d) and not 33 <= d[i] <= 126:
+                raise Error("Invalid BAM character tag")
+            i += width
         if i > len(d):
             raise Error("Truncated BAM tag payload")
     return actual

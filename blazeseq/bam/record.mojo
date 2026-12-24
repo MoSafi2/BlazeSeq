@@ -5,20 +5,66 @@ from blazeseq.alignment.fields import (
     AlignmentSequence,
     BAM,
 )
-from blazeseq.alignment.reader import _ReaderRow
-from blazeseq.alignment.record import _Core, _Layout, _EncodedAlignment
+from blazeseq.alignment.reader import _EncodedRecord, _ReaderRow
+from blazeseq.alignment.record import (
+    Alignment,
+    AlignmentFlags,
+    _Core,
+    _Layout,
+    _position,
+)
 from blazeseq.alignment.tags import AlignmentTags
-from blazeseq.bam.decode import _BamBounds, _check_id
+from blazeseq.bam.decode import _BamBounds, _check_id, _check_position
 from blazeseq.bam.fields import _BamCigar, _BamQuality
 from blazeseq.io import ByteRange
+
+
+trait _BamScalars(Alignment):
+    """BAM coordinates and dictionary IDs are checked on access."""
+
+    def _core(self) -> _Core:
+        ...
+
+    def _ref_range(self, mate: Bool) -> ByteRange:
+        ...
+
+    def _id(self, mate: Bool) raises -> Int:
+        var core = self._core()
+        var id = core.mate_id if mate else core.ref_id
+        _check_id(id, self._ref_range(mate))
+        return id
+
+    def flags(self) -> AlignmentFlags:
+        return self._core().flags
+
+    def mapping_quality(self) -> Optional[Byte]:
+        return self._core().mapping_quality()
+
+    def template_length(self) -> Int:
+        return Int(self._core().tlen)
+
+    def reference_id(self) raises -> Optional[Int]:
+        return _position(self._id(False))
+
+    def mate_reference_id(self) raises -> Optional[Int]:
+        return _position(self._id(True))
+
+    def start(self) raises -> Optional[Int]:
+        var pos = Int(self._core().pos)
+        _check_position(pos)
+        return _position(pos)
+
+    def mate_start(self) raises -> Optional[Int]:
+        var pos = Int(self._core().mate_pos)
+        _check_position(pos)
+        return _position(pos)
 
 
 @fieldwise_init
 struct BamView[
     o: ImmOrigin,
     h: ImmOrigin = o,
-    retained: Bool = False,
-](ImplicitlyCopyable, _EncodedAlignment, _ReaderRow):
+](_BamScalars, _ReaderRow):
     """Immutable borrowed alignment. Retain it with to_record() before advancing.
 
     Indexing checks the selected score or operation. Ordinary iteration
@@ -27,22 +73,20 @@ struct BamView[
     """
 
     comptime Record = BamRecord
-    comptime encoding = BAM
     comptime Name[borrow: ImmOrigin] = StringSpan[origin=Self.o]
     """Query name borrowed from record bytes."""
     comptime ReferenceName[borrow: ImmOrigin] = StringSpan[origin=Self.h]
     """Reference names borrowed from the dictionary."""
     comptime Tags[borrow: ImmOrigin] = AlignmentTags[Self.o]
     """Encoded auxiliary fields."""
-    comptime Sequence[borrow: ImmOrigin] = AlignmentSequence[
-        Self.o, Self.encoding
-    ]
+    comptime Sequence[borrow: ImmOrigin] = AlignmentSequence[Self.o, BAM]
     """Borrowed sequence type."""
     comptime Quality[borrow: ImmOrigin] = _BamQuality[Self.o]
     comptime Cigar[borrow: ImmOrigin] = _BamCigar[Self.o]
     var _data: Span[Byte, Self.o]
     var _layout: _BamBounds
-    var _names: ByteRange if Self.retained else Span[ByteRange, Self.h]
+    var _reference: ByteRange
+    var _mate: ByteRange
     var _references: Span[Byte, Self.h]
 
     # Trait implementations
@@ -53,11 +97,27 @@ struct BamView[
         self.write_to(writer)
 
     # Lifecycle methods
+    @inline(.always)
+    def __init__(
+        out self,
+        data: Span[Byte, Self.o],
+        bounds: _BamBounds,
+        locations: Span[ByteRange, Self.h],
+        names: Span[Byte, Self.h],
+    ):
+        self._data = data
+        self._layout = bounds
+        self._references = names
+        # Invalid IDs keep an empty range until a checked access.
+        var core = bounds.core(data)
+        self._reference = _lookup(locations, core.ref_id)
+        self._mate = _lookup(locations, core.mate_id)
+
     @implicit
     def __init__[
         src: ImmOrigin
     ](
-        out self: BamView[BamRecord._DataOrigin[src], retained=True],
+        out self: BamView[BamRecord._DataOrigin[src]],
         ref[src] record: BamRecord,
     ):
         self = record.view()
@@ -67,15 +127,8 @@ struct BamView[
     def _core(self) -> _Core:
         return self._layout.core(self._data)
 
-    def _id(self, mate: Bool) raises -> Int:
-        var core = self._core()
-        var id = core.mate_id if mate else core.ref_id
-        comptime if Self.retained:
-            _check_id(id, self._ref_slice(mate))
-        else:
-            if id < -1 or id >= len(self._names):
-                raise Error("Invalid BAM reference ID")
-        return id
+    def _ref_range(self, mate: Bool) -> ByteRange:
+        return self._mate if mate else self._reference
 
     def qname[
         borrow: ImmOrigin
@@ -87,36 +140,27 @@ struct BamView[
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
         """Borrow the reference name, empty when absent."""
-        return self._reference_name(False)
+        _ = self.reference_id()
+        return self._reference.text(self._references)
 
     def mate_reference_name[
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
         """Borrow the mate reference name, resolving SAM equals notation."""
-        return self._reference_name(True)
+        _ = self.mate_reference_id()
+        return self._mate.text(self._references)
 
-    def sequence_length(self) -> Int:
-        return self._layout.sequence_length()
-
-    def sequence[
-        borrow: ImmOrigin
-    ](ref[borrow] self) -> AlignmentSequence[Self.o, Self.encoding]:
+    def sequence[borrow: ImmOrigin](ref[borrow] self) -> Self.Sequence[borrow]:
         """Borrow bases in stored orientation, indexed as ASCII bytes."""
-        var b = self._layout
-        return AlignmentSequence[Self.o, Self.encoding](
-            self._data[Int(b.seq) : Int(b.qual)], b.sequence_length()
-        )
+        return self._layout.sequence(self._data)
 
     def quality[borrow: ImmOrigin](ref[borrow] self) -> Self.Quality[borrow]:
         """Borrow scores. BAM checks individual scores on indexing and all on iteration."""
-        var b = self._layout
-        return _BamQuality(self._data[Int(b.qual) : Int(b.aux)])
+        return self._layout.quality(self._data)
 
     def cigar[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Cigar[borrow]:
         """Resolve CG if necessary. BAM operations are checked on use."""
-        var b = self._layout
-        var cigar = b.logical_cigar[False](self._data)
-        return _BamCigar(cigar.get(self._data), b.sequence_length())
+        return self._layout.cigar_view(self._data)
 
     def tags[
         borrow: ImmOrigin
@@ -125,14 +169,12 @@ struct BamView[
 
         Retain the returned collection for repeated lookups on a deferred row.
         """
-        _ = self._layout.logical_cigar[True](self._data)
-        return AlignmentTags(_checked=self.raw_tags(), packed=True)
+        return self._layout.tags(self._data)
 
-    def _store[T: Movable](self, mut record: T):
-        comptime assert T == BamRecord
-        rebind[BamRecord](record).replace(self)
+    def _store(self, mut record: Self.Record):
+        record.replace(self)
 
-    def _store_checked(self, mut record: DecodedAlignment, layout: _Layout):
+    def _decode_into(self, mut record: DecodedAlignment, layout: _Layout):
         record._replace[BAM](self._data, self._references, layout)
 
     def to_record(self) -> BamRecord:
@@ -149,56 +191,35 @@ struct BamView[
         return self._data[Int(self._layout.aux) :]
 
     # Private helpers
-    def _reference_name(self, mate: Bool) raises -> StringSpan[origin=Self.h]:
-        var name = self._ref_slice(mate)
-        var core = self._core()
-        _check_id(core.mate_id if mate else core.ref_id, name)
-        return name.text(self._references)
-
-    @inline(.always)
-    def _ref_slice(self, mate: Bool) -> ByteRange:
-        var core = self._core()
-        comptime if Self.retained:
-            if mate and core.ref_id != core.mate_id:
-                return ByteRange(self._names.end, len(self._references))
-            return self._names
-        else:
-            var id = core.mate_id if mate else core.ref_id
-            if id < 0 or id >= len(self._names):
-                return ByteRange(0, 0)
-            return self._names[id]
-
     @inline(.always)
     def _checked_layout(self) raises -> _Layout:
         return self._layout.checked(
             self._data,
             self._core(),
-            self._ref_slice(False),
-            self._ref_slice(True),
+            self._reference,
+            self._mate,
         )
 
 
-struct BamRecord(Defaultable, Movable, _EncodedAlignment):
+struct BamRecord(_BamScalars, _EncodedRecord):
     """Own the BAM body and its reference names in one reusable allocation."""
 
-    comptime encoding = BAM
-    comptime _DataOrigin[borrow: ImmOrigin] = type_of(
-        Span(Span[Self, borrow]()[0]._data)
-    ).origin
-    comptime _View[borrow: ImmOrigin] = BamView[
-        Self._DataOrigin[borrow], retained=True
+    comptime _DataOrigin[borrow: ImmOrigin] = origin_of(
+        Span[Self, borrow]()[0]._data[0]
+    )
+    comptime Name[borrow: ImmOrigin] = StringSpan[
+        origin=Self._DataOrigin[borrow]
     ]
-    comptime Name[borrow: ImmOrigin] = Self._View[borrow].Name[borrow]
     """Query name borrowed from record bytes."""
-    comptime ReferenceName[borrow: ImmOrigin] = Self.Name[borrow]
-    """Reference names borrowed from this record."""
-    comptime Tags[borrow: ImmOrigin] = Self._View[borrow].Tags[borrow]
+    comptime Tags[borrow: ImmOrigin] = AlignmentTags[Self._DataOrigin[borrow]]
     """Encoded auxiliary fields."""
-    comptime Sequence[borrow: ImmOrigin] = Self._View[borrow].Sequence[borrow]
+    comptime Sequence[borrow: ImmOrigin] = AlignmentSequence[
+        Self._DataOrigin[borrow], BAM
+    ]
     """Borrowed sequence type."""
-    comptime Quality[borrow: ImmOrigin] = Self._View[borrow].Quality[borrow]
+    comptime Quality[borrow: ImmOrigin] = _BamQuality[Self._DataOrigin[borrow]]
     """Borrowed quality type."""
-    comptime Cigar[borrow: ImmOrigin] = Self._View[borrow].Cigar[borrow]
+    comptime Cigar[borrow: ImmOrigin] = _BamCigar[Self._DataOrigin[borrow]]
     """Borrowed CIGAR type."""
 
     # Fields
@@ -219,9 +240,7 @@ struct BamRecord(Defaultable, Movable, _EncodedAlignment):
         """Create an unmapped record with missing fields."""
         self._data, self._layout, self._reference = _empty_bam()
 
-    def __init__[
-        o: ImmOrigin, h: ImmOrigin, r: Bool
-    ](out self, row: BamView[o, h, r]):
+    def __init__[o: ImmOrigin, h: ImmOrigin](out self, row: BamView[o, h]):
         self._data = List[Byte]()
         self._layout = row._layout
         self._reference = _copy_bam(self._data, row)
@@ -230,79 +249,99 @@ struct BamRecord(Defaultable, Movable, _EncodedAlignment):
     def _core(self) -> _Core:
         return self._layout.core(Span(self._data))
 
-    def _id(self, mate: Bool) raises -> Int:
-        return self.view()._id(mate)
-
-    def sequence_length(self) -> Int:
-        return self._layout.sequence_length()
+    def _ref_range(self, mate: Bool) -> ByteRange:
+        var core = self._core()
+        if mate and core.ref_id != core.mate_id:
+            return ByteRange(self._reference.end, len(self._data))
+        return self._reference
 
     def qname[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Name[borrow]:
         """Borrow the query name, empty for an unavailable name."""
-        return self.view().qname()
+        var data = self._body()
+        return self._layout.name(data).text(data)
 
     def reference_name[
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
         """Borrow the reference name, empty when absent."""
-        return self.view().reference_name()
+        _ = self.reference_id()
+        return self._reference.text(Span(self._data))
 
     def mate_reference_name[
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
         """Borrow the mate reference name, resolving SAM equals notation."""
-        return self.view().mate_reference_name()
+        _ = self.mate_reference_id()
+        return self._ref_range(True).text(Span(self._data))
 
     def sequence[borrow: ImmOrigin](ref[borrow] self) -> Self.Sequence[borrow]:
         """Borrow bases in stored orientation, indexed as ASCII bytes."""
-        return self.view().sequence()
+        return self._layout.sequence(self._body())
 
     def quality[borrow: ImmOrigin](ref[borrow] self) -> Self.Quality[borrow]:
         """Borrow numeric Phred scores, empty when missing."""
-        return self.view().quality()
+        return self._layout.quality(self._body())
 
     def cigar[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Cigar[borrow]:
         """Borrow the logical CIGAR for typed iteration and formatting."""
-        return self.view().cigar()
+        return self._layout.cigar_view(self._body())
 
     def tags[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Tags[borrow]:
         """Borrow checked tags. Reuse this collection for multiple lookups."""
-        return self.view().tags()
+        return self._layout.tags(self._body())
 
     # Public methods
-    def replace[
-        o: ImmOrigin, h: ImmOrigin, r: Bool
-    ](mut self, row: BamView[o, h, r]):
+    def replace[o: ImmOrigin, h: ImmOrigin](mut self, row: BamView[o, h]):
         """Replace the record while reusing its allocation."""
         self._data.clear()
         self._layout = row._layout
         self._reference = _copy_bam(self._data, row)
 
-    def view[borrow: ImmOrigin](ref[borrow] self) -> Self._View[borrow]:
+    def view[
+        borrow: ImmOrigin
+    ](ref[borrow] self) -> BamView[Self._DataOrigin[borrow]]:
         """Borrow this record until it is replaced."""
-        var data = Span(self._data)
-        return Self._View[borrow](
-            data[: self._reference.start], self._layout, self._reference, data
+        return BamView[Self._DataOrigin[borrow]](
+            self._body(),
+            self._layout,
+            self._reference,
+            self._ref_range(True),
+            Span(self._data),
         )
 
     def validate(self) raises:
         """Finish any deferred checks on the retained encoded bytes."""
-        self.view().validate()
+        _ = self._layout.checked(
+            self._body(), self._core(), self._reference, self._ref_range(True)
+        )
 
-    def raw_tags(self) -> Span[Byte, type_of(Span(self._data)).origin]:
+    def raw_tags(self) -> Span[Byte, origin_of(self._data[0])]:
         """Native auxiliary bytes. This intentionally skips deferred checks."""
-        return self.view().raw_tags()
+        return self._body()[Int(self._layout.aux) :]
+
+    def _body(self) -> Span[Byte, origin_of(self._data[0])]:
+        # Retained names follow the auxiliary fields in the same allocation.
+        return Span(self._data)[: self._reference.start]
 
 
+@inline(.always)
+def _lookup(locations: Span[ByteRange, _], id: Int) -> ByteRange:
+    if id < 0 or id >= len(locations):
+        return ByteRange(0, 0)
+    return locations[id]
+
+
+@inline(.always)
 def _copy_bam[
-    o: ImmOrigin, h: ImmOrigin, r: Bool
-](mut dst: List[Byte], row: BamView[o, h, r]) -> ByteRange:
+    o: ImmOrigin, h: ImmOrigin
+](mut dst: List[Byte], row: BamView[o, h]) -> ByteRange:
     """Append the body followed by RNAME and a distinct RNEXT."""
     var names = row._references
-    var reference = row._ref_slice(False).get(names)
+    var reference = row._reference.get(names)
     var core = row._core()
     var mate = names[:0]
     if core.ref_id != core.mate_id:
-        mate = row._ref_slice(True).get(names)
+        mate = row._mate.get(names)
     var end = len(row._data)
     var split = end + len(reference)
     dst.reserve(split + len(mate))

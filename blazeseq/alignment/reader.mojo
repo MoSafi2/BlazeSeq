@@ -6,7 +6,7 @@ from blazeseq.io import VirtualOffset
 from .decoded import DecodedAlignment
 from .header import AlignmentHeader
 from .pileup import Pileup
-from .record import Alignment, _EncodedAlignment, _Layout
+from .record import Alignment, _Core, _Layout
 
 # Only decoded reads need scratch space for the validated field boundaries.
 # Passing an unused layout on ordinary reads adds work to every query hit.
@@ -15,12 +15,22 @@ comptime _Checked[decoded: Bool] = Optional[_Layout] if decoded else type_of(
 )
 
 
+trait _EncodedRecord(Alignment, Defaultable, Deinitable, Movable):
+    """Reusable encoded storage returned by an alignment reader."""
+
+    def _core(self) -> _Core:
+        ...
+
+    def validate(self) raises:
+        ...
+
+
 trait _AlignmentReader(Deinitable, Movable):
     """Common checked and convenience APIs for readers and indexed queries."""
 
     # Compile-time members
     comptime encoding: Int
-    comptime Record: _EncodedAlignment & Movable & Defaultable & Deinitable
+    comptime Record: _EncodedRecord
     """Format-specific owner accepted by read_into()."""
     comptime _Row[borrow: MutOrigin]: _ReaderRow
 
@@ -69,14 +79,14 @@ trait _AlignmentReader(Deinitable, Movable):
         var checked = Optional[_Layout]()
         guard case .some(row) = self._next_view[True](checked) else:
             return False
-        row._store_checked(record, checked.value())
+        row._decode_into(record, checked.value())
         return True
 
     def read_into(mut self, mut record: Self.Record) raises ParseError -> Bool:
         """Preserve the previous record on EOF or error."""
         guard case .some(row) = self.next_view() else:
             return False
-        row._store(record)
+        _store_row(row, record)
         return True
 
     def views[borrow: MutOrigin](ref[borrow] self) -> _Views[Self, borrow]:
@@ -116,17 +126,22 @@ trait _AlignmentReader(Deinitable, Movable):
 
 
 trait _ReaderRow(Alignment, Deinitable, ImplicitlyCopyable):
-    comptime Record: _EncodedAlignment & Movable & Defaultable & Deinitable
+    comptime Record: _EncodedRecord
 
     def to_record(self) -> Self.Record:
         ...
 
-    # Bind the owner in each concrete view so it cannot inherit the row borrow.
-    def _store[T: Movable](self, mut record: T):
+    def _store(self, mut record: Self.Record):
         ...
 
-    def _store_checked(self, mut record: DecodedAlignment, layout: _Layout):
+    def _decode_into(self, mut record: DecodedAlignment, layout: _Layout):
         ...
+
+
+def _store_row[R: _ReaderRow, T: _EncodedRecord](row: R, mut dst: T):
+    # The reader's owner is independent of the lifetime of the borrowed row.
+    comptime assert R.Record == T
+    row._store(rebind[R.Record](dst))
 
 
 trait _IndexSource(_AlignmentReader):

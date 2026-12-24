@@ -462,7 +462,14 @@ struct AlignmentTags[o: ImmOrigin](Iterator, TagCollection):
     def __init__(out self, data: Span[Byte, Self.o], packed: Bool) raises:
         """Check standalone BAM (packed) or SAM auxiliary bytes before iteration.
         """
-        _validate_tags(data, packed)
+        from blazeseq.bam.decode import _check_aux
+        from blazeseq.sam.scan import _check_tags
+
+        if len(data):
+            if packed:
+                _ = _check_aux(data, 0, ByteRange(0, 0), False)
+            else:
+                _check_tags[True](data)
         self = Self(_checked=data, packed=packed)
 
     def __init__(out self, *, _checked: Span[Byte, Self.o], packed: Bool):
@@ -639,13 +646,3 @@ def _subtype[d: DType]() -> Byte:
     else:
         comptime assert d == DType.float32, "Unsupported alignment array dtype"
         return 102
-
-
-def _validate_tags(data: Span[Byte, _], packed: Bool) raises:
-    from blazeseq.bam.decode import _check_aux
-    from blazeseq.sam.scan import _check_tags
-
-    if packed:
-        _ = _check_aux(data, 0, ByteRange(0, 0), False)
-    else:
-        _check_tags[True](data)

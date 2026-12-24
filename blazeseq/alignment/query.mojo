@@ -20,7 +20,9 @@ trait _PlanStorage(Deinitable, Movable):
 
     def _matches[
         A: Alignment
-    ](self, ref row: A, mut window: Int) raises -> Bool:
+    ](
+        self, ref row: A, mut window: Int, span: Optional[Int] = None
+    ) raises -> Bool:
         ...
 
 
@@ -46,14 +48,16 @@ struct AlignmentQueryPlan(_PlanStorage):
     def _chunk(self, i: Int, first: UInt64) -> Optional[_PlannedChunk]:
         return self._view()._chunk(i, first)
 
+    @inline(.always)
     def _matches[
         A: Alignment
-    ](self, ref row: A, mut window: Int) raises -> Bool:
-        return self._view()._matches(row, window)
+    ](
+        self, ref row: A, mut window: Int, span: Optional[Int] = None
+    ) raises -> Bool:
+        return self._view()._matches(row, window, span)
 
     def interval_count(self) -> Int:
-        """Return the number of disjoint genomic intervals after normalization.
-        """
+        """Return the number of disjoint genomic intervals after normalization."""
         return len(self._windows)
 
     def chunk_count(self) -> Int:
@@ -70,8 +74,7 @@ struct AlignmentQueryPlan(_PlanStorage):
 
 @fieldwise_init
 struct _ResolvedRegion(_Range):
-    """Signed coordinates match alignment offsets after index range validation.
-    """
+    """Signed coordinates match alignment offsets after index range validation."""
 
     var id: Int
     var start: Int
@@ -141,9 +144,12 @@ struct _PlanView[w: ImmOrigin, c: ImmOrigin](_PlanStorage):
             chunk.start = max(first, chunk.start)
         return chunk
 
+    @inline(.always)
     def _matches[
         A: Alignment
-    ](self, ref row: A, mut window: Int) raises -> Bool:
+    ](
+        self, ref row: A, mut window: Int, span: Optional[Int] = None
+    ) raises -> Bool:
         match self._mode:
             case .unplaced:
                 return not row.reference_id()
@@ -169,7 +175,7 @@ struct _PlanView[w: ImmOrigin, c: ImmOrigin](_PlanStorage):
         while window < len(self._windows):
             var w = self._windows[window]
             if not w.precedes(id, pos):
-                return w.id == id and row.overlap_end().or_else(-1) > w.start
+                return w.id == id and pos + row._overlap_span(span) > w.start
             window += 1
         return False
 

@@ -106,12 +106,25 @@ def test_format_specific_record_reuse() raises:
     assert_equal(String(binary.qname()), "placed")
 
 
+def test_bam_view_round_trip() raises:
+    var bam = BamReader(ROOT + "reads.bam")
+    var record = bam.next_view().value().to_record()
+    var saved = record.view().to_record()
+    assert_true(bam.read_into(record))
+    assert_equal(String(record.reference_name()), "")
+    assert_equal(String(saved.reference_name()), "chr1")
+    assert_equal(String(saved.mate_reference_name()), "chr2")
+    assert_equal(String(saved.view().mate_reference_name()), "chr2")
+    assert_equal(String(saved.tag("ZZ").value().as_string()), "a b")
+    saved.validate()
+
+
 def test_bam_inline_storage() raises:
     # Sizes of the descriptors alone. The payload is borrowed or on the heap.
     comptime View = BamView[ImmStaticOrigin]
     assert_equal(size_of[_BamBounds](), 16)
     comptime if size_of[Int]() == 8:
-        assert_equal(size_of[View](), 64)
+        assert_equal(size_of[View](), 80)
         assert_equal(size_of[BamRecord](), 56)
         assert_equal(size_of[View.Quality[ImmStaticOrigin].Checked](), 16)
         assert_equal(size_of[View.Cigar[ImmStaticOrigin].Checked](), 40)
@@ -162,14 +175,13 @@ def test_checked_field_encodings() raises:
 def test_empty_owner() raises:
     var record = BamRecord()
     record.validate()
-    assert_true(record.is_bam())
     assert_true(record.flags().is_unmapped())
     assert_equal(len(record.quality()), 0)
     assert_equal(len(record.cigar()), 0)
     assert_equal(String(record.qname()), "")
     assert_equal(String(record.reference_name()), "")
     assert_equal(len(record.raw_tags()), 0)
-    var copy = record.view().to_record()
+    var copy: BamRecord = record.view().to_record()
     copy.validate()
 
 

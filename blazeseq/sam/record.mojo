@@ -8,27 +8,22 @@ from blazeseq.alignment.fields import (
     SAM,
     _CigarStats,
 )
-from blazeseq.alignment.reader import _ReaderRow
-from blazeseq.alignment.record import _Core, _Layout, _EncodedAlignment
-from blazeseq.alignment.tags import AlignmentTags, _validate_tags
+from blazeseq.alignment.reader import _EncodedRecord, _ReaderRow
+from blazeseq.alignment.record import _ParsedScalars, _Core, _Layout
+from blazeseq.alignment.tags import AlignmentTags
 from blazeseq.io import ByteRange
 
 
 @fieldwise_init
-struct SamView[o: ImmOrigin](ImplicitlyCopyable, _EncodedAlignment, _ReaderRow):
+struct SamView[o: ImmOrigin](_ParsedScalars, _ReaderRow):
     """Borrow a parsed SAM line. Retain it with to_record() before advancing."""
 
     comptime Record = SamRecord
-    comptime encoding = SAM
     comptime Name[borrow: ImmOrigin] = StringSpan[origin=Self.o]
     """Query name borrowed from record bytes."""
-    comptime ReferenceName[borrow: ImmOrigin] = StringSpan[origin=Self.o]
-    """Reference names borrowed from the SAM line."""
     comptime Tags[borrow: ImmOrigin] = AlignmentTags[Self.o]
     """Encoded auxiliary fields."""
-    comptime Sequence[borrow: ImmOrigin] = AlignmentSequence[
-        Self.o, Self.encoding
-    ]
+    comptime Sequence[borrow: ImmOrigin] = AlignmentSequence[Self.o, SAM]
     """Borrowed sequence type."""
     comptime Quality[b: ImmOrigin] = AlignmentQuality[Self.o, True]
     comptime Cigar[b: ImmOrigin] = AlignmentCigar[Self.o, False]
@@ -57,10 +52,6 @@ struct SamView[o: ImmOrigin](ImplicitlyCopyable, _EncodedAlignment, _ReaderRow):
     def _core(self) -> _Core:
         return self._layout.core
 
-    def _id(self, mate: Bool) raises -> Int:
-        var core = self._core()
-        return core.mate_id if mate else core.ref_id
-
     def qname[
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> StringSpan[origin=Self.o]:
@@ -79,22 +70,17 @@ struct SamView[o: ImmOrigin](ImplicitlyCopyable, _EncodedAlignment, _ReaderRow):
         """Borrow the mate reference name, resolving SAM equals notation."""
         return self._layout.mate.text(self._data)
 
-    def sequence_length(self) -> Int:
-        return self._layout.sequence_length[Self.encoding]()
-
-    def sequence[
-        borrow: ImmOrigin
-    ](ref[borrow] self) -> AlignmentSequence[Self.o, Self.encoding]:
+    def sequence[borrow: ImmOrigin](ref[borrow] self) -> Self.Sequence[borrow]:
         """Borrow bases in stored orientation, indexed as ASCII bytes."""
-        return self._layout.sequence_view[Self.encoding](self._data)
+        return self._layout.sequence_view[SAM](self._data)
 
     def quality[borrow: ImmOrigin](ref[borrow] self) -> Self.Quality[borrow]:
         """Borrow Phred scores from the SAM quality field."""
-        return self._layout.quality_view[Self.encoding](self._data)
+        return self._layout.quality_view[SAM](self._data)
 
     def cigar[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Cigar[borrow]:
         """Borrow the validated SAM CIGAR."""
-        return self._layout.cigar_view[Self.encoding](self._data)
+        return self._layout.cigar_view[SAM](self._data)
 
     def tags[
         borrow: ImmOrigin
@@ -103,14 +89,12 @@ struct SamView[o: ImmOrigin](ImplicitlyCopyable, _EncodedAlignment, _ReaderRow):
 
         Retain the returned collection for repeated lookups on a deferred row.
         """
-        self.validate()
-        return AlignmentTags(_checked=self.raw_tags(), packed=False)
+        return AlignmentTags(self.raw_tags(), packed=False)
 
-    def _store[T: Movable](self, mut record: T):
-        comptime assert T == SamRecord
-        rebind[SamRecord](record).replace(self)
+    def _store(self, mut record: Self.Record):
+        record.replace(self)
 
-    def _store_checked(self, mut record: DecodedAlignment, layout: _Layout):
+    def _decode_into(self, mut record: DecodedAlignment, layout: _Layout):
         record._replace[SAM](self._data, self._data, layout)
 
     def to_record(self) -> SamRecord:
@@ -120,33 +104,36 @@ struct SamView[o: ImmOrigin](ImplicitlyCopyable, _EncodedAlignment, _ReaderRow):
     # Public methods
     def validate(self) raises:
         """Finish all deferred checks without copying or decoding the row."""
-        if len(self.raw_tags()):
-            _validate_tags(self.raw_tags(), False)
+        _ = self.tags()
 
     def raw_tags(self) -> Span[Byte, Self.o]:
         """Native auxiliary bytes. This intentionally skips deferred checks."""
         return self._data[self._layout.tags_start :]
 
 
-struct SamRecord(Defaultable, Movable, _EncodedAlignment):
+struct SamRecord(_EncodedRecord, _ParsedScalars):
     """Own the SAM line, parsed numbers and ranges into the line."""
 
-    comptime encoding = SAM
-    comptime _DataOrigin[borrow: ImmOrigin] = type_of(
-        Span(Span[Self, borrow]()[0]._data)
-    ).origin
-    comptime _View[borrow: ImmOrigin] = SamView[Self._DataOrigin[borrow]]
-    comptime Name[borrow: ImmOrigin] = Self._View[borrow].Name[borrow]
+    comptime _DataOrigin[borrow: ImmOrigin] = origin_of(
+        Span[Self, borrow]()[0]._data[0]
+    )
+    comptime Name[borrow: ImmOrigin] = StringSpan[
+        origin=Self._DataOrigin[borrow]
+    ]
     """Query name borrowed from record bytes."""
-    comptime ReferenceName[borrow: ImmOrigin] = Self.Name[borrow]
-    """Reference names borrowed from this record."""
-    comptime Tags[borrow: ImmOrigin] = Self._View[borrow].Tags[borrow]
+    comptime Tags[borrow: ImmOrigin] = AlignmentTags[Self._DataOrigin[borrow]]
     """Encoded auxiliary fields."""
-    comptime Sequence[borrow: ImmOrigin] = Self._View[borrow].Sequence[borrow]
+    comptime Sequence[borrow: ImmOrigin] = AlignmentSequence[
+        Self._DataOrigin[borrow], SAM
+    ]
     """Borrowed sequence type."""
-    comptime Quality[borrow: ImmOrigin] = Self._View[borrow].Quality[borrow]
+    comptime Quality[borrow: ImmOrigin] = AlignmentQuality[
+        Self._DataOrigin[borrow], True
+    ]
     """Borrowed quality type."""
-    comptime Cigar[borrow: ImmOrigin] = Self._View[borrow].Cigar[borrow]
+    comptime Cigar[borrow: ImmOrigin] = AlignmentCigar[
+        Self._DataOrigin[borrow], False
+    ]
     """Borrowed CIGAR type."""
 
     # Fields
@@ -175,43 +162,37 @@ struct SamRecord(Defaultable, Movable, _EncodedAlignment):
     def _core(self) -> _Core:
         return self._layout.core
 
-    def _id(self, mate: Bool) raises -> Int:
-        return self.view()._id(mate)
-
-    def sequence_length(self) -> Int:
-        return self._layout.sequence_length[SAM]()
-
     def qname[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Name[borrow]:
         """Borrow the query name, empty for an unavailable name."""
-        return self.view().qname()
+        return self._layout.name.text(Span(self._data))
 
     def reference_name[
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
         """Borrow the reference name, empty when absent."""
-        return self.view().reference_name()
+        return self._layout.reference.text(Span(self._data))
 
     def mate_reference_name[
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
         """Borrow the mate reference name, resolving SAM equals notation."""
-        return self.view().mate_reference_name()
+        return self._layout.mate.text(Span(self._data))
 
     def sequence[borrow: ImmOrigin](ref[borrow] self) -> Self.Sequence[borrow]:
         """Borrow bases in stored orientation, indexed as ASCII bytes."""
-        return self.view().sequence()
+        return self._layout.sequence_view[SAM](Span(self._data))
 
     def quality[borrow: ImmOrigin](ref[borrow] self) -> Self.Quality[borrow]:
         """Borrow numeric Phred scores, empty when missing."""
-        return self.view().quality()
+        return self._layout.quality_view[SAM](Span(self._data))
 
     def cigar[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Cigar[borrow]:
         """Borrow the logical CIGAR for typed iteration and formatting."""
-        return self.view().cigar()
+        return self._layout.cigar_view[SAM](Span(self._data))
 
     def tags[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Tags[borrow]:
         """Borrow checked tags. Reuse this collection for multiple lookups."""
-        return self.view().tags()
+        return AlignmentTags(self.raw_tags(), packed=False)
 
     # Public methods
     def replace[o: ImmOrigin](mut self, row: SamView[o]):
@@ -220,18 +201,20 @@ struct SamRecord(Defaultable, Movable, _EncodedAlignment):
         self._layout = row._layout
         self._data.extend(row._data)
 
-    def view[borrow: ImmOrigin](ref[borrow] self) -> Self._View[borrow]:
+    def view[
+        borrow: ImmOrigin
+    ](ref[borrow] self) -> SamView[Self._DataOrigin[borrow]]:
         """Borrow this record until it is replaced."""
         var data = Span(self._data)
-        return Self._View[borrow](data, self._layout)
+        return SamView(data, self._layout)
 
     def validate(self) raises:
         """Finish any deferred checks on the retained encoded bytes."""
-        self.view().validate()
+        _ = self.tags()
 
-    def raw_tags(self) -> Span[Byte, type_of(Span(self._data)).origin]:
+    def raw_tags(self) -> Span[Byte, origin_of(self._data[0])]:
         """Native auxiliary bytes. This intentionally skips deferred checks."""
-        return self.view().raw_tags()
+        return Span(self._data)[self._layout.tags_start :]
 
 
 def _empty_sam() -> _Layout:
