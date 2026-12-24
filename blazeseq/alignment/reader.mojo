@@ -91,19 +91,15 @@ trait _AlignmentReader(Deinitable, Movable):
             return record^
         return None
 
-    def records[
-        src: MutOrigin
-    ](ref[src] self) -> _OwnedRecords[Self, src, False]:
-        """Yield independent encoded alignments. Report a parse error and stop.
-        """
-        return _OwnedRecords[Self, src, False](Pointer(to=self))
+    def records[src: MutOrigin](ref[src] self) -> _Records[Self, src]:
+        """Yield independent encoded records. Report a parse error and stop."""
+        return _Records(Pointer(to=self))
 
     def decoded_records[
         src: MutOrigin
-    ](ref[src] self) -> _OwnedRecords[Self, src, True]:
-        """Yield independent decoded alignments. Report a parse error and stop.
-        """
-        return _OwnedRecords[Self, src, True](Pointer(to=self))
+    ](ref[src] self) -> _Records[Self, src, decoded=True]:
+        """Yield independent decoded records. Report a parse error and stop."""
+        return _Records[Self, src, decoded=True](Pointer(to=self))
 
     # Private helpers
     def _pileup_target(self, tid: Int, pos: Int, mut window: Int) -> Int:
@@ -135,7 +131,7 @@ trait _IndexSource(_AlignmentReader):
 
 
 @fieldwise_init
-struct _OwnedRecords[R: _AlignmentReader, o: MutOrigin, decoded: Bool](
+struct _Records[R: _AlignmentReader, o: MutOrigin, decoded: Bool = False](
     IterableOwned, Iterator
 ):
     comptime Element = DecodedAlignment if Self.decoded else AlignmentRecord[
