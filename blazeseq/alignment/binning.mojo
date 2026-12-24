@@ -1,17 +1,8 @@
 """Internal BGZF binning independent of alignment record encoding."""
 
 from blazeseq.io import VirtualOffset
-from .query import _Chunk, _PlannedChunk, _Ordered
 
-
-@fieldwise_init
-struct _Bin(_Ordered):
-    var number: Int
-    var first: Int
-    var limit: Int
-
-    def before(self, other: Self) -> Bool:
-        return self.number <= other.number
+from .query import _Chunk, _Ordered, _PlannedChunk
 
 
 @fieldwise_init
@@ -29,24 +20,22 @@ struct IndexMetadata(ImplicitlyCopyable):
 
 
 @fieldwise_init
+struct _Bin(_Ordered):
+    var number: Int
+    var first: Int
+    var limit: Int
+
+    def before(self, other: Self) -> Bool:
+        return self.number <= other.number
+
+
+@fieldwise_init
 struct _Reference(Movable):
     var bins: List[_Bin]
     var chunks: List[_Chunk]
     # BAI uses linear windows. CSI uses one loffset per sorted bin.
     var offsets: List[UInt64]
     var metadata: Optional[IndexMetadata]
-
-    def _find(self, number: Int) -> Int:
-        """First populated bin at or after number, or len(bins)."""
-        var lo = 0
-        var hi = len(self.bins)
-        while lo < hi:
-            var mid = (lo + hi) // 2
-            if self.bins[mid].number < number:
-                lo = mid + 1
-            else:
-                hi = mid
-        return lo
 
     def csi_lower(self, leaf: Int) -> UInt64:
         # In-memory CSI indexes have no sidecar offsets.
@@ -95,3 +84,15 @@ struct _Reference(Movable):
                 if start < end:
                     chunks.append(_PlannedChunk(start, end, bounds.last_window))
             i += 1
+
+    def _find(self, number: Int) -> Int:
+        """First populated bin at or after number, or len(bins)."""
+        var lo = 0
+        var hi = len(self.bins)
+        while lo < hi:
+            var mid = (lo + hi) // 2
+            if self.bins[mid].number < number:
+                lo = mid + 1
+            else:
+                hi = mid
+        return lo

@@ -49,22 +49,12 @@ struct _Run(ImplicitlyCopyable):
 struct _Blocks[I: CigarIterator](IterableOwned, Iterator):
     comptime Element = AlignedBlock
     comptime IteratorOwnedType = Self
+
     var ops: Self.I
     var current: _Run
 
     def __iter__(var self) -> Self:
         return self^
-
-    def advance(mut self) raises StopIteration:
-        if self.current.reference < 0:
-            raise StopIteration()
-        while True:
-            var op = self.ops.__next__()
-            if op.length and (
-                op.kind.consumes_reference() or op.kind.consumes_query()
-            ):
-                self.current.advance(op)
-                return
 
     def __next__(mut self) raises StopIteration -> AlignedBlock:
         while True:
@@ -77,6 +67,17 @@ struct _Blocks[I: CigarIterator](IterableOwned, Iterator):
                 return AlignedBlock(
                     run.query, run.reference, run.op.length, run.op.kind
                 )
+
+    def advance(mut self) raises StopIteration:
+        if self.current.reference < 0:
+            raise StopIteration()
+        while True:
+            var op = self.ops.__next__()
+            if op.length and (
+                op.kind.consumes_reference() or op.kind.consumes_query()
+            ):
+                self.current.advance(op)
+                return
 
     def project(
         var self, pos: Int, *, from_query: Bool
@@ -104,6 +105,7 @@ struct _Blocks[I: CigarIterator](IterableOwned, Iterator):
 struct _Pairs[I: CigarIterator](IterableOwned, Iterator):
     comptime Element = AlignedPair
     comptime IteratorOwnedType = Self
+
     var runs: _Blocks[Self.I]
     var gaps: Bool
     var offset: Int

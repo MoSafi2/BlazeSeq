@@ -1,51 +1,163 @@
 """Borrowed logical fields over ASCII or packed alignment data."""
 
-from std.os import abort
 from std.builtin.globals import global_constant
+from std.os import abort
+
 from blazeseq.CONSTS import simd_width
 
 comptime SAM = 0
 """Text alignment encoding."""
+
 comptime BAM = 1
 """Packed alignment encoding."""
+
 comptime _CHECKED_BAM = 2
 """Internal BAM row with a validated logical layout ready for decoding."""
 
+comptime _ALPHABET = "=ACMGRSVTWYHKDBN"
 
-def _letter(c: Byte) -> Bool:
-    return (65 <= c and c <= 90) or (97 <= c and c <= 122)
-
-
-def _valid_sequence(data: Span[Byte, _]) -> Bool:
-    """Check SAM sequence content after handling the missing-field marker."""
-    var i = 0
-    while i + simd_width <= len(data):
-        var v = data.unsafe_ptr().unsafe_load[width=simd_width](i)
-        var lower = v | 32
-        if ((lower.lt(97) | lower.gt(122)) & v.ne(61) & v.ne(46)).reduce_or():
-            return False
-        i += simd_width
-    for ch in data[i:]:
-        if not _letter(ch) and ch != 61 and ch != 46:
-            return False
-    return True
+comptime _PAIRS = _base_pairs()
 
 
-def _valid_tag_name(first: Byte, second: Byte) -> Bool:
-    return _letter(first) and (_letter(second) or 48 <= second <= 57)
+trait ScoreIterator(Deinitable, Movable):
+    def __next__(mut self) raises StopIteration -> Byte:
+        ...
 
 
-@inline(.always)
-def _le32(data: Span[Byte, _], p: Int) -> Int:
-    # Callers validate the field before access. Check the complete range
-    # here so inlining does not leave four separate span bounds checks.
-    if p < 0 or p > len(data) - 4:
-        abort("Internal error: incomplete 32-bit alignment field")
-    return Int(
-        UInt32.from_bytes[endian=.little](
-            [data[p], data[p + 1], data[p + 2], data[p + 3]]
-        )
-    )
+trait ScoreCursor(Deinitable, Movable):
+    """Consume scores incrementally. Only clean exhaustion returns None."""
+
+    def next_score(mut self) raises AlignmentFieldError -> Optional[Byte]:
+        ...
+
+
+trait QualityScores(Deinitable, Sized):
+    """Numeric Phred scores with checked and incremental traversal."""
+
+    comptime Iter: ScoreIterator
+    comptime Cursor: ScoreCursor
+    comptime Checked: Writable & Sized & Deinitable
+
+    def __getitem__(self, i: Int) raises -> Byte:
+        ...
+
+    def __iter__(self) raises -> Self.Iter:
+        ...
+
+    def checked(self) raises -> Self.Checked:
+        """Check the entire field once and return a reusable borrow."""
+        ...
+
+    def cursor(self) -> Self.Cursor:
+        ...
+
+    def decode_into(self, mut dst: List[Byte]) raises:
+        ...
+
+    def values(self) raises -> Self.Iter:
+        """Validate once for use with enumerate or zip."""
+        return self.__iter__()
+
+
+trait AlignmentBytes(Deinitable, ImplicitlyCopyable, Sized, Writable):
+    """Read an ASCII base or a numeric Phred score by index."""
+
+    def __getitem__(self, i: Int) raises -> Byte:
+        """Read one byte by zero-based index, raising for missing positions."""
+        ...
+
+    def _byte_at(self, i: Int) -> Byte:
+        """Read a decoded value at a known valid index."""
+        ...
+
+    def __iter__(self) -> _ByteIter[Self]:
+        """Iterate over ASCII bases or numeric Phred scores in stored order."""
+        return _ByteIter[Self](self, 0)
+
+    def decode_into(self, mut dst: List[Byte]):
+        """Replace dst with decoded values, clearing it for a missing field."""
+        dst.clear()
+        dst.reserve(len(self))
+        for value in self:
+            dst.append(value)
+
+
+trait AlignmentBases(AlignmentBytes):
+    """Validated sequence bases in stored order, including packed BAM."""
+
+    pass
+
+
+trait CigarIterator(Deinitable, Movable):
+    """An iterator yielding typed CIGAR operations."""
+
+    def __next__(mut self) raises StopIteration -> CigarOp:
+        """Read the next operation.
+
+        Returns:
+            An independent length and operation kind.
+
+        Raises:
+            StopIteration after the last operation.
+        """
+        ...
+
+
+trait CigarCursor(Deinitable, Movable):
+    """Incremental operation decoding with a final query-length check."""
+
+    def next_op(mut self) raises AlignmentFieldError -> Optional[CigarOp]:
+        ...
+
+
+trait CigarOperations(Deinitable, Sized):
+    """Logical CIGAR operations available to generic alignment consumers."""
+
+    comptime Iter: CigarIterator
+    comptime Cursor: CigarCursor
+    comptime Checked: Writable & Sized & Deinitable
+
+    def __getitem__(self, i: Int) raises -> CigarOp:
+        """Access a logical operation. Text SAM requires a scan."""
+        ...
+
+    def __iter__(self) raises -> Self.Iter:
+        """Validate before yielding any operation."""
+        ...
+
+    def checked(self) raises -> Self.Checked:
+        """Validate once and retain the operation statistics."""
+        ...
+
+    def cursor(self) -> Self.Cursor:
+        """Check each operation as it is consumed."""
+        ...
+
+    def decode_into(self, mut dst: List[CigarOp]) raises:
+        """Replace dst only after validating the entire CIGAR."""
+        ...
+
+    def query_length(self) raises -> Int:
+        """Count query bases consumed, including soft clips."""
+        ...
+
+    def reference_span(self) raises -> Int:
+        """Count reference bases consumed, including skips."""
+        ...
+
+    def values(self) raises -> Self.Iter:
+        """Validate once for use with enumerate or zip."""
+        return self.__iter__()
+
+
+trait _CheckedOps(CigarCursor, CigarIterator):
+    """A validated iterator can only fail at exhaustion."""
+
+    def next_op(mut self) raises AlignmentFieldError -> Optional[CigarOp]:
+        try:
+            return self.__next__()
+        except:
+            return None
 
 
 enum AlignmentFieldErrorKind(Equatable, TrivialRegisterPassable):
@@ -100,123 +212,6 @@ struct AlignmentFieldError(Writable):
                 )
 
 
-trait ScoreIterator(Deinitable, Movable):
-    def __next__(mut self) raises StopIteration -> Byte:
-        ...
-
-
-trait ScoreCursor(Deinitable, Movable):
-    """Consume scores incrementally. Only clean exhaustion returns None."""
-
-    def next_score(mut self) raises AlignmentFieldError -> Optional[Byte]:
-        ...
-
-
-trait QualityScores(Deinitable, Sized):
-    """Numeric Phred scores with checked and incremental traversal."""
-
-    comptime Iter: ScoreIterator
-    comptime Cursor: ScoreCursor
-    comptime Checked: Writable & Sized & Deinitable
-
-    def __getitem__(self, i: Int) raises -> Byte:
-        ...
-
-    def __iter__(self) raises -> Self.Iter:
-        ...
-
-    def checked(self) raises -> Self.Checked:
-        """Check the entire field once and return a reusable borrow."""
-        ...
-
-    def cursor(self) -> Self.Cursor:
-        ...
-
-    def values(self) raises -> Self.Iter:
-        """Validate once for use with enumerate or zip."""
-        return self.__iter__()
-
-    def decode_into(self, mut dst: List[Byte]) raises:
-        ...
-
-
-trait AlignmentBytes(Deinitable, ImplicitlyCopyable, Sized, Writable):
-    """Read an ASCII base or a numeric Phred score by index."""
-
-    def __getitem__(self, i: Int) raises -> Byte:
-        """Read one byte by zero-based index, raising for missing positions."""
-        ...
-
-    def _byte_at(self, i: Int) -> Byte:
-        """Read a decoded value at a known valid index."""
-        ...
-
-    def __iter__(self) -> _ByteIter[Self]:
-        """Iterate over ASCII bases or numeric Phred scores in stored order."""
-        return _ByteIter[Self](self, 0)
-
-    def decode_into(self, mut dst: List[Byte]):
-        """Replace dst with decoded values, clearing it for a missing field."""
-        dst.clear()
-        dst.reserve(len(self))
-        for value in self:
-            dst.append(value)
-
-
-trait AlignmentBases(AlignmentBytes):
-    """Validated sequence bases in stored order, including packed BAM."""
-
-    pass
-
-
-@fieldwise_init
-struct _ByteIter[Field: AlignmentBytes](
-    IterableOwned,
-    Iterator,
-    ScoreCursor where conforms_to(Field, QualityScores),
-    ScoreIterator,
-):
-    comptime Element = Byte
-    comptime IteratorOwnedType = Self
-
-    def __iter__(var self) -> Self:
-        return self^
-
-    var field: Self.Field
-    var index: Int
-
-    def __next__(mut self) raises StopIteration -> Byte:
-        if self.index >= len(self.field):
-            raise StopIteration()
-        self.index += 1
-        return self.field._byte_at(self.index - 1)
-
-    def next_score(
-        mut self,
-    ) raises AlignmentFieldError -> Optional[Byte] where conforms_to(
-        Self.Field, QualityScores
-    ):
-        try:
-            return self.__next__()
-        except:
-            return None
-
-
-comptime _ALPHABET = "=ACMGRSVTWYHKDBN"
-
-
-def _base_pairs() -> Array[SIMD[DType.uint8, 2], 256]:
-    # One packed byte selects two ASCII bases in storage order.
-    var alphabet = StringSpan(_ALPHABET).as_bytes()
-    var pairs = Array[SIMD[DType.uint8, 2], 256](fill=0)
-    for i in range(256):
-        pairs[i] = SIMD[DType.uint8, 2](alphabet[i >> 4], alphabet[i & 15])
-    return pairs^
-
-
-comptime _PAIRS = _base_pairs()
-
-
 @fieldwise_init
 struct AlignmentSequence[o: ImmOrigin, encoding: Int](
     AlignmentBases, ImplicitlyCopyable
@@ -226,15 +221,15 @@ struct AlignmentSequence[o: ImmOrigin, encoding: Int](
     var _bytes: Span[Byte, Self.o]
     var _size: Int
 
-    def __len__(self) -> Int:
-        """Return the number of available values."""
-        return self._size
-
     def __getitem__(self, i: Int) raises -> Byte:
         """Read one byte by zero-based index, raising for missing positions."""
         if i < 0 or i >= self._size:
             raise Error("Invalid base index")
         return self._byte_at(i)
+
+    def __len__(self) -> Int:
+        """Return the number of available values."""
+        return self._size
 
     def _byte_at(self, i: Int) -> Byte:
         comptime if Self.encoding != SAM:
@@ -252,6 +247,11 @@ struct AlignmentSequence[o: ImmOrigin, encoding: Int](
             return
         self._write_packed(dst, 0)
 
+    def write_to[w: Writer](self, mut writer: w):
+        """Write bases as ASCII text."""
+        for i in range(self._size):
+            writer.write(chr(Int(self._byte_at(i))))
+
     def _write_packed(self, mut dst: List[Byte], start: Int):
         dst.resize(start + self._size, 0)
         ref pairs = global_constant[_PAIRS]()
@@ -263,11 +263,6 @@ struct AlignmentSequence[o: ImmOrigin, encoding: Int](
         if self._size & 1:
             dst[start + self._size - 1] = self._byte_at(self._size - 1)
 
-    def write_to[w: Writer](self, mut writer: w):
-        """Write bases as ASCII text."""
-        for i in range(self._size):
-            writer.write(chr(Int(self._byte_at(i))))
-
 
 @fieldwise_init
 struct AlignmentQuality[o: ImmOrigin, phred33: Bool](
@@ -276,18 +271,24 @@ struct AlignmentQuality[o: ImmOrigin, phred33: Bool](
     """Checked scores over Phred+33 SAM text or numeric BAM and decoded bytes.
     """
 
-    var _bytes: Span[Byte, Self.o]
     comptime _offset = Byte(33 if Self.phred33 else 0)
-
     comptime Checked = Self
     comptime Iter = _ByteIter[Self]
     comptime Cursor = Self.Iter
 
-    def checked(self) -> Self:
-        return self
+    var _bytes: Span[Byte, Self.o]
 
     def __iter__(self) -> Self.Iter:
         return Self.Iter(self, 0)
+
+    def __getitem__(self, i: Int) raises -> Byte:
+        """Read one byte by zero-based index, raising for missing positions."""
+        if i < 0 or i >= len(self):
+            raise Error("Missing quality or invalid quality index")
+        return self._byte_at(i)
+
+    def checked(self) -> Self:
+        return self
 
     def cursor(self) -> Self.Cursor:
         return self.__iter__()
@@ -295,12 +296,6 @@ struct AlignmentQuality[o: ImmOrigin, phred33: Bool](
     def __len__(self) -> Int:
         """Return the number of available values."""
         return len(self._bytes)
-
-    def __getitem__(self, i: Int) raises -> Byte:
-        """Read one byte by zero-based index, raising for missing positions."""
-        if i < 0 or i >= len(self):
-            raise Error("Missing quality or invalid quality index")
-        return self._byte_at(i)
 
     def _byte_at(self, i: Int) -> Byte:
         return self._bytes[i] - Self._offset
@@ -331,9 +326,7 @@ struct AlignmentQuality[o: ImmOrigin, phred33: Bool](
 struct CigarKind(Equatable, ImplicitlyCopyable, Writable):
     """Operation type shared by SAM text and packed BAM CIGARs."""
 
-    var code: Byte
-    """ASCII operation symbol."""
-
+    # Compile-time members
     comptime MATCH = Self(77)
     """Alignment match or mismatch (M)."""
     comptime INSERTION = Self(73)
@@ -353,10 +346,16 @@ struct CigarKind(Equatable, ImplicitlyCopyable, Writable):
     comptime MISMATCH = Self(88)
     """Sequence mismatch (X)."""
 
+    # Fields
+    var code: Byte
+    """ASCII operation symbol."""
+
+    # Factory methods
     @staticmethod
     def _bam(code: Int) -> Self:
         return Self(StringSpan("MIDNSHP=X").as_bytes()[code])
 
+    # Operators
     def __eq__(self, other: Self) -> Bool:
         """Compare operation symbols.
 
@@ -368,6 +367,19 @@ struct CigarKind(Equatable, ImplicitlyCopyable, Writable):
         """
         return self.code == other.code
 
+    # Trait implementations
+    def write_to[w: Writer](self, mut writer: w):
+        """Write the one-character operation symbol.
+
+        Parameters:
+            w: Destination writer type.
+
+        Args:
+            writer: Destination for the formatted text.
+        """
+        writer.write(chr(Int(self.code)))
+
+    # Public methods
     def consumes_query(self) -> Bool:
         """Return whether this operation advances the query cursor.
 
@@ -396,17 +408,6 @@ struct CigarKind(Equatable, ImplicitlyCopyable, Writable):
             or self == Self.MISMATCH
         )
 
-    def write_to[w: Writer](self, mut writer: w):
-        """Write the one-character operation symbol.
-
-        Parameters:
-            w: Destination writer type.
-
-        Args:
-            writer: Destination for the formatted text.
-        """
-        writer.write(chr(Int(self.code)))
-
 
 @fieldwise_init
 struct CigarOp(ImplicitlyCopyable, Writable):
@@ -430,110 +431,21 @@ struct CigarOp(ImplicitlyCopyable, Writable):
 
 
 @fieldwise_init
-struct _CigarStats(ImplicitlyCopyable):
-    var count: Int
-    var query: Int
-    var span: Int
-
-    def add(mut self, kind: CigarKind, length: Int):
-        self.count += 1
-        if kind.consumes_query():
-            self.query += length
-        if kind.consumes_reference():
-            self.span += length
-
-
-trait CigarIterator(Deinitable, Movable):
-    """An iterator yielding typed CIGAR operations."""
-
-    def __next__(mut self) raises StopIteration -> CigarOp:
-        """Read the next operation.
-
-        Returns:
-            An independent length and operation kind.
-
-        Raises:
-            StopIteration after the last operation.
-        """
-        ...
-
-
-trait CigarCursor(Deinitable, Movable):
-    """Incremental operation decoding with a final query-length check."""
-
-    def next_op(mut self) raises AlignmentFieldError -> Optional[CigarOp]:
-        ...
-
-
-trait _CheckedOps(CigarCursor, CigarIterator):
-    """A validated iterator can only fail at exhaustion."""
-
-    def next_op(mut self) raises AlignmentFieldError -> Optional[CigarOp]:
-        try:
-            return self.__next__()
-        except:
-            return None
-
-
-trait CigarOperations(Deinitable, Sized):
-    """Logical CIGAR operations available to generic alignment consumers."""
-
-    comptime Iter: CigarIterator
-    comptime Cursor: CigarCursor
-    comptime Checked: Writable & Sized & Deinitable
-
-    def __getitem__(self, i: Int) raises -> CigarOp:
-        """Access a logical operation. Text SAM requires a scan."""
-        ...
-
-    def __iter__(self) raises -> Self.Iter:
-        """Validate before yielding any operation."""
-        ...
-
-    def checked(self) raises -> Self.Checked:
-        """Validate once and retain the operation statistics."""
-        ...
-
-    def cursor(self) -> Self.Cursor:
-        """Check each operation as it is consumed."""
-        ...
-
-    def values(self) raises -> Self.Iter:
-        """Validate once for use with enumerate or zip."""
-        return self.__iter__()
-
-    def decode_into(self, mut dst: List[CigarOp]) raises:
-        """Replace dst only after validating the entire CIGAR."""
-        ...
-
-    def query_length(self) raises -> Int:
-        """Count query bases consumed, including soft clips."""
-        ...
-
-    def reference_span(self) raises -> Int:
-        """Count reference bases consumed, including skips."""
-        ...
-
-
-@fieldwise_init
 struct AlignmentCigar[o: ImmOrigin, packed: Bool](
     CigarOperations, ImplicitlyCopyable, Writable
 ):
     """Borrow a validated logical CIGAR over packed BAM words or SAM text."""
 
+    # Compile-time members
     comptime Iter = _CigarIter[Self.o, Self.packed]
     comptime Checked = Self
     comptime Cursor = Self.Iter
 
+    # Fields
     var _bytes: Span[Byte, Self.o]
     var _stats: _CigarStats
 
-    def checked(self) -> Self:
-        return self
-
-    def cursor(self) -> Self.Cursor:
-        return self.__iter__()
-
+    # Operators
     def __getitem__(self, i: Int) raises -> CigarOp:
         """Index packed words directly or walk the variable-width SAM text."""
         if i < 0 or i >= len(self):
@@ -545,6 +457,21 @@ struct AlignmentCigar[o: ImmOrigin, packed: Bool](
         for _ in range(i):
             _ = it.__next__()
         return it.__next__()
+
+    def __iter__(self) -> Self.Iter:
+        """Decode operations lazily from the validated record bytes.
+
+        Returns:
+            A fresh iterator borrowing the CIGAR bytes.
+        """
+        return Self.Iter(self._bytes, 0)
+
+    # Trait implementations
+    def checked(self) -> Self:
+        return self
+
+    def cursor(self) -> Self.Cursor:
+        return self.__iter__()
 
     def decode_into(self, mut dst: List[CigarOp]):
         dst.clear()
@@ -576,14 +503,6 @@ struct AlignmentCigar[o: ImmOrigin, packed: Bool](
         """
         return self._stats.span
 
-    def __iter__(self) -> Self.Iter:
-        """Decode operations lazily from the validated record bytes.
-
-        Returns:
-            A fresh iterator borrowing the CIGAR bytes.
-        """
-        return Self.Iter(self._bytes, 0)
-
     def write_to[w: Writer](self, mut writer: w):
         """Write the decoded CIGAR or an empty string.
 
@@ -601,17 +520,64 @@ struct AlignmentCigar[o: ImmOrigin, packed: Bool](
 
 
 @fieldwise_init
+struct _ByteIter[Field: AlignmentBytes](
+    IterableOwned,
+    Iterator,
+    ScoreCursor where conforms_to(Field, QualityScores),
+    ScoreIterator,
+):
+    comptime Element = Byte
+    comptime IteratorOwnedType = Self
+
+    var field: Self.Field
+    var index: Int
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(mut self) raises StopIteration -> Byte:
+        if self.index >= len(self.field):
+            raise StopIteration()
+        self.index += 1
+        return self.field._byte_at(self.index - 1)
+
+    def next_score(
+        mut self,
+    ) raises AlignmentFieldError -> Optional[Byte] where conforms_to(
+        Self.Field, QualityScores
+    ):
+        try:
+            return self.__next__()
+        except:
+            return None
+
+
+@fieldwise_init
+struct _CigarStats(ImplicitlyCopyable):
+    var count: Int
+    var query: Int
+    var span: Int
+
+    def add(mut self, kind: CigarKind, length: Int):
+        self.count += 1
+        if kind.consumes_query():
+            self.query += length
+        if kind.consumes_reference():
+            self.span += length
+
+
+@fieldwise_init
 struct _CigarIter[o: ImmOrigin, packed: Bool, decoded: Bool = False](
     IterableOwned, Iterator, _CheckedOps
 ):
     comptime Element = CigarOp
     comptime IteratorOwnedType = Self
 
-    def __iter__(var self) -> Self:
-        return self^
-
     var data: Span[CigarOp, Self.o] if Self.decoded else Span[Byte, Self.o]
     var offset: Int
+
+    def __iter__(var self) -> Self:
+        return self^
 
     def __next__(mut self) raises StopIteration -> CigarOp:
         var i = self.offset
@@ -632,3 +598,48 @@ struct _CigarIter[o: ImmOrigin, packed: Bool, decoded: Bool = False](
                 i += 1
             self.offset = i + 1
             return CigarOp(length, CigarKind(self.data[i]))
+
+
+def _letter(c: Byte) -> Bool:
+    return (65 <= c and c <= 90) or (97 <= c and c <= 122)
+
+
+def _valid_sequence(data: Span[Byte, _]) -> Bool:
+    """Check SAM sequence content after handling the missing-field marker."""
+    var i = 0
+    while i + simd_width <= len(data):
+        var v = data.unsafe_ptr().unsafe_load[width=simd_width](i)
+        var lower = v | 32
+        if ((lower.lt(97) | lower.gt(122)) & v.ne(61) & v.ne(46)).reduce_or():
+            return False
+        i += simd_width
+    for ch in data[i:]:
+        if not _letter(ch) and ch != 61 and ch != 46:
+            return False
+    return True
+
+
+def _valid_tag_name(first: Byte, second: Byte) -> Bool:
+    return _letter(first) and (_letter(second) or 48 <= second <= 57)
+
+
+@inline(.always)
+def _le32(data: Span[Byte, _], p: Int) -> Int:
+    # Callers validate the field before access. Check the complete range
+    # here so inlining does not leave four separate span bounds checks.
+    if p < 0 or p > len(data) - 4:
+        abort("Internal error: incomplete 32-bit alignment field")
+    return Int(
+        UInt32.from_bytes[endian=.little](
+            [data[p], data[p + 1], data[p + 2], data[p + 3]]
+        )
+    )
+
+
+def _base_pairs() -> Array[SIMD[DType.uint8, 2], 256]:
+    # One packed byte selects two ASCII bases in storage order.
+    var alphabet = StringSpan(_ALPHABET).as_bytes()
+    var pairs = Array[SIMD[DType.uint8, 2], 256](fill=0)
+    for i in range(256):
+        pairs[i] = SIMD[DType.uint8, 2](alphabet[i >> 4], alphabet[i & 15])
+    return pairs^

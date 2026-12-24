@@ -1,8 +1,9 @@
 """Ordered alignment header and reference dictionary."""
 
 from blazeseq._dict import _lookup
-from .record import _Slice
+
 from .fields import _valid_tag_name
+from .record import _Slice
 
 
 @fieldwise_init
@@ -40,26 +41,6 @@ struct AlignmentHeaderField[o: ImmOrigin](ImplicitlyCopyable):
 
 
 @fieldwise_init
-struct _HeaderFields[o: ImmOrigin](Iterator):
-    comptime Element = AlignmentHeaderField[Self.o]
-    var line: Span[Byte, Self.o]
-    var offset: Int
-
-    def __iter__(var self) -> Self:
-        return self^
-
-    def __next__(mut self) raises StopIteration -> Self.Element:
-        var start = self.offset
-        if start >= len(self.line):
-            raise StopIteration()
-        var i = start
-        while i < len(self.line) and self.line[i] != 9:
-            i += 1
-        self.offset = i + 1
-        return Self.Element(self.line[start:i])
-
-
-@fieldwise_init
 struct AlignmentHeaderRecord[o: ImmOrigin](ImplicitlyCopyable):
     """A borrowed SAM header line from either alignment format.
 
@@ -68,6 +49,16 @@ struct AlignmentHeaderRecord[o: ImmOrigin](ImplicitlyCopyable):
     """
 
     var _line: Span[Byte, Self.o]
+
+    def __iter__(self) -> _HeaderFields[Self.o]:
+        """Visit fields in input order.
+
+        Returns:
+            A field iterator, empty for comments.
+        """
+        return _HeaderFields(
+            self._line, len(self._line) if self.kind() == "@CO" else 4
+        )
 
     def kind(self) -> StringSpan[origin=Self.o]:
         """Identify the record.
@@ -95,16 +86,6 @@ struct AlignmentHeaderRecord[o: ImmOrigin](ImplicitlyCopyable):
         if case .some(data) = self.comment_bytes():
             return StringSpan(from_utf8=data)
         return None
-
-    def __iter__(self) -> _HeaderFields[Self.o]:
-        """Visit fields in input order.
-
-        Returns:
-            A field iterator, empty for comments.
-        """
-        return _HeaderFields(
-            self._line, len(self._line) if self.kind() == "@CO" else 4
-        )
 
     def get(
         self, name: StringSpan
@@ -134,31 +115,6 @@ struct AlignmentHeaderRecord[o: ImmOrigin](ImplicitlyCopyable):
 
 
 @fieldwise_init
-struct _HeaderRecords[o: ImmOrigin, l: ImmOrigin](Movable):
-    var text: Span[Byte, Self.o]
-    var lines: Span[_Slice, Self.l]
-    var offset: Int
-    var kind: StringSpan[origin=ImmStaticOrigin]
-
-    def __iter__(var self) -> Self:
-        return self^
-
-    def _at(self, i: Int) -> AlignmentHeaderRecord[Self.o]:
-        return AlignmentHeaderRecord(self.lines[i].get(self.text))
-
-    def __next__(
-        mut self,
-    ) raises StopIteration -> AlignmentHeaderRecord[Self.o]:
-        while self.offset < len(self.lines):
-            var i = self.offset
-            self.offset += 1
-            var row = self._at(i)
-            if not self.kind.byte_length() or row.kind() == self.kind:
-                return row
-        raise StopIteration()
-
-
-@fieldwise_init
 struct AlignmentReference[o: ImmOrigin](ImplicitlyCopyable):
     """One reference in dictionary order, including binary-only BAM entries.
 
@@ -177,6 +133,7 @@ struct AlignmentReference[o: ImmOrigin](ImplicitlyCopyable):
 struct AlignmentHeader(Movable):
     """Own contiguous header bytes and index records and names by offset."""
 
+    # Fields
     var _lines: List[_Slice]
     var _text_end: Int  # Binary-only reference names follow the raw text.
     var lengths: List[Int]
@@ -193,6 +150,7 @@ struct AlignmentHeader(Movable):
     var _allow_duplicate_fields: Bool
     var _sam: Bool  # Encoding of the reader that supplied this dictionary.
 
+    # Lifecycle methods
     def __init__(out self):
         """Create an empty header."""
         self._lines = List[_Slice]()
@@ -208,14 +166,7 @@ struct AlignmentHeader(Movable):
         self._allow_duplicate_fields = False
         self._sam = True
 
-    def _dictionary(
-        self,
-    ) -> Tuple[
-        Span[Byte, origin_of(self._bytes[0], self._locations[0])],
-        Span[_Slice, origin_of(self._bytes[0], self._locations[0])],
-    ]:
-        return Span(self._bytes), Span(self._locations)
-
+    # Public methods
     def raw_text(self) -> Span[Byte, type_of(Span(self._bytes)).origin]:
         """Borrow original SAM header bytes or the exact BAM l_text payload.
 
@@ -429,6 +380,15 @@ struct AlignmentHeader(Movable):
         """
         return _lookup(self._ids, name)
 
+    # Private helpers
+    def _dictionary(
+        self,
+    ) -> Tuple[
+        Span[Byte, origin_of(self._bytes[0], self._locations[0])],
+        Span[_Slice, origin_of(self._bytes[0], self._locations[0])],
+    ]:
+        return Span(self._bytes), Span(self._locations)
+
     def _add_reference(mut self, location: _Slice, length: Int) raises:
         if location.start == location.end or length <= 0 or length > 2147483647:
             raise Error("Invalid reference name or length")
@@ -444,6 +404,52 @@ struct AlignmentHeader(Movable):
 
 
 @fieldwise_init
+struct _HeaderFields[o: ImmOrigin](Iterator):
+    comptime Element = AlignmentHeaderField[Self.o]
+
+    var line: Span[Byte, Self.o]
+    var offset: Int
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(mut self) raises StopIteration -> Self.Element:
+        var start = self.offset
+        if start >= len(self.line):
+            raise StopIteration()
+        var i = start
+        while i < len(self.line) and self.line[i] != 9:
+            i += 1
+        self.offset = i + 1
+        return Self.Element(self.line[start:i])
+
+
+@fieldwise_init
+struct _HeaderRecords[o: ImmOrigin, l: ImmOrigin](Movable):
+    var text: Span[Byte, Self.o]
+    var lines: Span[_Slice, Self.l]
+    var offset: Int
+    var kind: StringSpan[origin=ImmStaticOrigin]
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(
+        mut self,
+    ) raises StopIteration -> AlignmentHeaderRecord[Self.o]:
+        while self.offset < len(self.lines):
+            var i = self.offset
+            self.offset += 1
+            var row = self._at(i)
+            if not self.kind.byte_length() or row.kind() == self.kind:
+                return row
+        raise StopIteration()
+
+    def _at(self, i: Int) -> AlignmentHeaderRecord[Self.o]:
+        return AlignmentHeaderRecord(self.lines[i].get(self.text))
+
+
+@fieldwise_init
 struct _References[o: ImmOrigin, l: ImmOrigin, n: ImmOrigin](Movable):
     var text: Span[Byte, Self.o]
     var locations: Span[_Slice, Self.l]
@@ -453,15 +459,15 @@ struct _References[o: ImmOrigin, l: ImmOrigin, n: ImmOrigin](Movable):
     def __iter__(var self) -> Self:
         return self^
 
+    def __next__(mut self) raises StopIteration -> AlignmentReference[Self.o]:
+        guard case .some(entry) = self._get(self.index) else:
+            raise StopIteration()
+        self.index += 1
+        return entry
+
     def _get(self, i: Int) -> Optional[AlignmentReference[Self.o]]:
         if i < 0 or i >= len(self.locations):
             return None
         return AlignmentReference(
             i, self.locations[i].text(self.text), self.lengths[i]
         )
-
-    def __next__(mut self) raises StopIteration -> AlignmentReference[Self.o]:
-        guard case .some(entry) = self._get(self.index) else:
-            raise StopIteration()
-        self.index += 1
-        return entry

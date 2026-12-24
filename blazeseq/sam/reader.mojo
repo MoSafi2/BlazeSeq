@@ -1,28 +1,33 @@
 """Sequential SAM input and indexed reads over BGZF."""
 
-from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
-from blazeseq.alignment.fields import SAM
-from blazeseq.alignment.reader import _AlignmentReader, _IndexSource
-from blazeseq.alignment.cursor import _QuerySource, _Query
-from blazeseq.alignment.query import _PlanStorage, AlignmentQueryPlan
-from blazeseq.alignment import AlignmentHeader, AlignmentView
-from blazeseq.errors import ParseError
-from std.pathlib import Path
 from std.builtin.rebind import downcast
+from std.pathlib import Path
+
+from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
+from blazeseq.alignment import AlignmentHeader, AlignmentView
+from blazeseq.alignment.cursor import _Query, _QuerySource
+from blazeseq.alignment.fields import SAM
+from blazeseq.alignment.query import AlignmentQueryPlan, _PlanStorage
+from blazeseq.alignment.reader import _AlignmentReader, _IndexSource
+from blazeseq.errors import ParseError
 from blazeseq.io import (
-    Reader,
+    BgzfBackend,
+    BgzfReader,
+    BufferedReader,
     FileReader,
     GzipReader,
     LineIterator,
-    BufferedReader,
-    Tellable,
+    Reader,
     Seekable,
-    BgzfBackend,
-    BgzfReader,
+    Tellable,
     VirtualOffset,
 )
-from blazeseq.io.bgzf import _positioned, _indexed, _BgzfSource
-from blazeseq.sam.scan import scan, add_header_line
+from blazeseq.io.bgzf import _BgzfSource, _indexed, _positioned
+from blazeseq.sam.scan import add_header_line, scan
+
+comptime SamQuery[
+    R: Reader, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan
+] where _indexed[R] = _Query[SamReader[R], o, P]
 
 
 struct SamReader[R: Reader = GzipReader[FileReader]](
@@ -37,6 +42,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
     Decoded reads always validate the complete record.
     """
 
+    # Compile-time members
     comptime encoding = SAM
     comptime Position = VirtualOffset
     comptime _Source = downcast[Self.R, _BgzfSource]
@@ -44,6 +50,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         type_of(Span[Self, o]()[0]._lines.buffer.view()).origin
     ]
 
+    # Fields
     var _first: VirtualOffset
     var _header_end: VirtualOffset
     var _lines: LineIterator[Self.R]
@@ -52,6 +59,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
     var _number: Int
     var _failed: Bool
 
+    # Lifecycle methods
     def __init__(
         out self,
         var reader: Self.R,
@@ -118,6 +126,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
             require_dictionary=require_dictionary,
         )
 
+    # Factory methods
     @staticmethod
     def open_bgzf(
         path: String,
@@ -140,6 +149,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
             require_dictionary=require_dictionary,
         )
 
+    # Trait implementations
     def _first_offset(self) -> VirtualOffset:
         return self._first
 
@@ -169,10 +179,6 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         self._lines.buffer.source.seek(rebind[Self.R.Position](position))
         self._number = 0
         self._failed = False
-
-    def has_more(self) -> Bool:
-        """Check for possible input. Use next_view() to confirm clean EOF."""
-        return not self._failed and self._lines.has_more()
 
     def header(ref[_] self) -> ref[self] AlignmentHeader:
         """Borrow the header and ordered reference dictionary."""
@@ -204,7 +210,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         self._failed = False
         return None
 
-
-comptime SamQuery[
-    R: Reader, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan
-] where _indexed[R] = _Query[SamReader[R], o, P]
+    # Public methods
+    def has_more(self) -> Bool:
+        """Check for possible input. Use next_view() to confirm clean EOF."""
+        return not self._failed and self._lines.has_more()

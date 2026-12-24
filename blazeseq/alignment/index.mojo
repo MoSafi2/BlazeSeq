@@ -1,26 +1,24 @@
 """BAI and CSI construction, loading and planning for BGZF alignments."""
 
-from blazeseq.features import Interval, Region
 from std.pathlib import Path
-from blazeseq.io import BgzfReader, FileReader, VirtualOffset, read_into_span
+
+from blazeseq.alignment.binning import IndexMetadata, _Bin, _Reference
 from blazeseq.alignment.fields import _le32
 from blazeseq.alignment.header import AlignmentHeader
-from blazeseq.alignment.record import Alignment
-from .reader import _IndexSource
-from blazeseq.alignment.binning import (
-    _Bin,
-    _Reference,
-    IndexMetadata,
-)
 from blazeseq.alignment.query import (
     AlignmentQueryPlan,
-    _ResolvedRegion,
-    _QueryMode,
     _Chunk,
     _PlannedChunk,
+    _QueryMode,
+    _ResolvedRegion,
     _merge,
     _sort,
 )
+from blazeseq.alignment.record import Alignment
+from blazeseq.features import Interval, Region
+from blazeseq.io import BgzfReader, FileReader, VirtualOffset, read_into_span
+
+from .reader import _IndexSource
 
 
 enum IndexFormat(Equatable, TrivialRegisterPassable):
@@ -34,58 +32,10 @@ enum IndexFormat(Equatable, TrivialRegisterPassable):
     """Build CSI with a 14-bit minimum shift and depth set by the dictionary."""
 
 
-@fieldwise_init
-struct _Cursor[o: ImmOrigin](Movable):
-    var data: Span[Byte, Self.o]
-    var pos: Int
-
-    def check(self, n: Int) raises:
-        if n > len(self.data) - self.pos:
-            raise Error("Truncated alignment index")
-
-    def word(mut self) raises -> Int:
-        self.check(4)
-        self.pos += 4
-        return _le32(self.data, self.pos - 4)
-
-    def count(mut self, width: Int) raises -> Int:
-        var n = self.word()
-        if n > 2147483647:
-            raise Error("Negative alignment index count")
-        self.check(n * width)
-        return n
-
-    def offset(mut self) raises -> UInt64:
-        var lo = UInt64(self.word())
-        return lo | (UInt64(self.word()) << 32)
-
-
-def _read_index(path: String, limit: Int) raises -> List[Byte]:
-    var f = FileReader(Path(path))
-    var size = f.handle.seek(0, 2)
-    if limit < 8 or size > UInt64(limit):
-        raise Error("Alignment index exceeds size limit")
-    _ = f.handle.seek(0)
-    var magic = f.read_bytes(2)
-    _ = f.handle.seek(0)
-    if len(magic) != 2 or magic[0] != 31 or magic[1] != 139:
-        return f.read_bytes()
-    var r = BgzfReader(f^)
-    var result = List[Byte]()
-    var buf = List[Byte](length=65536, fill=0)
-    while True:
-        var n = Int(read_into_span(r, Span(buf), len(buf)))
-        if not n:
-            break
-        if n > limit - len(result):
-            raise Error("Alignment index exceeds size limit")
-        result.extend(Span(buf)[:n])
-    return result^
-
-
 struct Index(Movable, Sized):
     """An independent index in reference dictionary order."""
 
+    # Fields
     var _refs: List[_Reference]
     var _shift: Int
     var _depth: Int
@@ -94,6 +44,7 @@ struct Index(Movable, Sized):
     var _sam: Optional[Bool]  # Sidecars do not encode the alignment format.
     var _unplaced: Optional[UInt64]
 
+    # Lifecycle methods
     def __init__(out self, *, _csi: Bool):
         self._csi = _csi
         self._sam = None
@@ -102,52 +53,6 @@ struct Index(Movable, Sized):
         self._last = 0
         self._refs = List[_Reference]()
         self._unplaced = None
-
-    @staticmethod
-    def discover(path: String) raises -> Self:
-        """Open the adjacent .csi or .bai sidecar, preferring CSI."""
-        for suffix in [".csi", ".bai"]:
-            var candidate = path + suffix
-            if Path(candidate).exists():
-                return Self(candidate)
-        raise Error("Alignment index unavailable")
-
-    @staticmethod
-    def build[
-        S: _IndexSource
-    ](mut reader: S, *, format: IndexFormat = .auto) raises -> Self:
-        """Scan from the first alignment to EOF, including forward-only BGZF."""
-        var start = reader.tell()
-        if start != reader._first_offset():
-            raise Error("Index construction must start at the first alignment")
-        var builder = IndexBuilder(reader.header(), format=format)
-        while case .some(row) = reader.next_view():
-            var end = reader.tell()
-            builder.add(row, start, end)
-            start = end
-        return builder^.finish()
-
-    @staticmethod
-    def build(path: String, *, format: IndexFormat = .auto) raises -> Self:
-        """Build independently from a BGZF path, detecting BAM by its magic."""
-        from blazeseq.bam.reader import BamReader
-        from blazeseq.sam.reader import SamReader
-
-        var source = BgzfReader(FileReader(Path(path)))
-        # The four-byte signature can span more than one BGZF member.
-        var magic = Array[Byte, 4](fill=0)
-        var size = 0
-        while size < 4:
-            var n = Int(read_into_span(source, Span(magic), 4 - size, size))
-            if not n:
-                break
-            size += n
-        source.seek(VirtualOffset(0))
-        if size == 4 and _le32(Span(magic), 0) == 0x014D4142:
-            var bam = BamReader(decoded=source^)
-            return Self.build(bam, format=format)
-        var sam = SamReader(source^, require_dictionary=True)
-        return Self.build(sam, format=format)
 
     def __init__(
         out self, path: String, *, max_bytes: Int = 512 * 1024 * 1024
@@ -227,10 +132,59 @@ struct Index(Movable, Sized):
         if c.pos != len(data):
             raise Error("Trailing bytes in alignment index")
 
+    # Factory methods
+    @staticmethod
+    def discover(path: String) raises -> Self:
+        """Open the adjacent .csi or .bai sidecar, preferring CSI."""
+        for suffix in [".csi", ".bai"]:
+            var candidate = path + suffix
+            if Path(candidate).exists():
+                return Self(candidate)
+        raise Error("Alignment index unavailable")
+
+    @staticmethod
+    def build[
+        S: _IndexSource
+    ](mut reader: S, *, format: IndexFormat = .auto) raises -> Self:
+        """Scan from the first alignment to EOF, including forward-only BGZF."""
+        var start = reader.tell()
+        if start != reader._first_offset():
+            raise Error("Index construction must start at the first alignment")
+        var builder = IndexBuilder(reader.header(), format=format)
+        while case .some(row) = reader.next_view():
+            var end = reader.tell()
+            builder.add(row, start, end)
+            start = end
+        return builder^.finish()
+
+    @staticmethod
+    def build(path: String, *, format: IndexFormat = .auto) raises -> Self:
+        """Build independently from a BGZF path, detecting BAM by its magic."""
+        from blazeseq.bam.reader import BamReader
+        from blazeseq.sam.reader import SamReader
+
+        var source = BgzfReader(FileReader(Path(path)))
+        # The four-byte signature can span more than one BGZF member.
+        var magic = Array[Byte, 4](fill=0)
+        var size = 0
+        while size < 4:
+            var n = Int(read_into_span(source, Span(magic), 4 - size, size))
+            if not n:
+                break
+            size += n
+        source.seek(VirtualOffset(0))
+        if size == 4 and _le32(Span(magic), 0) == 0x014D4142:
+            var bam = BamReader(decoded=source^)
+            return Self.build(bam, format=format)
+        var sam = SamReader(source^, require_dictionary=True)
+        return Self.build(sam, format=format)
+
+    # Trait implementations
     def __len__(self) -> Int:
         """Return the number of indexed reference sequences."""
         return len(self._refs)
 
+    # Public methods
     def format(self) -> IndexFormat:
         """Return the resolved format, always .bai or .csi."""
         return IndexFormat.csi if self._csi else IndexFormat.bai
@@ -250,12 +204,6 @@ struct Index(Movable, Sized):
         """Return the optional count of records without coordinates."""
         return self._unplaced
 
-    def _check(self, header: AlignmentHeader) raises:
-        if self._sam.or_else(header._sam) != header._sam:
-            raise Error("Alignment index format mismatch")
-        if len(self) != header.reference_count():
-            raise Error("Alignment index reference count mismatch")
-
     def plan(
         self, header: AlignmentHeader, region: Region
     ) raises -> AlignmentQueryPlan:
@@ -263,6 +211,44 @@ struct Index(Movable, Sized):
         return self._plan_one(
             header, region.name.as_string_slice(), region.bounds
         )
+
+    def plan(
+        self, header: AlignmentHeader, regions: List[Region]
+    ) raises -> AlignmentQueryPlan:
+        """Plan the union of half-open intervals in file order."""
+        self._check(header)
+        var windows = List[_ResolvedRegion](capacity=len(regions))
+        var id = -1
+        for i in range(len(regions)):
+            ref region = regions[i]
+            if i == 0 or region.name != regions[i - 1].name:
+                id = Self._resolve(header, region.name.as_string_slice())
+            if not region.bounds.is_empty():
+                windows.append(self._window(id, region.bounds))
+        _merge(windows)
+        return self._plan(header._sam, windows^)
+
+    def plan_unmapped(
+        self, *, include_placed: Bool = False
+    ) -> AlignmentQueryPlan:
+        """Plan the unplaced tail or all flag-unmapped records."""
+        var chunks = List[_PlannedChunk]()
+        chunks.append(
+            _PlannedChunk(
+                UInt64(0) if include_placed else self._last, ~UInt64(0), Int.max
+            )
+        )
+        var mode: _QueryMode = .unmapped if include_placed else .unplaced
+        return AlignmentQueryPlan(
+            List[_ResolvedRegion](), chunks^, len(self), mode, self._sam
+        )
+
+    # Private helpers
+    def _check(self, header: AlignmentHeader) raises:
+        if self._sam.or_else(header._sam) != header._sam:
+            raise Error("Alignment index format mismatch")
+        if len(self) != header.reference_count():
+            raise Error("Alignment index reference count mismatch")
 
     @staticmethod
     def _resolve(header: AlignmentHeader, name: StringSpan) raises -> Int:
@@ -283,22 +269,6 @@ struct Index(Movable, Sized):
         var windows = List[_ResolvedRegion]()
         if not bounds.is_empty():
             windows.append(self._window(id, bounds))
-        return self._plan(header._sam, windows^)
-
-    def plan(
-        self, header: AlignmentHeader, regions: List[Region]
-    ) raises -> AlignmentQueryPlan:
-        """Plan the union of half-open intervals in file order."""
-        self._check(header)
-        var windows = List[_ResolvedRegion](capacity=len(regions))
-        var id = -1
-        for i in range(len(regions)):
-            ref region = regions[i]
-            if i == 0 or region.name != regions[i - 1].name:
-                id = Self._resolve(header, region.name.as_string_slice())
-            if not region.bounds.is_empty():
-                windows.append(self._window(id, region.bounds))
-        _merge(windows)
         return self._plan(header._sam, windows^)
 
     def _plan(
@@ -342,33 +312,19 @@ struct Index(Movable, Sized):
         _merge(chunks)
         return AlignmentQueryPlan(windows^, chunks^, len(self), .regions, sam)
 
-    def plan_unmapped(
-        self, *, include_placed: Bool = False
-    ) -> AlignmentQueryPlan:
-        """Plan the unplaced tail or all flag-unmapped records."""
-        var chunks = List[_PlannedChunk]()
-        chunks.append(
-            _PlannedChunk(
-                UInt64(0) if include_placed else self._last, ~UInt64(0), Int.max
-            )
-        )
-        var mode: _QueryMode = .unmapped if include_placed else .unplaced
-        return AlignmentQueryPlan(
-            List[_ResolvedRegion](), chunks^, len(self), mode, self._sam
-        )
-
 
 struct IndexBuilder(Movable):
     """Incrementally index a complete, coordinate-sorted alignment stream."""
 
+    # Fields
     var _index: Index
     var _pending: Dict[Int, List[_Chunk]]
     var _previous_id: Int
     var _previous_pos: Int
-
     var _next: Optional[UInt64]
     var _failed: Bool
 
+    # Lifecycle methods
     def __init__(
         out self, header: AlignmentHeader, *, format: IndexFormat = .auto
     ) raises:
@@ -406,6 +362,50 @@ struct IndexBuilder(Movable):
         self._next = None
         self._failed = False
 
+    # Public methods
+    def add[
+        A: Alignment
+    ](mut self, ref row: A, start: VirtualOffset, end: VirtualOffset) raises:
+        """Add one record and its contiguous half-open virtual offset range."""
+        if self._failed:
+            raise Error("Alignment index builder failed")
+        self._failed = True
+        if (
+            start.packed >= end.packed
+            or self._next.or_else(start.packed) != start.packed
+        ):
+            raise Error("Invalid or discontinuous alignment virtual offsets")
+        var id = row.reference_id().or_else(-1)
+        if self._index._sam.value():
+            # Headerless sequential SAM can have a name without a dictionary ID.
+            if id < 0 and String(row.reference_name()).byte_length():
+                raise Error("Unknown SAM reference")
+            if (
+                not row.mate_reference_id()
+                and String(row.mate_reference_name()).byte_length()
+            ):
+                raise Error("Unknown SAM mate reference")
+        if id >= len(self._index._refs):
+            raise Error("Invalid alignment index reference ID")
+        self._add_interval(
+            id,
+            row.start().or_else(-1),
+            row.overlap_end().or_else(-1),
+            row.flags().is_unmapped(),
+            start,
+            end,
+        )
+        self._next = end.packed
+        self._failed = False
+
+    def finish(deinit self) raises -> Index:
+        """Consume the builder after the caller has reached clean EOF."""
+        if self._failed:
+            raise Error("Alignment index builder failed")
+        self._flush()
+        return self._index^
+
+    # Private helpers
     def _flush(mut self) raises:
         if self._previous_id < 0:
             return
@@ -473,44 +473,51 @@ struct IndexBuilder(Movable):
             while len(entry.offsets) <= last:
                 entry.offsets.append(begin.packed)
 
-    def add[
-        A: Alignment
-    ](mut self, ref row: A, start: VirtualOffset, end: VirtualOffset) raises:
-        """Add one record and its contiguous half-open virtual offset range."""
-        if self._failed:
-            raise Error("Alignment index builder failed")
-        self._failed = True
-        if (
-            start.packed >= end.packed
-            or self._next.or_else(start.packed) != start.packed
-        ):
-            raise Error("Invalid or discontinuous alignment virtual offsets")
-        var id = row.reference_id().or_else(-1)
-        if self._index._sam.value():
-            # Headerless sequential SAM can have a name without a dictionary ID.
-            if id < 0 and String(row.reference_name()).byte_length():
-                raise Error("Unknown SAM reference")
-            if (
-                not row.mate_reference_id()
-                and String(row.mate_reference_name()).byte_length()
-            ):
-                raise Error("Unknown SAM mate reference")
-        if id >= len(self._index._refs):
-            raise Error("Invalid alignment index reference ID")
-        self._add_interval(
-            id,
-            row.start().or_else(-1),
-            row.overlap_end().or_else(-1),
-            row.flags().is_unmapped(),
-            start,
-            end,
-        )
-        self._next = end.packed
-        self._failed = False
 
-    def finish(deinit self) raises -> Index:
-        """Consume the builder after the caller has reached clean EOF."""
-        if self._failed:
-            raise Error("Alignment index builder failed")
-        self._flush()
-        return self._index^
+@fieldwise_init
+struct _Cursor[o: ImmOrigin](Movable):
+    var data: Span[Byte, Self.o]
+    var pos: Int
+
+    def check(self, n: Int) raises:
+        if n > len(self.data) - self.pos:
+            raise Error("Truncated alignment index")
+
+    def word(mut self) raises -> Int:
+        self.check(4)
+        self.pos += 4
+        return _le32(self.data, self.pos - 4)
+
+    def count(mut self, width: Int) raises -> Int:
+        var n = self.word()
+        if n > 2147483647:
+            raise Error("Negative alignment index count")
+        self.check(n * width)
+        return n
+
+    def offset(mut self) raises -> UInt64:
+        var lo = UInt64(self.word())
+        return lo | (UInt64(self.word()) << 32)
+
+
+def _read_index(path: String, limit: Int) raises -> List[Byte]:
+    var f = FileReader(Path(path))
+    var size = f.handle.seek(0, 2)
+    if limit < 8 or size > UInt64(limit):
+        raise Error("Alignment index exceeds size limit")
+    _ = f.handle.seek(0)
+    var magic = f.read_bytes(2)
+    _ = f.handle.seek(0)
+    if len(magic) != 2 or magic[0] != 31 or magic[1] != 139:
+        return f.read_bytes()
+    var r = BgzfReader(f^)
+    var result = List[Byte]()
+    var buf = List[Byte](length=65536, fill=0)
+    while True:
+        var n = Int(read_into_span(r, Span(buf), len(buf)))
+        if not n:
+            break
+        if n > limit - len(result):
+            raise Error("Alignment index exceeds size limit")
+        result.extend(Span(buf)[:n])
+    return result^

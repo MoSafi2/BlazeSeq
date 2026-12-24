@@ -1,28 +1,35 @@
 """Sequential and indexed BAM input."""
+
+from std.builtin.rebind import downcast
+from std.pathlib import Path
+
+from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
+from blazeseq.alignment import AlignmentHeader, AlignmentView
+from blazeseq.alignment.cursor import _Query, _QuerySource
+from blazeseq.alignment.fields import BAM, _CHECKED_BAM, _le32
+from blazeseq.alignment.query import AlignmentQueryPlan, _PlanStorage
+from blazeseq.alignment.reader import _AlignmentReader, _IndexSource
+from blazeseq.alignment.record import _Packed, _Slice
+from blazeseq.bam.decode import _BamBounds, _body_size
+from blazeseq.errors import ParseError
 from blazeseq.io import (
     BgzfBackend,
     BgzfReader,
-    VirtualOffset,
     BufferedReader,
-    Reader,
-    Tellable,
-    Seekable,
     FileReader,
+    Reader,
+    Seekable,
+    Tellable,
+    VirtualOffset,
 )
-from blazeseq.io.bgzf import _positioned, _indexed, _BgzfSource
-from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
-from blazeseq.alignment.reader import _AlignmentReader, _IndexSource
-from blazeseq.alignment.cursor import _QuerySource, _Query
-from blazeseq.alignment.query import _PlanStorage, AlignmentQueryPlan
-from blazeseq.alignment import AlignmentView, AlignmentHeader
-from blazeseq.alignment.record import _Slice, _Packed
-from blazeseq.alignment.fields import BAM, _CHECKED_BAM, _le32
-from blazeseq.errors import ParseError
-from blazeseq.bam.decode import _BamBounds, _body_size
+from blazeseq.io.bgzf import _BgzfSource, _indexed, _positioned
 from blazeseq.sam.scan import add_header_line
-from std.pathlib import Path
-from std.builtin.rebind import downcast
+
 from .batch import _Batches
+
+comptime BamQuery[
+    R: Reader, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan
+] where _indexed[R] = _Query[BamReader[R], o, P]
 
 
 struct BamReader[R: Reader = BgzfReader[FileReader]](
@@ -38,6 +45,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
     Decoded reads validate the entire alignment before replacing the owner.
     """
 
+    # Compile-time members
     comptime encoding = BAM
     comptime Position = VirtualOffset
     comptime _Source = downcast[Self.R, _BgzfSource]
@@ -51,6 +59,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         _CHECKED_BAM if decoded else BAM,
     ]
 
+    # Fields
     var _buffer: BufferedReader[Self.R]
     var _header: AlignmentHeader
     var _maximum: Int
@@ -60,6 +69,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
     var _header_end: VirtualOffset
     var _batch_workers: Int
 
+    # Lifecycle methods
     def __init__[
         S: Reader
     ](
@@ -168,18 +178,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             workers=workers,
         )
 
-    def workers(self) -> Int where conforms_to(Self.R, _BgzfSource):
-        """Return the compute budget including the caller."""
-        return self._buffer.source.workers()
-
-    def backend(self) -> BgzfBackend where conforms_to(Self.R, _BgzfSource):
-        """Report the resolved BGZF decoder.
-
-        Returns:
-            The active libdeflate or zlib backend.
-        """
-        return self._buffer.source.backend()
-
+    # Trait implementations
     def _first_offset(self) -> VirtualOffset:
         return self._first
 
@@ -205,6 +204,60 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         self._number = 0
         self._failed = False
 
+    def header(ref[_] self) -> ref[self] AlignmentHeader:
+        """Borrow the header and ordered reference dictionary."""
+        return self._header
+
+    def _next_view[
+        decoded: Bool, o: MutOrigin
+    ](ref[o] self) raises ParseError -> Optional[Self._Row[o, decoded]]:
+        var pos = Int64(self._buffer.stream_position())
+        if self._failed:
+            raise ParseError(
+                "BAM reader stopped after an earlier failure",
+                self._number + 1,
+                0,
+                pos,
+            )
+        self._failed = True
+        try:
+            guard case .some(data) = self._next_body() else:
+                self._failed = False
+                return None
+            var bounds = _BamBounds.scan(data)
+            var names, locations = self._header._dictionary()
+            var row = Self._Row[o, False](
+                data,
+                _Packed(bounds, locations),
+                names,
+            )
+            var result: Self._Row[o, decoded]
+            comptime if decoded:
+                var layout = row._checked_layout()
+                result = rebind[Self._Row[o, decoded]](
+                    Self._Row[o, True](data, layout, names)
+                )
+            else:
+                result = rebind[Self._Row[o, decoded]](row)
+            self._number += 1
+            self._failed = False
+            return result
+        except e:
+            raise ParseError(String(e), self._number + 1, 0, pos)
+
+    # Public methods
+    def workers(self) -> Int where conforms_to(Self.R, _BgzfSource):
+        """Return the compute budget including the caller."""
+        return self._buffer.source.workers()
+
+    def backend(self) -> BgzfBackend where conforms_to(Self.R, _BgzfSource):
+        """Report the resolved BGZF decoder.
+
+        Returns:
+            The active libdeflate or zlib backend.
+        """
+        return self._buffer.source.backend()
+
     def has_more(self) -> Bool:
         """Check for possible input. Use next_view() to confirm clean EOF."""
         return not self._failed and (
@@ -215,10 +268,21 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         """Report clean exhaustion without a terminal empty BGZF member."""
         return not self._failed and self._buffer.source.missing_eof_marker()
 
-    def header(ref[_] self) -> ref[self] AlignmentHeader:
-        """Borrow the header and ordered reference dictionary."""
-        return self._header
+    def batches[
+        decoded: Bool = False
+    ](var self, *, max_records: Int = 4096) raises -> _Batches[Self.R, decoded]:
+        """Consume this reader for ordered, retainable batches.
 
+        Use reader^.batches() for encoded views or
+        reader^.batches[decoded=True]() for fully decoded rows.
+        max_records is a positive upper bound. Batches may be shorter.
+        N workers includes the caller and N-1 pool threads. Parallel
+        BGZF input uses one additional feeder thread.
+        Retain whole batches by moving them. Each row borrows its batch.
+        """
+        return _Batches[Self.R, decoded](self^, max_records)
+
+    # Private helpers
     @inline(.never)
     def _refill(mut self, n: Int, limit: Int) raises:
         # Keep only the incomplete word or body. Grow geometrically, as bytes
@@ -315,59 +379,3 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         if len(self._buffer) < size:
             self._refill(size, self._maximum)
         return self._buffer.take(size)
-
-    def _next_view[
-        decoded: Bool, o: MutOrigin
-    ](ref[o] self) raises ParseError -> Optional[Self._Row[o, decoded]]:
-        var pos = Int64(self._buffer.stream_position())
-        if self._failed:
-            raise ParseError(
-                "BAM reader stopped after an earlier failure",
-                self._number + 1,
-                0,
-                pos,
-            )
-        self._failed = True
-        try:
-            guard case .some(data) = self._next_body() else:
-                self._failed = False
-                return None
-            var bounds = _BamBounds.scan(data)
-            var names, locations = self._header._dictionary()
-            var row = Self._Row[o, False](
-                data,
-                _Packed(bounds, locations),
-                names,
-            )
-            var result: Self._Row[o, decoded]
-            comptime if decoded:
-                var layout = row._checked_layout()
-                result = rebind[Self._Row[o, decoded]](
-                    Self._Row[o, True](data, layout, names)
-                )
-            else:
-                result = rebind[Self._Row[o, decoded]](row)
-            self._number += 1
-            self._failed = False
-            return result
-        except e:
-            raise ParseError(String(e), self._number + 1, 0, pos)
-
-    def batches[
-        decoded: Bool = False
-    ](var self, *, max_records: Int = 4096) raises -> _Batches[Self.R, decoded]:
-        """Consume this reader for ordered, retainable batches.
-
-        Use reader^.batches() for encoded views or
-        reader^.batches[decoded=True]() for fully decoded rows.
-        max_records is a positive upper bound. Batches may be shorter.
-        N workers includes the caller and N-1 pool threads. Parallel
-        BGZF input uses one additional feeder thread.
-        Retain whole batches by moving them. Each row borrows its batch.
-        """
-        return _Batches[Self.R, decoded](self^, max_records)
-
-
-comptime BamQuery[
-    R: Reader, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan
-] where _indexed[R] = _Query[BamReader[R], o, P]

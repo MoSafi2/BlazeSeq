@@ -1,82 +1,11 @@
 """Single-source coordinate-sorted pileup with borrowed columns."""
 
-from .fields import BAM, CigarKind, CigarOp, _CigarStats, AlignmentCigar
 from blazeseq.bam.decode import _cigar_stats
+
+from .fields import AlignmentCigar, BAM, CigarKind, CigarOp, _CigarStats
 from .projection import _Run
-from .record import AlignmentRecord, _Slice
 from .reader import _AlignmentReader
-
-
-struct _Active[e: Int](Movable):
-    # No self-references. Reuse both encoded storage and the logical CIGAR
-    # when this slot becomes free, without unpacking bases or tags.
-    var row: AlignmentRecord[Self.e]
-    var ops: List[CigarOp]
-    var run: _Run
-    var index: Int
-    var end: Int
-    var quality_length: Int
-
-    def __init__(out self):
-        self.row = AlignmentRecord[Self.e]()
-        self.ops = List[CigarOp]()
-        self.run = _Run(0, 0, CigarOp(0, CigarKind.MATCH))
-        self.index = 0
-        self.end = 0
-        self.quality_length = 0
-
-    def reset(
-        mut self,
-        mut incoming: AlignmentRecord[Self.e],
-        start: Int,
-        end: Int,
-        cigar: _Slice,
-        stats: _CigarStats,
-    ) raises:
-        swap(self.row, incoming)
-        # The validated range is relative to the retained body, including CG.
-        var data = cigar.get(Span(self.row._data))
-        AlignmentCigar[type_of(data).origin, Self.e == BAM](
-            data, stats
-        ).decode_into(self.ops)
-        # Validate once per active row, never once per pileup column.
-        self.quality_length = len(self.row.quality().checked())
-        self.run = _Run(0, start, CigarOp(0, CigarKind.MATCH))
-        self.index = 0
-        self.end = end
-
-    def seek(mut self, position: Int):
-        # Only called inside [start, end). Jump over whole operations when
-        # crossing clipped intervals, including large N runs.
-        while self.run.reference + self.run.op.length <= position:
-            # Leave the cursor on a reference-consuming operation.
-            while True:
-                self.run.advance(self.ops[self.index])
-                self.index += 1
-                if self.run.op.kind.consumes_reference():
-                    break
-
-    def indel(self, position: Int) -> Int:
-        if (
-            position + 1 != self.run.reference + self.run.op.length
-            or self.index == len(self.ops)
-        ):
-            return 0
-        var n = 0
-        if self.ops[self.index].kind == CigarKind.DELETION:
-            if self.run.op.kind != CigarKind.DELETION:
-                for i in range(self.index, len(self.ops)):
-                    if self.ops[i].kind != CigarKind.DELETION:
-                        break
-                    n -= self.ops[i].length
-        else:
-            for i in range(self.index, len(self.ops)):
-                var op = self.ops[i]
-                if op.kind == CigarKind.INSERTION:
-                    n += op.length
-                elif op.kind != CigarKind.PAD:
-                    break
-        return n
+from .record import AlignmentRecord, _Slice
 
 
 @fieldwise_init
@@ -157,16 +86,12 @@ struct PileupColumn[o: ImmOrigin, a: ImmOrigin, e: Int](
 ):
     """Entries in file order at one zero-based reference coordinate."""
 
+    comptime Element = PileupEntry[Self.o, Self.e]
+
     var reference_id: Int
     var position: Int
     var _slots: Span[_Active[Self.e], Self.o]
     var _active: Span[Int, Self.a]
-
-    def __len__(self) -> Int:
-        """Count all covering alignments, including D and N."""
-        return len(self._active)
-
-    comptime Element = PileupEntry[Self.o, Self.e]
 
     def __iter__(self) -> Self:
         """Iterate a copy so each traversal starts at the first entry."""
@@ -179,12 +104,19 @@ struct PileupColumn[o: ImmOrigin, a: ImmOrigin, e: Int](
         self._active = self._active[1:]
         return PileupEntry(Pointer(to=self._slots[i]), self.position)
 
+    def __len__(self) -> Int:
+        """Count all covering alignments, including D and N."""
+        return len(self._active)
+
 
 struct Pileup[R: _AlignmentReader](Movable):
     """Stream covered reference columns with one lookahead and reusable slots.
     """
 
+    # Compile-time members
     comptime e = Self.R.encoding
+
+    # Fields
     var _src: Self.R
     # Active indices preserve input order across slot reuse.
     var _slots: List[_Active[Self.e]]
@@ -201,6 +133,7 @@ struct Pileup[R: _AlignmentReader](Movable):
     var _window: Int
     var _failed: Bool
 
+    # Lifecycle methods
     def __init__(out self, var src: Self.R):
         self._src = src^
         self._slots = List[_Active[Self.e]]()
@@ -217,6 +150,33 @@ struct Pileup[R: _AlignmentReader](Movable):
         self._window = 0
         self._failed = False
 
+    # Public methods
+    def next_column(
+        mut self,
+    ) raises -> Optional[
+        PileupColumn[
+            type_of(Span(self._slots)).origin,
+            type_of(Span(self._active)).origin,
+            Self.e,
+        ]
+    ]:
+        """Borrow a column. EOF returns None. Read and sorting errors propagate.
+        """
+        if self._failed:
+            raise Error("Cannot resume pileup after an input error")
+        self._failed = True
+        var available = self._advance()
+        self._failed = False
+        if not available:
+            return None
+        return PileupColumn(
+            self._reference_id,
+            self._next_position - 1,
+            Span(self._slots),
+            Span(self._active),
+        )
+
+    # Private helpers
     def _activate(mut self) raises:
         if not len(self._free):
             self._free.append(len(self._slots))
@@ -307,27 +267,74 @@ struct Pileup[R: _AlignmentReader](Movable):
                 self._next_position += 1
                 return True
 
-    def next_column(
+
+struct _Active[e: Int](Movable):
+    # No self-references. Reuse both encoded storage and the logical CIGAR
+    # when this slot becomes free, without unpacking bases or tags.
+    var row: AlignmentRecord[Self.e]
+    var ops: List[CigarOp]
+    var run: _Run
+    var index: Int
+    var end: Int
+    var quality_length: Int
+
+    def __init__(out self):
+        self.row = AlignmentRecord[Self.e]()
+        self.ops = List[CigarOp]()
+        self.run = _Run(0, 0, CigarOp(0, CigarKind.MATCH))
+        self.index = 0
+        self.end = 0
+        self.quality_length = 0
+
+    def reset(
         mut self,
-    ) raises -> Optional[
-        PileupColumn[
-            type_of(Span(self._slots)).origin,
-            type_of(Span(self._active)).origin,
-            Self.e,
-        ]
-    ]:
-        """Borrow a column. EOF returns None. Read and sorting errors propagate.
-        """
-        if self._failed:
-            raise Error("Cannot resume pileup after an input error")
-        self._failed = True
-        var available = self._advance()
-        self._failed = False
-        if not available:
-            return None
-        return PileupColumn(
-            self._reference_id,
-            self._next_position - 1,
-            Span(self._slots),
-            Span(self._active),
-        )
+        mut incoming: AlignmentRecord[Self.e],
+        start: Int,
+        end: Int,
+        cigar: _Slice,
+        stats: _CigarStats,
+    ) raises:
+        swap(self.row, incoming)
+        # The validated range is relative to the retained body, including CG.
+        var data = cigar.get(Span(self.row._data))
+        AlignmentCigar[type_of(data).origin, Self.e == BAM](
+            data, stats
+        ).decode_into(self.ops)
+        # Validate once per active row, never once per pileup column.
+        self.quality_length = len(self.row.quality().checked())
+        self.run = _Run(0, start, CigarOp(0, CigarKind.MATCH))
+        self.index = 0
+        self.end = end
+
+    def seek(mut self, position: Int):
+        # Only called inside [start, end). Jump over whole operations when
+        # crossing clipped intervals, including large N runs.
+        while self.run.reference + self.run.op.length <= position:
+            # Leave the cursor on a reference-consuming operation.
+            while True:
+                self.run.advance(self.ops[self.index])
+                self.index += 1
+                if self.run.op.kind.consumes_reference():
+                    break
+
+    def indel(self, position: Int) -> Int:
+        if (
+            position + 1 != self.run.reference + self.run.op.length
+            or self.index == len(self.ops)
+        ):
+            return 0
+        var n = 0
+        if self.ops[self.index].kind == CigarKind.DELETION:
+            if self.run.op.kind != CigarKind.DELETION:
+                for i in range(self.index, len(self.ops)):
+                    if self.ops[i].kind != CigarKind.DELETION:
+                        break
+                    n -= self.ops[i].length
+        else:
+            for i in range(self.index, len(self.ops)):
+                var op = self.ops[i]
+                if op.kind == CigarKind.INSERTION:
+                    n += op.length
+                elif op.kind != CigarKind.PAD:
+                    break
+        return n

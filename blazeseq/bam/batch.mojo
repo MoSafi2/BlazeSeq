@@ -2,32 +2,97 @@
 
 from std.ffi import external_call
 from std.memory import ArcPointer, OwnedPointer
+
 from blazeseq.alignment import AlignmentHeader, AlignmentView, BAM
-from blazeseq.alignment.decoded import _DecodedPool, DecodedAlignmentView
+from blazeseq.alignment.decoded import DecodedAlignmentView, _DecodedPool
 from blazeseq.alignment.fields import _le32
 from blazeseq.alignment.record import _Packed
 from blazeseq.errors import ParseError, _report_diagnostic
 from blazeseq.io import Reader
-from blazeseq.io.readers import _can_prefetch, read_into_span
-from blazeseq.io.bgzf import _BgzfSource, _group_count, _LIMIT
 from blazeseq.io._pool import (
+    _Handle,
     _Opaque,
-    _check,
     _Pool,
     _Task,
-    _Handle,
+    _check,
     _field_slots,
     _ready,
-    _wait,
     _submit,
+    _wait,
 )
+from blazeseq.io.bgzf import _BgzfSource, _LIMIT, _group_count
+from blazeseq.io.readers import _can_prefetch, read_into_span
+
 from .decode import _BamBounds, _body_size
 from .reader import BamReader
 
-
 # Soft limit on speculative field work. An oversized row runs alone.
 comptime _BUDGET = 64 * 1024 * 1024
+
 comptime _RAW = 256 * 1024
+
+# A cache miss allocates normally. A retained window never blocks progress.
+comptime _CACHE_SLOTS = 16
+
+
+@fieldwise_init
+struct AlignmentBatch(Movable, Sized):
+    """Retainable encoded BAM rows. Views borrow this batch."""
+
+    var _window: ArcPointer[_Window]
+    var _start: Int
+    var _end: Int
+
+    def __getitem__(self, i: Int) raises -> type_of(self._at(0)):
+        """Borrow one row using a zero-based index."""
+        if i < 0 or i >= len(self):
+            raise Error("Invalid alignment batch index")
+        return self._at(i)
+
+    def __iter__(ref[_] self) -> _AlignmentRows[origin_of(self)]:
+        return _AlignmentRows(Pointer(to=self), 0)
+
+    def __len__(self) -> Int:
+        return self._end - self._start
+
+    def _at(self, i: Int) -> type_of(self._window[].row(0)):
+        return self._window[].row(self._start + i)
+
+
+struct DecodedBatch(Movable, Sized):
+    """Retainable ordered groups of pooled fields. Rows borrow their group."""
+
+    var _groups: List[_DecodedPool]
+
+    def __init__(out self):
+        self._groups = List[_DecodedPool]()
+
+    def __getitem__(self, i: Int) raises -> type_of(self._row(0, 0)):
+        """Borrow a zero-based row in logarithmic time in the group count."""
+        if i < 0 or i >= len(self):
+            raise Error("Invalid decoded batch index")
+        var lo = 0
+        var hi = len(self._groups) - 1
+        while lo < hi:
+            var mid = (lo + hi) // 2
+            if self._groups[mid].end <= i:
+                lo = mid + 1
+            else:
+                hi = mid
+        return self._row(lo, i - (self._groups[lo - 1].end if lo else 0))
+
+    def __iter__(ref[_] self) -> _DecodedRows[origin_of(self)]:
+        return _DecodedRows(Pointer(to=self), 0, 0)
+
+    def __len__(self) -> Int:
+        return self._groups[len(self._groups) - 1].end if len(
+            self._groups
+        ) else 0
+
+    def _row(
+        self, group: Int, i: Int
+    ) -> DecodedAlignmentView[origin_of(self._groups[0])]:
+        return DecodedAlignmentView(Pointer(to=self._groups[group]), i)
 
 
 @fieldwise_init
@@ -36,10 +101,6 @@ struct _Body(ImplicitlyCopyable):
     var start: Int32
     var end: Int32
     var bounds: _BamBounds
-
-
-# A cache miss allocates normally. A retained window never blocks progress.
-comptime _CACHE_SLOTS = 16
 
 
 struct _Storage(Movable):
@@ -82,16 +143,9 @@ struct _WindowCache(Movable):
             MutUntrackedOrigin
         ]()
 
-    def _lock(self):
+    def __deinit__(deinit self):
         _check(
-            external_call["pthread_mutex_lock", Int32](
-                Pointer(to=self._p[].mutex)
-            )
-        )
-
-    def _unlock(self):
-        _check(
-            external_call["pthread_mutex_unlock", Int32](
+            external_call["pthread_mutex_destroy", Int32](
                 Pointer(to=self._p[].mutex)
             )
         )
@@ -128,9 +182,16 @@ struct _WindowCache(Movable):
         swap(unused, self._p[].items)
         self._unlock()
 
-    def __deinit__(deinit self):
+    def _lock(self):
         _check(
-            external_call["pthread_mutex_destroy", Int32](
+            external_call["pthread_mutex_lock", Int32](
+                Pointer(to=self._p[].mutex)
+            )
+        )
+
+    def _unlock(self):
+        _check(
+            external_call["pthread_mutex_unlock", Int32](
                 Pointer(to=self._p[].mutex)
             )
         )
@@ -154,14 +215,6 @@ struct _Window(Movable):
 
     def __deinit__(deinit self):
         self.cache[].put(self.storage^)
-
-    def _data(
-        self, i: Int
-    ) -> Span[Byte, origin_of(self.storage.data[0], self.storage.split[0])]:
-        ref body = self.storage.rows[i]
-        if body.start < 0:
-            return Span(self.storage.split)[4:]
-        return Span(self.storage.data)[Int(body.start) : Int(body.end)]
 
     def row(
         self, i: Int
@@ -206,65 +259,13 @@ struct _Window(Movable):
             charge += extra
         return n, charge
 
-
-@fieldwise_init
-struct AlignmentBatch(Movable, Sized):
-    """Retainable encoded BAM rows. Views borrow this batch."""
-
-    var _window: ArcPointer[_Window]
-    var _start: Int
-    var _end: Int
-
-    def __len__(self) -> Int:
-        return self._end - self._start
-
-    def _at(self, i: Int) -> type_of(self._window[].row(0)):
-        return self._window[].row(self._start + i)
-
-    def __getitem__(self, i: Int) raises -> type_of(self._at(0)):
-        """Borrow one row using a zero-based index."""
-        if i < 0 or i >= len(self):
-            raise Error("Invalid alignment batch index")
-        return self._at(i)
-
-    def __iter__(ref[_] self) -> _AlignmentRows[origin_of(self)]:
-        return _AlignmentRows(Pointer(to=self), 0)
-
-
-struct DecodedBatch(Movable, Sized):
-    """Retainable ordered groups of pooled fields. Rows borrow their group."""
-
-    var _groups: List[_DecodedPool]
-
-    def __init__(out self):
-        self._groups = List[_DecodedPool]()
-
-    def __len__(self) -> Int:
-        return self._groups[len(self._groups) - 1].end if len(
-            self._groups
-        ) else 0
-
-    def _row(
-        self, group: Int, i: Int
-    ) -> DecodedAlignmentView[origin_of(self._groups[0])]:
-        return DecodedAlignmentView(Pointer(to=self._groups[group]), i)
-
-    def __getitem__(self, i: Int) raises -> type_of(self._row(0, 0)):
-        """Borrow a zero-based row in logarithmic time in the group count."""
-        if i < 0 or i >= len(self):
-            raise Error("Invalid decoded batch index")
-        var lo = 0
-        var hi = len(self._groups) - 1
-        while lo < hi:
-            var mid = (lo + hi) // 2
-            if self._groups[mid].end <= i:
-                lo = mid + 1
-            else:
-                hi = mid
-        return self._row(lo, i - (self._groups[lo - 1].end if lo else 0))
-
-    def __iter__(ref[_] self) -> _DecodedRows[origin_of(self)]:
-        return _DecodedRows(Pointer(to=self), 0, 0)
+    def _data(
+        self, i: Int
+    ) -> Span[Byte, origin_of(self.storage.data[0], self.storage.split[0])]:
+        ref body = self.storage.rows[i]
+        if body.start < 0:
+            return Span(self.storage.split)[4:]
+        return Span(self.storage.data)[Int(body.start) : Int(body.end)]
 
 
 @fieldwise_init
@@ -332,7 +333,10 @@ struct _Job(_Task):
 
 
 struct _Batches[R: Reader, decoded: Bool](Movable):
+    # Compile-time members
     comptime Element = DecodedBatch if Self.decoded else AlignmentBatch
+
+    # Fields
     var _src: BamReader[Self.R]
     var _header: ArcPointer[AlignmentHeader]
     var _limit: Int
@@ -353,6 +357,7 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
     var _prefetch: Bool
     var _frame_done: Bool
 
+    # Lifecycle methods
     def __init__(out self, var src: BamReader[Self.R], limit: Int) raises:
         if limit < 1:
             raise Error("max_records must be positive")
@@ -389,6 +394,26 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
         self._pending = None
         self._done = False
 
+    def __deinit__(deinit self):
+        # The worker queue borrows fixed slots in _jobs.
+        self._close()
+
+    # Operators
+    def __iter__(mut self) -> _BatchIter[Self.R, Self.decoded, origin_of(self)]:
+        return _BatchIter(Pointer(to=self))
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(mut self) raises StopIteration -> Self.Element:
+        try:
+            if case .some(var batch) = self.next_batch():
+                return batch^
+        except e:
+            _report_diagnostic(e)
+        raise StopIteration()
+
+    # Public methods
     def header(ref[_] self) -> ref[self] AlignmentHeader:
         """Borrow the stream dictionary."""
         return self._header[]
@@ -397,6 +422,33 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
         """Check the final member only after clean exhaustion."""
         return self._done and self._src.missing_eof_marker()
 
+    def next_batch(mut self) raises ParseError -> Optional[Self.Element]:
+        """Deliver valid rows before any later framing or decoding error."""
+        if self._done:
+            return None
+        comptime if Self.decoded:
+            self._dispatch()
+            var batch = self._collect()
+            if len(batch):
+                var result: Self.Element = batch^
+                return Optional[Self.Element](result^)
+        else:
+            self._fill()
+            if self._window:
+                var n = min(
+                    len(self._window.value()[].storage.rows) - self._index,
+                    self._limit,
+                )
+                var result: Self.Element = self._take(n)
+                return Optional[Self.Element](result^)
+        self._done = True
+        self._close()
+        if self._pending:
+            self._src._failed = True
+            raise self._pending.take()
+        return None
+
+    # Private helpers
     def _executor(mut self) -> _Handle:
         comptime if conforms_to(Self.R, _BgzfSource):
             return self._src._buffer.source._executor()
@@ -409,10 +461,6 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
             self._src._buffer.source._close()
         elif Self.decoded:
             self._plain.value().close()
-
-    def __deinit__(deinit self):
-        # The worker queue borrows fixed slots in _jobs.
-        self._close()
 
     def _read(mut self, mut data: List[Byte]) raises -> Bool:
         # Respect unread bytes after the header, seek or scalar traversal.
@@ -566,46 +614,6 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
                 self._window = None
                 self._close()
         return batch^
-
-    def next_batch(mut self) raises ParseError -> Optional[Self.Element]:
-        """Deliver valid rows before any later framing or decoding error."""
-        if self._done:
-            return None
-        comptime if Self.decoded:
-            self._dispatch()
-            var batch = self._collect()
-            if len(batch):
-                var result: Self.Element = batch^
-                return Optional[Self.Element](result^)
-        else:
-            self._fill()
-            if self._window:
-                var n = min(
-                    len(self._window.value()[].storage.rows) - self._index,
-                    self._limit,
-                )
-                var result: Self.Element = self._take(n)
-                return Optional[Self.Element](result^)
-        self._done = True
-        self._close()
-        if self._pending:
-            self._src._failed = True
-            raise self._pending.take()
-        return None
-
-    def __iter__(mut self) -> _BatchIter[Self.R, Self.decoded, origin_of(self)]:
-        return _BatchIter(Pointer(to=self))
-
-    def __iter__(var self) -> Self:
-        return self^
-
-    def __next__(mut self) raises StopIteration -> Self.Element:
-        try:
-            if case .some(var batch) = self.next_batch():
-                return batch^
-        except e:
-            _report_diagnostic(e)
-        raise StopIteration()
 
 
 @fieldwise_init

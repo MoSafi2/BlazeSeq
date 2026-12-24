@@ -1,146 +1,39 @@
 """Shared alignment operations and storage. Starts are zero based."""
 
-from blazeseq.features import Position, Interval, Region
-from blazeseq.bam.fields import _BamQuality, _BamCigar
 from blazeseq.bam.decode import _BamBounds, _check_id, _check_position
-from .projection import AlignedPair, _Blocks, _Pairs, _Run
-from .reader import _ReaderRow
+from blazeseq.bam.fields import _BamCigar, _BamQuality
+from blazeseq.features import Interval, Position, Region
+
 from .decoded import DecodedAlignment
+from .fields import (
+    AlignmentBases,
+    AlignmentCigar,
+    AlignmentQuality,
+    AlignmentSequence,
+    BAM,
+    CigarKind,
+    CigarOp,
+    CigarOperations,
+    QualityScores,
+    SAM,
+    _CigarStats,
+)
 from .modifications import (
     BaseModificationGroup,
     ModificationError,
-    _parse_modifications,
     _lookup_modification,
+    _parse_modifications,
     _validate_mn,
 )
+from .projection import AlignedPair, _Blocks, _Pairs, _Run
+from .reader import _ReaderRow
 from .tags import AlignmentTags, TagCollection, _validate_tags
-from .fields import (
-    AlignmentBases,
-    QualityScores,
-    AlignmentSequence,
-    AlignmentCigar,
-    CigarOperations,
-    CigarOp,
-    CigarKind,
-    _CigarStats,
-    AlignmentQuality,
-    SAM,
-    BAM,
-)
-
-
-@fieldwise_init
-struct AlignmentFlags(Equatable, ImplicitlyCopyable):
-    """SAM bit mask. Mapping state is independent of whether POS is present."""
-
-    var bits: UInt16
-    """Original 16-bit SAM flag mask."""
-
-    comptime PAIRED = Self(0x001)
-    """Mask for is_paired()."""
-    comptime PROPER_PAIR = Self(0x002)
-    """Mask for is_proper_pair()."""
-    comptime UNMAPPED = Self(0x004)
-    """Mask for is_unmapped()."""
-    comptime MATE_UNMAPPED = Self(0x008)
-    """Mask for is_mate_unmapped()."""
-    comptime REVERSE = Self(0x010)
-    """Mask for is_reverse()."""
-    comptime MATE_REVERSE = Self(0x020)
-    """Mask for is_mate_reverse()."""
-    comptime FIRST_SEGMENT = Self(0x040)
-    """Mask for is_first_segment()."""
-    comptime LAST_SEGMENT = Self(0x080)
-    """Mask for is_last_segment()."""
-    comptime SECONDARY = Self(0x100)
-    """Mask for is_secondary()."""
-    comptime QC_FAIL = Self(0x200)
-    """Mask for is_qc_fail()."""
-    comptime DUPLICATE = Self(0x400)
-    """Mask for is_duplicate()."""
-    comptime SUPPLEMENTARY = Self(0x800)
-    """Mask for is_supplementary()."""
-
-    def __eq__(self, other: Self) -> Bool:
-        """Compare all 16 bits, including reserved bits."""
-        return self.bits == other.bits
-
-    def __or__(self, other: Self) -> Self:
-        """Combine two flag masks."""
-        return Self(self.bits | other.bits)
-
-    def __and__(self, other: Self) -> Self:
-        """Keep bits common to both masks."""
-        return Self(self.bits & other.bits)
-
-    def __xor__(self, other: Self) -> Self:
-        """Keep bits set in exactly one mask."""
-        return Self(self.bits ^ other.bits)
-
-    def contains(self, mask: Self) -> Bool:
-        """Return whether every bit in the mask is set."""
-        return (self.bits & mask.bits) == mask.bits
-
-    def intersects(self, mask: Self) -> Bool:
-        """Return whether any bit in the mask is set."""
-        return (self.bits & mask.bits) != 0
-
-    def is_paired(self) -> Bool:
-        """Return whether the template has multiple segments."""
-        return self.contains(Self.PAIRED)
-
-    def is_proper_pair(self) -> Bool:
-        """Return the aligner's proper-pair flag."""
-        return self.contains(Self.PROPER_PAIR)
-
-    def is_mate_unmapped(self) -> Bool:
-        """Return whether the mate is flagged unmapped."""
-        return self.contains(Self.MATE_UNMAPPED)
-
-    def is_mate_reverse(self) -> Bool:
-        """Return whether the mate is on the reverse strand."""
-        return self.contains(Self.MATE_REVERSE)
-
-    def is_first_segment(self) -> Bool:
-        """Return the first-segment flag."""
-        return self.contains(Self.FIRST_SEGMENT)
-
-    def is_last_segment(self) -> Bool:
-        """Return the last-segment flag."""
-        return self.contains(Self.LAST_SEGMENT)
-
-    def is_qc_fail(self) -> Bool:
-        """Return whether the read failed vendor quality checks."""
-        return self.contains(Self.QC_FAIL)
-
-    def is_unmapped(self) -> Bool:
-        """Return the unmapped flag, independent of stored coordinates."""
-        return self.contains(Self.UNMAPPED)
-
-    def is_reverse(self) -> Bool:
-        """Return whether the sequence is reverse complemented."""
-        return self.contains(Self.REVERSE)
-
-    def is_secondary(self) -> Bool:
-        """Return the secondary alignment flag."""
-        return self.contains(Self.SECONDARY)
-
-    def is_duplicate(self) -> Bool:
-        """Return the optical or PCR duplicate flag."""
-        return self.contains(Self.DUPLICATE)
-
-    def is_supplementary(self) -> Bool:
-        """Return the supplementary alignment flag."""
-        return self.contains(Self.SUPPLEMENTARY)
-
-    def is_primary(self) -> Bool:
-        """Return true when neither secondary nor supplementary."""
-        return not (self.is_secondary() or self.is_supplementary())
 
 
 trait Alignment:
     """Common operations on borrowed and owned alignments."""
 
+    # Compile-time members
     comptime Name[borrow: ImmOrigin]: Writable & ImplicitlyCopyable & Deinitable
     """Borrowed query name."""
     comptime ReferenceName[
@@ -149,7 +42,14 @@ trait Alignment:
     """Reference names may borrow a separate header."""
     comptime Tags[borrow: ImmOrigin]: TagCollection
     """Auxiliary fields in record order."""
+    comptime Sequence[borrow: ImmOrigin]: AlignmentBases
+    """Borrowed sequence type."""
+    comptime Quality[borrow: ImmOrigin]: QualityScores
+    """Borrowed quality type."""
+    comptime Cigar[borrow: ImmOrigin]: CigarOperations
+    """Borrowed CIGAR type."""
 
+    # Required methods
     def qname[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Name[borrow]:
         """Borrow the query name."""
         ...
@@ -171,6 +71,53 @@ trait Alignment:
         """
         ...
 
+    def sequence[borrow: ImmOrigin](ref[borrow] self) -> Self.Sequence[borrow]:
+        """Borrow bases in stored orientation, indexed as ASCII bytes."""
+        ...
+
+    def quality[
+        borrow: ImmOrigin
+    ](ref[borrow] self) raises -> Self.Quality[borrow]:
+        """Borrow numeric Phred scores, empty when missing."""
+        ...
+
+    def cigar[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Cigar[borrow]:
+        """Borrow the logical CIGAR for typed iteration and formatting."""
+        ...
+
+    def flags(self) -> AlignmentFlags:
+        """Return the complete SAM flag mask."""
+        ...
+
+    def reference_id(self) raises -> Optional[Int]:
+        """Return the zero-based dictionary index if available."""
+        ...
+
+    def mate_reference_id(self) raises -> Optional[Int]:
+        """Return the zero-based mate dictionary index if available."""
+        ...
+
+    def start(self) raises -> Optional[Int]:
+        """Return the zero-based alignment start if available."""
+        ...
+
+    def mapping_quality(self) -> Optional[Byte]:
+        """Return MAPQ, treating 255 as unavailable."""
+        ...
+
+    def mate_start(self) raises -> Optional[Int]:
+        """Return the zero-based mate start if available."""
+        ...
+
+    def template_length(self) -> Int:
+        """Return the signed template length."""
+        ...
+
+    def sequence_length(self) -> Int:
+        """Count stored bases, returning zero for missing sequence."""
+        ...
+
+    # Default implementations
     def tag[
         borrow: ImmOrigin
     ](ref[borrow] self, name: StringSpan) raises -> Optional[
@@ -216,27 +163,6 @@ trait Alignment:
                 List[BaseModificationGroup], ModificationError
             ](parse, ModificationError(.invalid_tag_type, None, None))
         return None
-
-    comptime Sequence[borrow: ImmOrigin]: AlignmentBases
-    """Borrowed sequence type."""
-    comptime Quality[borrow: ImmOrigin]: QualityScores
-    """Borrowed quality type."""
-    comptime Cigar[borrow: ImmOrigin]: CigarOperations
-    """Borrowed CIGAR type."""
-
-    def sequence[borrow: ImmOrigin](ref[borrow] self) -> Self.Sequence[borrow]:
-        """Borrow bases in stored orientation, indexed as ASCII bytes."""
-        ...
-
-    def quality[
-        borrow: ImmOrigin
-    ](ref[borrow] self) raises -> Self.Quality[borrow]:
-        """Borrow numeric Phred scores, empty when missing."""
-        ...
-
-    def cigar[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Cigar[borrow]:
-        """Borrow the logical CIGAR for typed iteration and formatting."""
-        ...
 
     def phred(self, index: Int) raises -> Byte:
         """Read a numeric Phred score by zero-based index."""
@@ -330,11 +256,6 @@ trait Alignment:
             UInt64(start), _validated_end=UInt64(start + self._overlap_span())
         )
 
-    def _overlap_span(self) raises -> Int:
-        return 1 if self.flags().is_unmapped() else max(
-            1, self.reference_span()
-        )
-
     def overlap_end(self) raises -> Optional[Int]:
         guard case .some(start) = self.start() else:
             return None
@@ -358,119 +279,11 @@ trait Alignment:
                 )
         return False
 
-    def flags(self) -> AlignmentFlags:
-        """Return the complete SAM flag mask."""
-        ...
-
-    def reference_id(self) raises -> Optional[Int]:
-        """Return the zero-based dictionary index if available."""
-        ...
-
-    def mate_reference_id(self) raises -> Optional[Int]:
-        """Return the zero-based mate dictionary index if available."""
-        ...
-
-    def start(self) raises -> Optional[Int]:
-        """Return the zero-based alignment start if available."""
-        ...
-
-    def mapping_quality(self) -> Optional[Byte]:
-        """Return MAPQ, treating 255 as unavailable."""
-        ...
-
-    def mate_start(self) raises -> Optional[Int]:
-        """Return the zero-based mate start if available."""
-        ...
-
-    def template_length(self) -> Int:
-        """Return the signed template length."""
-        ...
-
-    def sequence_length(self) -> Int:
-        """Count stored bases, returning zero for missing sequence."""
-        ...
-
-
-@fieldwise_init
-struct _Slice(ImplicitlyCopyable):
-    var start: Int
-    var end: Int
-
-    def get[o: ImmOrigin](self, data: Span[Byte, o]) -> Span[Byte, o]:
-        return data[self.start : self.end]
-
-    def text[o: ImmOrigin](self, data: Span[Byte, o]) -> StringSpan[origin=o]:
-        return StringSpan(unsafe_from_utf8=self.get(data))
-
-
-@fieldwise_init
-struct _Core(ImplicitlyCopyable):
-    # BAM stores signed 32-bit coordinates. SAM checks them before narrowing.
-    # Dictionary indices stay machine-sized for headerless and text SAM.
-    var ref_id: Int
-    var mate_id: Int
-    var pos: Int32
-    var mate_pos: Int32
-    var tlen: Int32
-    var flags: AlignmentFlags
-    var mapq: Byte
-
-    @staticmethod
-    def missing() -> Self:
-        return Self(-1, -1, -1, -1, 0, AlignmentFlags.UNMAPPED, 255)
-
-
-@fieldwise_init
-struct _Layout(ImplicitlyCopyable):
-    # Reference offsets address the name dictionary for borrowed BAM rows.
-    # Other offsets are relative to the record, never to its input buffer.
-    var name: _Slice
-    var reference: _Slice
-    var cigar: _Slice
-    var stats: _CigarStats
-    var mate: _Slice
-    var bases: _Slice
-    var scores: _Slice
-    var tags_start: Int
-    var core: _Core
-
-    def sequence_length[e: Int](self) -> Int:
-        comptime if e == SAM:
-            return self.bases.end - self.bases.start
-        # Physical QUAL contains a byte per base even for missing scores.
-        return self.tags_start - self.scores.start
-
-    def _same_reference(self) -> Bool:
-        # Equal *unresolved* SAM IDs can name distinct references. Use the
-        # actual slices, which also handle RNEXT "=" without string compares.
-        return (
-            self.reference.start == self.mate.start
-            and self.reference.end == self.mate.end
+    # Private helpers
+    def _overlap_span(self) raises -> Int:
+        return 1 if self.flags().is_unmapped() else max(
+            1, self.reference_span()
         )
-
-    def sequence_view[
-        encoding: Int, o: ImmOrigin
-    ](self, data: Span[Byte, o]) -> AlignmentSequence[o, encoding]:
-        return AlignmentSequence[o, encoding](
-            self.bases.get(data),
-            self.sequence_length[encoding](),
-        )
-
-    def quality_view[
-        e: Int, o: ImmOrigin
-    ](self, data: Span[Byte, o]) -> AlignmentQuality[o, e == SAM]:
-        return AlignmentQuality[o, e == SAM](self.scores.get(data))
-
-    def cigar_view[
-        e: Int, o: ImmOrigin
-    ](self, data: Span[Byte, o]) -> AlignmentCigar[o, e != SAM]:
-        return AlignmentCigar[o, e != SAM](self.cigar.get(data), self.stats)
-
-
-def _position(value: Int) -> Optional[Int]:
-    if value < 0:
-        return None
-    return value
 
 
 trait _AlignmentScalars(Alignment):
@@ -514,10 +327,10 @@ trait _DecodedScalars(_AlignmentScalars):
 trait _EncodedAlignment(_AlignmentScalars):
     """Encoded rows check each fallible field on access."""
 
+    comptime _is_bam: Bool
+
     def _id(self, mate: Bool) raises -> Int:
         ...
-
-    comptime _is_bam: Bool
 
     def is_bam(self) -> Bool:
         """Return whether the backing record uses BAM encoding."""
@@ -541,11 +354,116 @@ trait _EncodedAlignment(_AlignmentScalars):
 
 
 @fieldwise_init
-struct _Packed[Names: ImplicitlyCopyable & Deinitable](ImplicitlyCopyable):
-    """Borrow dictionary locations or keep only the retained name offsets."""
+struct AlignmentFlags(Equatable, ImplicitlyCopyable):
+    """SAM bit mask. Mapping state is independent of whether POS is present."""
 
-    var bounds: _BamBounds
-    var names: Self.Names
+    # Compile-time members
+    comptime PAIRED = Self(0x001)
+    """Mask for is_paired()."""
+    comptime PROPER_PAIR = Self(0x002)
+    """Mask for is_proper_pair()."""
+    comptime UNMAPPED = Self(0x004)
+    """Mask for is_unmapped()."""
+    comptime MATE_UNMAPPED = Self(0x008)
+    """Mask for is_mate_unmapped()."""
+    comptime REVERSE = Self(0x010)
+    """Mask for is_reverse()."""
+    comptime MATE_REVERSE = Self(0x020)
+    """Mask for is_mate_reverse()."""
+    comptime FIRST_SEGMENT = Self(0x040)
+    """Mask for is_first_segment()."""
+    comptime LAST_SEGMENT = Self(0x080)
+    """Mask for is_last_segment()."""
+    comptime SECONDARY = Self(0x100)
+    """Mask for is_secondary()."""
+    comptime QC_FAIL = Self(0x200)
+    """Mask for is_qc_fail()."""
+    comptime DUPLICATE = Self(0x400)
+    """Mask for is_duplicate()."""
+    comptime SUPPLEMENTARY = Self(0x800)
+    """Mask for is_supplementary()."""
+
+    # Fields
+    var bits: UInt16
+    """Original 16-bit SAM flag mask."""
+
+    # Operators
+    def __eq__(self, other: Self) -> Bool:
+        """Compare all 16 bits, including reserved bits."""
+        return self.bits == other.bits
+
+    def __or__(self, other: Self) -> Self:
+        """Combine two flag masks."""
+        return Self(self.bits | other.bits)
+
+    def __and__(self, other: Self) -> Self:
+        """Keep bits common to both masks."""
+        return Self(self.bits & other.bits)
+
+    def __xor__(self, other: Self) -> Self:
+        """Keep bits set in exactly one mask."""
+        return Self(self.bits ^ other.bits)
+
+    # Public methods
+    def contains(self, mask: Self) -> Bool:
+        """Return whether every bit in the mask is set."""
+        return (self.bits & mask.bits) == mask.bits
+
+    def intersects(self, mask: Self) -> Bool:
+        """Return whether any bit in the mask is set."""
+        return (self.bits & mask.bits) != 0
+
+    def is_paired(self) -> Bool:
+        """Return whether the template has multiple segments."""
+        return self.contains(Self.PAIRED)
+
+    def is_proper_pair(self) -> Bool:
+        """Return the aligner's proper-pair flag."""
+        return self.contains(Self.PROPER_PAIR)
+
+    def is_mate_unmapped(self) -> Bool:
+        """Return whether the mate is flagged unmapped."""
+        return self.contains(Self.MATE_UNMAPPED)
+
+    def is_mate_reverse(self) -> Bool:
+        """Return whether the mate is on the reverse strand."""
+        return self.contains(Self.MATE_REVERSE)
+
+    def is_first_segment(self) -> Bool:
+        """Return the first-segment flag."""
+        return self.contains(Self.FIRST_SEGMENT)
+
+    def is_last_segment(self) -> Bool:
+        """Return the last-segment flag."""
+        return self.contains(Self.LAST_SEGMENT)
+
+    def is_qc_fail(self) -> Bool:
+        """Return whether the read failed vendor quality checks."""
+        return self.contains(Self.QC_FAIL)
+
+    def is_unmapped(self) -> Bool:
+        """Return the unmapped flag, independent of stored coordinates."""
+        return self.contains(Self.UNMAPPED)
+
+    def is_reverse(self) -> Bool:
+        """Return whether the sequence is reverse complemented."""
+        return self.contains(Self.REVERSE)
+
+    def is_secondary(self) -> Bool:
+        """Return the secondary alignment flag."""
+        return self.contains(Self.SECONDARY)
+
+    def is_duplicate(self) -> Bool:
+        """Return the optical or PCR duplicate flag."""
+        return self.contains(Self.DUPLICATE)
+
+    def is_supplementary(self) -> Bool:
+        """Return the supplementary alignment flag."""
+        return self.contains(Self.SUPPLEMENTARY)
+
+    def is_primary(self) -> Bool:
+        """Return true when neither secondary nor supplementary."""
+        return not (self.is_secondary() or self.is_supplementary())
 
 
 @fieldwise_init
@@ -559,6 +477,7 @@ struct AlignmentView[
     checked() to reuse a validated field. Use validate() for the entire row.
     """
 
+    # Compile-time members
     comptime Name[borrow: ImmOrigin] = StringSpan[origin=Self.o]
     """Query name borrowed from record bytes."""
     comptime ReferenceName[borrow: ImmOrigin] = StringSpan[origin=Self.h]
@@ -579,14 +498,17 @@ struct AlignmentView[
         Self.o
     ] if Self.encoding == BAM else AlignmentCigar[Self.o, Self.encoding != SAM]
     """Borrowed CIGAR type."""
-
     comptime _LayoutType = _Packed[
         _Slice if Self.retained else Span[_Slice, Self.h]
     ] if Self.encoding == BAM else _Layout
+    comptime _is_bam = Self.encoding != SAM
+
+    # Fields
     var _data: Span[Byte, Self.o]
     var _layout: Self._LayoutType
     var _references: Span[Byte, Self.h]
 
+    # Lifecycle methods
     @implicit
     def __init__[
         src: ImmOrigin, e: Int
@@ -599,6 +521,7 @@ struct AlignmentView[
         """Borrow an encoded owner without copying its bytes."""
         self = record.view()
 
+    # Trait implementations
     @inline(.always)
     def _core(self) -> _Core:
         comptime if Self.encoding == BAM:
@@ -615,39 +538,6 @@ struct AlignmentView[
                 if id < -1 or id >= len(self._layout.names):
                     raise Error("Invalid BAM reference ID")
         return id
-
-    @inline(.always)
-    def _ref_slice(self, mate: Bool) -> _Slice:
-        comptime if Self.encoding == BAM:
-            var names = self._layout.names
-            comptime if Self.retained:
-                if mate and self._core().mate_id != self._core().ref_id:
-                    return _Slice(names.end, len(self._references))
-                return names
-            else:
-                var id = self._core().mate_id if mate else self._core().ref_id
-                if id < 0 or id >= len(names):
-                    return _Slice(0, 0)
-                return names[id]
-        else:
-            return self._layout.mate if mate else self._layout.reference
-
-    comptime _is_bam = Self.encoding != SAM
-
-    @inline(.always)
-    def _checked_layout(self) raises -> _Layout:
-        comptime if Self.encoding == BAM:
-            return self._layout.bounds.checked(
-                self._data,
-                self._core(),
-                self._ref_slice(False),
-                self._ref_slice(True),
-            )
-        else:
-            comptime if Self.encoding == SAM:
-                if len(self.raw_tags()):
-                    _validate_tags(self.raw_tags(), False)
-            return self._layout
 
     def qname[
         borrow: ImmOrigin
@@ -712,10 +602,6 @@ struct AlignmentView[
         else:
             return self._layout.cigar_view[Self.encoding](self._data)
 
-    def validate(self) raises:
-        """Finish all deferred checks without copying or decoding the row."""
-        _ = self._checked_layout()
-
     def tags[
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> AlignmentTags[Self.o]:
@@ -729,13 +615,6 @@ struct AlignmentView[
             if Self.encoding == SAM and len(self.raw_tags()):
                 _validate_tags(self.raw_tags(), False)
         return AlignmentTags(_checked=self.raw_tags(), packed=self.is_bam())
-
-    def raw_tags(self) -> Span[Byte, Self.o]:
-        """Native auxiliary bytes. This intentionally skips deferred checks."""
-        comptime if Self.encoding == BAM:
-            return self._data[Int(self._layout.bounds.aux) :]
-        else:
-            return self._data[self._layout.tags_start :]
 
     def _store[e: Int](self, mut record: AlignmentRecord[e]):
         # A reader and its borrowed row have the same encoding.
@@ -756,6 +635,50 @@ struct AlignmentView[
             rebind[AlignmentView[Self.o, Self.h, e, Self.retained]](self)
         )
 
+    # Public methods
+    def validate(self) raises:
+        """Finish all deferred checks without copying or decoding the row."""
+        _ = self._checked_layout()
+
+    def raw_tags(self) -> Span[Byte, Self.o]:
+        """Native auxiliary bytes. This intentionally skips deferred checks."""
+        comptime if Self.encoding == BAM:
+            return self._data[Int(self._layout.bounds.aux) :]
+        else:
+            return self._data[self._layout.tags_start :]
+
+    # Private helpers
+    @inline(.always)
+    def _ref_slice(self, mate: Bool) -> _Slice:
+        comptime if Self.encoding == BAM:
+            var names = self._layout.names
+            comptime if Self.retained:
+                if mate and self._core().mate_id != self._core().ref_id:
+                    return _Slice(names.end, len(self._references))
+                return names
+            else:
+                var id = self._core().mate_id if mate else self._core().ref_id
+                if id < 0 or id >= len(names):
+                    return _Slice(0, 0)
+                return names[id]
+        else:
+            return self._layout.mate if mate else self._layout.reference
+
+    @inline(.always)
+    def _checked_layout(self) raises -> _Layout:
+        comptime if Self.encoding == BAM:
+            return self._layout.bounds.checked(
+                self._data,
+                self._core(),
+                self._ref_slice(False),
+                self._ref_slice(True),
+            )
+        else:
+            comptime if Self.encoding == SAM:
+                if len(self.raw_tags()):
+                    _validate_tags(self.raw_tags(), False)
+            return self._layout
+
 
 struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
     """Reusable encoded alignment. Borrowed fields expire on replacement.
@@ -764,8 +687,8 @@ struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
     infer the encoding from a view. Replacement requires the same encoding.
     """
 
+    # Compile-time members
     comptime _LayoutType = _Packed[_Slice] if Self.encoding == BAM else _Layout
-
     # Project the list element origin from a hypothetical borrow of the owner.
     comptime _DataOrigin[borrow: ImmOrigin] = type_of(
         Span(Span[Self, borrow]()[0]._data)
@@ -785,10 +708,13 @@ struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
     """Borrowed quality type."""
     comptime Cigar[borrow: ImmOrigin] = Self._View[borrow].Cigar[borrow]
     """Borrowed CIGAR type."""
+    comptime _is_bam = Self.encoding == BAM
 
+    # Fields
     var _data: List[Byte]
     var _layout: Self._LayoutType
 
+    # Lifecycle methods
     def __init__(out self):
         """Create an unmapped record with missing fields."""
         comptime assert Self.encoding == SAM or Self.encoding == BAM
@@ -825,62 +751,12 @@ struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
         self._data = List[Byte]()
         self._layout = AlignmentRecord[e]._copy_into(self._data, row)
 
-    def replace[
-        o: ImmOrigin, h: ImmOrigin, r: Bool
-    ](mut self, row: AlignmentView[o, h, Self.encoding, r]):
-        """Copy an alignment of the same format, reusing this record's storage.
-        """
-        self._layout = Self._copy_into(self._data, row)
-
-    @staticmethod
-    def _copy_into[
-        o: ImmOrigin, h: ImmOrigin, r: Bool
-    ](
-        mut dst: List[Byte], row: AlignmentView[o, h, Self.encoding, r]
-    ) -> Self._LayoutType:
-        dst.clear()
-        comptime if Self.encoding == BAM:
-            var reference = row._ref_slice(False).get(row._references)
-            var core = row._core()
-            var mate = row._references[:0]
-            if core.ref_id != core.mate_id:
-                mate = row._ref_slice(True).get(row._references)
-            var end = len(row._data)
-            var split = end + len(reference)
-            dst.reserve(split + len(mate))
-            dst.extend(row._data)
-            dst.extend(reference)
-            if len(mate):
-                dst.extend(mate)
-            # RNAME follows the body. A distinct RNEXT occupies the tail.
-            return _Packed(row._layout.bounds, _Slice(end, split))
-        else:
-            dst.extend(row._data)
-            return row._layout
-
-    def view(
-        self,
-    ) -> AlignmentView[
-        type_of(Span(self._data)).origin, encoding=Self.encoding, retained=True
-    ]:
-        """Borrow the retained row until replacement."""
-        var data = Span(self._data)
-        comptime V = AlignmentView[
-            type_of(data).origin, encoding=Self.encoding, retained=True
-        ]
-        var layout: V._LayoutType = self._layout
-        var end = len(data)
-        comptime if Self.encoding == BAM:
-            end = self._layout.names.start
-        return V(data[:end], layout, data)
-
+    # Trait implementations
     def _core(self) -> _Core:
         return self.view()._core()
 
     def _id(self, mate: Bool) raises -> Int:
         return self.view()._id(mate)
-
-    comptime _is_bam = Self.encoding == BAM
 
     def sequence_length(self) -> Int:
         return self.view().sequence_length()
@@ -913,14 +789,155 @@ struct AlignmentRecord[encoding: Int](Movable, _EncodedAlignment):
         """Borrow the logical CIGAR for typed iteration and formatting."""
         return self.view().cigar()
 
-    def validate(self) raises:
-        """Finish any deferred checks on the retained encoded bytes."""
-        self.view().validate()
-
     def tags[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Tags[borrow]:
         """Borrow checked tags. Reuse this collection for multiple lookups."""
         return self.view().tags()
 
+    # Public methods
+    def replace[
+        o: ImmOrigin, h: ImmOrigin, r: Bool
+    ](mut self, row: AlignmentView[o, h, Self.encoding, r]):
+        """Copy an alignment of the same format, reusing this record's storage.
+        """
+        self._layout = Self._copy_into(self._data, row)
+
+    def view(
+        self,
+    ) -> AlignmentView[
+        type_of(Span(self._data)).origin, encoding=Self.encoding, retained=True
+    ]:
+        """Borrow the retained row until replacement."""
+        var data = Span(self._data)
+        comptime V = AlignmentView[
+            type_of(data).origin, encoding=Self.encoding, retained=True
+        ]
+        var layout: V._LayoutType = self._layout
+        var end = len(data)
+        comptime if Self.encoding == BAM:
+            end = self._layout.names.start
+        return V(data[:end], layout, data)
+
+    def validate(self) raises:
+        """Finish any deferred checks on the retained encoded bytes."""
+        self.view().validate()
+
     def raw_tags(self) -> Span[Byte, type_of(Span(self._data)).origin]:
         """Native auxiliary bytes. This intentionally skips deferred checks."""
         return self.view().raw_tags()
+
+    # Private helpers
+    @staticmethod
+    def _copy_into[
+        o: ImmOrigin, h: ImmOrigin, r: Bool
+    ](
+        mut dst: List[Byte], row: AlignmentView[o, h, Self.encoding, r]
+    ) -> Self._LayoutType:
+        dst.clear()
+        comptime if Self.encoding == BAM:
+            var reference = row._ref_slice(False).get(row._references)
+            var core = row._core()
+            var mate = row._references[:0]
+            if core.ref_id != core.mate_id:
+                mate = row._ref_slice(True).get(row._references)
+            var end = len(row._data)
+            var split = end + len(reference)
+            dst.reserve(split + len(mate))
+            dst.extend(row._data)
+            dst.extend(reference)
+            if len(mate):
+                dst.extend(mate)
+            # RNAME follows the body. A distinct RNEXT occupies the tail.
+            return _Packed(row._layout.bounds, _Slice(end, split))
+        else:
+            dst.extend(row._data)
+            return row._layout
+
+
+@fieldwise_init
+struct _Slice(ImplicitlyCopyable):
+    var start: Int
+    var end: Int
+
+    def get[o: ImmOrigin](self, data: Span[Byte, o]) -> Span[Byte, o]:
+        return data[self.start : self.end]
+
+    def text[o: ImmOrigin](self, data: Span[Byte, o]) -> StringSpan[origin=o]:
+        return StringSpan(unsafe_from_utf8=self.get(data))
+
+
+@fieldwise_init
+struct _Core(ImplicitlyCopyable):
+    # BAM stores signed 32-bit coordinates. SAM checks them before narrowing.
+    # Dictionary indices stay machine-sized for headerless and text SAM.
+    var ref_id: Int
+    var mate_id: Int
+    var pos: Int32
+    var mate_pos: Int32
+    var tlen: Int32
+    var flags: AlignmentFlags
+    var mapq: Byte
+
+    @staticmethod
+    def missing() -> Self:
+        return Self(-1, -1, -1, -1, 0, AlignmentFlags.UNMAPPED, 255)
+
+
+@fieldwise_init
+struct _Layout(ImplicitlyCopyable):
+    # Reference offsets address the name dictionary for borrowed BAM rows.
+    # Other offsets are relative to the record, never to its input buffer.
+    var name: _Slice
+    var reference: _Slice
+    var cigar: _Slice
+    var stats: _CigarStats
+    var mate: _Slice
+    var bases: _Slice
+    var scores: _Slice
+    var tags_start: Int
+    var core: _Core
+
+    def sequence_length[e: Int](self) -> Int:
+        comptime if e == SAM:
+            return self.bases.end - self.bases.start
+        # Physical QUAL contains a byte per base even for missing scores.
+        return self.tags_start - self.scores.start
+
+    def sequence_view[
+        encoding: Int, o: ImmOrigin
+    ](self, data: Span[Byte, o]) -> AlignmentSequence[o, encoding]:
+        return AlignmentSequence[o, encoding](
+            self.bases.get(data),
+            self.sequence_length[encoding](),
+        )
+
+    def quality_view[
+        e: Int, o: ImmOrigin
+    ](self, data: Span[Byte, o]) -> AlignmentQuality[o, e == SAM]:
+        return AlignmentQuality[o, e == SAM](self.scores.get(data))
+
+    def cigar_view[
+        e: Int, o: ImmOrigin
+    ](self, data: Span[Byte, o]) -> AlignmentCigar[o, e != SAM]:
+        return AlignmentCigar[o, e != SAM](self.cigar.get(data), self.stats)
+
+    def _same_reference(self) -> Bool:
+        # Equal *unresolved* SAM IDs can name distinct references. Use the
+        # actual slices, which also handle RNEXT "=" without string compares.
+        return (
+            self.reference.start == self.mate.start
+            and self.reference.end == self.mate.end
+        )
+
+
+@fieldwise_init
+struct _Packed[Names: ImplicitlyCopyable & Deinitable](ImplicitlyCopyable):
+    """Borrow dictionary locations or keep only the retained name offsets."""
+
+    var bounds: _BamBounds
+    var names: Self.Names
+
+
+def _position(value: Int) -> Optional[Int]:
+    if value < 0:
+        return None
+    return value

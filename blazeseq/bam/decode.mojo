@@ -1,16 +1,119 @@
 """Checked BAM core and variable-field boundaries over a complete record."""
 
 from std.os import abort
+
 from blazeseq.CONSTS import simd_width
-from blazeseq.utils import memchr
-from blazeseq.alignment.fields import _le32, _CigarStats, CigarKind
+from blazeseq.alignment.fields import CigarKind, _CigarStats, _le32
+from blazeseq.alignment.record import AlignmentFlags, _Core, _Layout, _Slice
 from blazeseq.alignment.tags import _TagNames, _hex, _width
-from blazeseq.alignment.record import (
-    _Slice,
-    _Layout,
-    _Core,
-    AlignmentFlags,
-)
+from blazeseq.utils import memchr
+
+
+@fieldwise_init
+struct _BamBounds(ImplicitlyCopyable):
+    """Physical field starts in a body checked through QUAL."""
+
+    # Fields
+    # The body fits in a signed 32-bit block_size. Validate offsets in Int
+    # before narrowing and widen again for indexing and CIGAR arithmetic.
+    var cigar: UInt32
+    var seq: UInt32
+    var qual: UInt32
+    var aux: UInt32
+
+    # Factory methods
+    @staticmethod
+    @inline(.always)
+    def scan(d: Span[Byte, _]) raises -> Self:
+        # BamReader._next_body has already checked the 32-byte core.
+        var cigar = 32 + Int(d[8])
+        var count = Int(d[12]) + 256 * Int(d[13])
+        var n = _signed(d, 16)
+        if n < 0:
+            raise Error("Invalid BAM position or sequence length")
+        var seq = cigar + 4 * count
+        var qual = seq + (n + 1) // 2
+        var aux = qual + n
+        if aux > len(d):
+            raise Error("Invalid BAM record layout")
+        return Self(UInt32(cigar), UInt32(seq), UInt32(qual), UInt32(aux))
+
+    # Public methods
+    @inline(.always)
+    def sequence_length(self) -> Int:
+        return Int(self.aux) - Int(self.qual)
+
+    def name(self, d: Span[Byte, _]) raises -> _Slice:
+        var end = Int(self.cigar) - 1
+        if end < 33 or d[end] != 0:
+            raise Error("Invalid BAM record layout")
+        if not _valid_name(d[32:end]):
+            raise Error("Invalid BAM QNAME")
+        if end == 33 and d[32] == 42:
+            return _Slice(32, 32)
+        return _Slice(32, end)
+
+    @inline(.always)
+    def logical_cigar[full: Bool](self, d: Span[Byte, _]) raises -> _Slice:
+        var cigar = _Slice(Int(self.cigar), Int(self.seq))
+        var aux = Int(self.aux)
+        if aux < len(d):
+            var placeholder = self._placeholder(d)
+            if full or placeholder:
+                return _check_aux(d, aux, cigar, placeholder)
+        return cigar
+
+    @inline(.always)
+    def core(self, d: Span[Byte, _]) -> _Core:
+        # Both framers reject short records. Restate that invariant here
+        # so a single-field accessor can discard unrelated core reads.
+        if len(d) < 32:
+            abort("Internal error: incomplete BAM core")
+        return _Core(
+            _signed(d, 0),
+            _signed(d, 20),
+            Int32(_signed(d, 4)),
+            Int32(_signed(d, 24)),
+            Int32(_signed(d, 28)),
+            AlignmentFlags(UInt16(d[14]) | (UInt16(d[15]) << 8)),
+            d[9],
+        )
+
+    @inline(.always)
+    def checked(
+        self, d: Span[Byte, _], core: _Core, reference: _Slice, mate: _Slice
+    ) raises -> _Layout:
+        _check_id(core.ref_id, reference)
+        _check_id(core.mate_id, mate)
+        _check_position(Int(core.pos))
+        _check_position(Int(core.mate_pos))
+        var name = self.name(d)
+        var cigar = self.logical_cigar[True](d)
+        var qual = Int(self.qual)
+        var aux = Int(self.aux)
+        var stats = _cigar_stats(cigar.get(d), aux - qual)
+        var scores = _Slice(qual, qual + _score_count(d[qual:aux]))
+        return _Layout(
+            name,
+            reference,
+            cigar,
+            stats,
+            mate,
+            _Slice(Int(self.seq), qual),
+            scores,
+            aux,
+            core,
+        )
+
+    # Private helpers
+    @inline(.always)
+    def _placeholder(self, d: Span[Byte, _]) -> Bool:
+        var start = Int(self.cigar)
+        return (
+            Int(self.seq) - start == 8
+            and _le32(d, start) == (self.sequence_length() << 4) + 4
+            and (d[start + 4] & 15) == 3
+        )
 
 
 @inline(.always)
@@ -141,109 +244,6 @@ def _cigar_stats(data: Span[Byte, _], n: Int) raises -> _CigarStats:
     if n and stats.count and stats.query != n:
         raise Error("CIGAR and SEQ lengths differ")
     return stats
-
-
-@fieldwise_init
-struct _BamBounds(ImplicitlyCopyable):
-    """Physical field starts in a body checked through QUAL."""
-
-    # The body fits in a signed 32-bit block_size. Validate offsets in Int
-    # before narrowing and widen again for indexing and CIGAR arithmetic.
-    var cigar: UInt32
-    var seq: UInt32
-    var qual: UInt32
-    var aux: UInt32
-
-    @staticmethod
-    @inline(.always)
-    def scan(d: Span[Byte, _]) raises -> Self:
-        # BamReader._next_body has already checked the 32-byte core.
-        var cigar = 32 + Int(d[8])
-        var count = Int(d[12]) + 256 * Int(d[13])
-        var n = _signed(d, 16)
-        if n < 0:
-            raise Error("Invalid BAM position or sequence length")
-        var seq = cigar + 4 * count
-        var qual = seq + (n + 1) // 2
-        var aux = qual + n
-        if aux > len(d):
-            raise Error("Invalid BAM record layout")
-        return Self(UInt32(cigar), UInt32(seq), UInt32(qual), UInt32(aux))
-
-    @inline(.always)
-    def sequence_length(self) -> Int:
-        return Int(self.aux) - Int(self.qual)
-
-    def name(self, d: Span[Byte, _]) raises -> _Slice:
-        var end = Int(self.cigar) - 1
-        if end < 33 or d[end] != 0:
-            raise Error("Invalid BAM record layout")
-        if not _valid_name(d[32:end]):
-            raise Error("Invalid BAM QNAME")
-        if end == 33 and d[32] == 42:
-            return _Slice(32, 32)
-        return _Slice(32, end)
-
-    @inline(.always)
-    def _placeholder(self, d: Span[Byte, _]) -> Bool:
-        var start = Int(self.cigar)
-        return (
-            Int(self.seq) - start == 8
-            and _le32(d, start) == (self.sequence_length() << 4) + 4
-            and (d[start + 4] & 15) == 3
-        )
-
-    @inline(.always)
-    def logical_cigar[full: Bool](self, d: Span[Byte, _]) raises -> _Slice:
-        var cigar = _Slice(Int(self.cigar), Int(self.seq))
-        var aux = Int(self.aux)
-        if aux < len(d):
-            var placeholder = self._placeholder(d)
-            if full or placeholder:
-                return _check_aux(d, aux, cigar, placeholder)
-        return cigar
-
-    @inline(.always)
-    def core(self, d: Span[Byte, _]) -> _Core:
-        # Both framers reject short records. Restate that invariant here
-        # so a single-field accessor can discard unrelated core reads.
-        if len(d) < 32:
-            abort("Internal error: incomplete BAM core")
-        return _Core(
-            _signed(d, 0),
-            _signed(d, 20),
-            Int32(_signed(d, 4)),
-            Int32(_signed(d, 24)),
-            Int32(_signed(d, 28)),
-            AlignmentFlags(UInt16(d[14]) | (UInt16(d[15]) << 8)),
-            d[9],
-        )
-
-    @inline(.always)
-    def checked(
-        self, d: Span[Byte, _], core: _Core, reference: _Slice, mate: _Slice
-    ) raises -> _Layout:
-        _check_id(core.ref_id, reference)
-        _check_id(core.mate_id, mate)
-        _check_position(Int(core.pos))
-        _check_position(Int(core.mate_pos))
-        var name = self.name(d)
-        var cigar = self.logical_cigar[True](d)
-        var qual = Int(self.qual)
-        var aux = Int(self.aux)
-        var stats = _cigar_stats(cigar.get(d), aux - qual)
-        var scores = _Slice(qual, qual + _score_count(d[qual:aux]))
-        return _Layout(
-            name,
-            reference,
-            cigar,
-            stats,
-            mate,
-            _Slice(Int(self.seq), qual),
-            scores,
-            aux,
-            core,
-        )
 
 
 def _check_position(pos: Int) raises:

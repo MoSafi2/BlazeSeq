@@ -2,14 +2,15 @@
 
 from std.memory import bitcast
 from std.sys import size_of
+
 from .tags import (
-    TagValue,
-    TagCollection,
     AlignmentTag,
+    TagCollection,
+    TagValue,
+    _integer,
+    _require_integer,
     _subtype,
     _tag_key,
-    _require_integer,
-    _integer,
 )
 
 comptime _DTYPES = (
@@ -24,117 +25,10 @@ comptime _DTYPES = (
 
 
 @fieldwise_init
-struct _Entry(Movable):
-    # Keep fixed-size metadata inline. Only Z/H payloads use the text arena.
-    var header: Array[Byte, 4]  # name, kind, array subtype or zero
-    var value: Int  # scalar bits or offset into the corresponding pool
-    var length: Int
-
-
-struct _TagStore(Movable):
-    var entries: List[_Entry]
-    var text: List[Byte]
-    var signed8: List[Int8]
-    var unsigned8: List[UInt8]
-    var signed16: List[Int16]
-    var unsigned16: List[UInt16]
-    var signed32: List[Int32]
-    var unsigned32: List[UInt32]
-    var floats: List[Float32]
-
-    def __init__(out self):
-        self.entries = List[_Entry]()
-        self.text = List[Byte]()
-        self.signed8 = List[Int8]()
-        self.unsigned8 = List[UInt8]()
-        self.signed16 = List[Int16]()
-        self.unsigned16 = List[UInt16]()
-        self.signed32 = List[Int32]()
-        self.unsigned32 = List[UInt32]()
-        self.floats = List[Float32]()
-
-    def pool[d: DType](ref[_] self) -> ref[self] List[Scalar[d]]:
-        comptime if d == DType.int8:
-            return rebind[List[Scalar[d]]](self.signed8)
-        elif d == DType.uint8:
-            return rebind[List[Scalar[d]]](self.unsigned8)
-        elif d == DType.int16:
-            return rebind[List[Scalar[d]]](self.signed16)
-        elif d == DType.uint16:
-            return rebind[List[Scalar[d]]](self.unsigned16)
-        elif d == DType.int32:
-            return rebind[List[Scalar[d]]](self.signed32)
-        elif d == DType.uint32:
-            return rebind[List[Scalar[d]]](self.unsigned32)
-        else:
-            comptime assert d == DType.float32
-            return rebind[List[Scalar[d]]](self.floats)
-
-    def clear(mut self):
-        self.entries.clear()
-        self.text.clear()
-        comptime for i in range(len(_DTYPES)):
-            self.pool[_DTYPES[i]]().clear()
-
-    def _copy_from(mut self, src: _TagStore, i: Int):
-        # Preserve numeric bit patterns and rebase variable payloads.
-        ref e = src.entries[i]
-        var item = _Entry(e.header.copy(), e.value, e.length)
-        if e.header[2] == 66:
-            comptime for j in range(len(_DTYPES)):
-                comptime d = _DTYPES[j]
-                if e.header[3] == _subtype[d]():
-                    ref dst = self.pool[d]()
-                    item.value = len(dst)
-                    dst.extend(
-                        Span(src.pool[d]())[e.value : e.value + e.length]
-                    )
-        elif e.header[2] == 90 or e.header[2] == 72:
-            item.value = len(self.text)
-            self.text.extend(Span(src.text)[e.value : e.value + e.length])
-        self.entries.append(item^)
-
-    # Keep seven typed array conversions out of the scalar tag loop.
-    @inline(.never)
-    def _append_array(mut self, field: AlignmentTag, mut entry: _Entry):
-        var subtype = field._value[0]
-        entry.header[3] = subtype
-        comptime for i in range(len(_DTYPES)):
-            comptime d = _DTYPES[i]
-            if subtype == _subtype[d]():
-                ref dst = self.pool[d]()
-                entry.value = len(dst)
-                var values = field._array[d]()
-                entry.length = len(values)
-                values._append_to(dst)
-                return
-
-    @inline(.always)
-    def append(mut self, field: AlignmentTag):
-        var kind = field._kind[0]
-        var entry = _Entry([field._name[0], field._name[1], kind, 0], 0, 0)
-        if kind == 66:  # B
-            self._append_array(field, entry)
-        elif kind == 90 or kind == 72:  # Z, H
-            entry.value = len(self.text)
-            entry.length = len(field._value)
-            self.text.extend(field._value)
-        elif kind == 65:
-            entry.value = Int(field._value[0])
-        elif kind == 102 or kind == 100:
-            comptime assert size_of[Int]() == size_of[Float64]()
-            entry.value = Int(bitcast[DType.int64](field._float()))
-        else:
-            entry.value = _integer(kind, field._value, field._packed)
-        self.entries.append(entry^)
-
-
-@fieldwise_init
 struct DecodedTag[o: ImmOrigin](TagValue):
     """Borrow one materialized auxiliary value from a DecodedAlignment."""
 
-    var _store: Pointer[_TagStore, Self.o]
-    var _index: Int
+    # Compile-time members
     # A tag can expose text from the inline header or the payload arena.
     # Both are interior borrows of the store, never of the iterator.
     comptime _TextOrigin = origin_of(
@@ -143,18 +37,11 @@ struct DecodedTag[o: ImmOrigin](TagValue):
     )
     comptime Text = StringSpan[origin=Self._TextOrigin]
 
-    def _header(self) -> Span[Byte, Self._TextOrigin]:
-        return Span(self._store[].entries[self._index].header)
+    # Fields
+    var _store: Pointer[_TagStore, Self.o]
+    var _index: Int
 
-    def _payload(self) -> Span[Byte, Self._TextOrigin]:
-        ref entry = self._store[].entries[self._index]
-        return Span(self._store[].text)[
-            entry.value : entry.value + entry.length
-        ]
-
-    def _code(self) -> Byte:
-        return self._store[].entries[self._index].header[2]
-
+    # Trait implementations
     def name(self) -> Self.Text:
         """Return the two-character key."""
         return Self.Text(unsafe_from_utf8=self._header()[:2])
@@ -216,6 +103,7 @@ struct DecodedTag[o: ImmOrigin](TagValue):
         dst.clear()
         dst.extend(values)
 
+    # Public methods
     def as_array[
         d: DType
     ](self) raises -> Span[
@@ -230,12 +118,26 @@ struct DecodedTag[o: ImmOrigin](TagValue):
             entry.value : entry.value + entry.length
         ]
 
+    # Private helpers
+    def _header(self) -> Span[Byte, Self._TextOrigin]:
+        return Span(self._store[].entries[self._index].header)
+
+    def _payload(self) -> Span[Byte, Self._TextOrigin]:
+        ref entry = self._store[].entries[self._index]
+        return Span(self._store[].text)[
+            entry.value : entry.value + entry.length
+        ]
+
+    def _code(self) -> Byte:
+        return self._store[].entries[self._index].header[2]
+
 
 struct DecodedTags[o: ImmOrigin](Iterator, Sized, TagCollection):
     """Borrow ordered decoded tags until the owner is replaced."""
 
-    var _store: Pointer[_TagStore, Self.o]
+    comptime Element = DecodedTag[Self.o]
 
+    var _store: Pointer[_TagStore, Self.o]
     var _start: Int
     var _end: Int
 
@@ -245,6 +147,12 @@ struct DecodedTags[o: ImmOrigin](Iterator, Sized, TagCollection):
         self._store = p
         self._start = start
         self._end = len(p[].entries) if end < 0 else end
+
+    def __next__(mut self) raises StopIteration -> Self.Element:
+        if self._start >= self._end:
+            raise StopIteration()
+        self._start += 1
+        return Self.Element(self._store, self._start - 1)
 
     def __len__(self) -> Int:
         """Count logical fields."""
@@ -260,10 +168,112 @@ struct DecodedTags[o: ImmOrigin](Iterator, Sized, TagCollection):
                 return DecodedTag(self._store, i)
         return None
 
-    comptime Element = DecodedTag[Self.o]
 
-    def __next__(mut self) raises StopIteration -> Self.Element:
-        if self._start >= self._end:
-            raise StopIteration()
-        self._start += 1
-        return Self.Element(self._store, self._start - 1)
+@fieldwise_init
+struct _Entry(Movable):
+    # Keep fixed-size metadata inline. Only Z/H payloads use the text arena.
+    var header: Array[Byte, 4]  # name, kind, array subtype or zero
+    var value: Int  # scalar bits or offset into the corresponding pool
+    var length: Int
+
+
+struct _TagStore(Movable):
+    # Fields
+    var entries: List[_Entry]
+    var text: List[Byte]
+    var signed8: List[Int8]
+    var unsigned8: List[UInt8]
+    var signed16: List[Int16]
+    var unsigned16: List[UInt16]
+    var signed32: List[Int32]
+    var unsigned32: List[UInt32]
+    var floats: List[Float32]
+
+    # Lifecycle methods
+    def __init__(out self):
+        self.entries = List[_Entry]()
+        self.text = List[Byte]()
+        self.signed8 = List[Int8]()
+        self.unsigned8 = List[UInt8]()
+        self.signed16 = List[Int16]()
+        self.unsigned16 = List[UInt16]()
+        self.signed32 = List[Int32]()
+        self.unsigned32 = List[UInt32]()
+        self.floats = List[Float32]()
+
+    # Public methods
+    def pool[d: DType](ref[_] self) -> ref[self] List[Scalar[d]]:
+        comptime if d == DType.int8:
+            return rebind[List[Scalar[d]]](self.signed8)
+        elif d == DType.uint8:
+            return rebind[List[Scalar[d]]](self.unsigned8)
+        elif d == DType.int16:
+            return rebind[List[Scalar[d]]](self.signed16)
+        elif d == DType.uint16:
+            return rebind[List[Scalar[d]]](self.unsigned16)
+        elif d == DType.int32:
+            return rebind[List[Scalar[d]]](self.signed32)
+        elif d == DType.uint32:
+            return rebind[List[Scalar[d]]](self.unsigned32)
+        else:
+            comptime assert d == DType.float32
+            return rebind[List[Scalar[d]]](self.floats)
+
+    def clear(mut self):
+        self.entries.clear()
+        self.text.clear()
+        comptime for i in range(len(_DTYPES)):
+            self.pool[_DTYPES[i]]().clear()
+
+    @inline(.always)
+    def append(mut self, field: AlignmentTag):
+        var kind = field._kind[0]
+        var entry = _Entry([field._name[0], field._name[1], kind, 0], 0, 0)
+        if kind == 66:  # B
+            self._append_array(field, entry)
+        elif kind == 90 or kind == 72:  # Z, H
+            entry.value = len(self.text)
+            entry.length = len(field._value)
+            self.text.extend(field._value)
+        elif kind == 65:
+            entry.value = Int(field._value[0])
+        elif kind == 102 or kind == 100:
+            comptime assert size_of[Int]() == size_of[Float64]()
+            entry.value = Int(bitcast[DType.int64](field._float()))
+        else:
+            entry.value = _integer(kind, field._value, field._packed)
+        self.entries.append(entry^)
+
+    # Private helpers
+    def _copy_from(mut self, src: _TagStore, i: Int):
+        # Preserve numeric bit patterns and rebase variable payloads.
+        ref e = src.entries[i]
+        var item = _Entry(e.header.copy(), e.value, e.length)
+        if e.header[2] == 66:
+            comptime for j in range(len(_DTYPES)):
+                comptime d = _DTYPES[j]
+                if e.header[3] == _subtype[d]():
+                    ref dst = self.pool[d]()
+                    item.value = len(dst)
+                    dst.extend(
+                        Span(src.pool[d]())[e.value : e.value + e.length]
+                    )
+        elif e.header[2] == 90 or e.header[2] == 72:
+            item.value = len(self.text)
+            self.text.extend(Span(src.text)[e.value : e.value + e.length])
+        self.entries.append(item^)
+
+    # Keep seven typed array conversions out of the scalar tag loop.
+    @inline(.never)
+    def _append_array(mut self, field: AlignmentTag, mut entry: _Entry):
+        var subtype = field._value[0]
+        entry.header[3] = subtype
+        comptime for i in range(len(_DTYPES)):
+            comptime d = _DTYPES[i]
+            if subtype == _subtype[d]():
+                ref dst = self.pool[d]()
+                entry.value = len(dst)
+                var values = field._array[d]()
+                entry.length = len(values)
+                values._append_to(dst)
+                return

@@ -1,6 +1,5 @@
 """On-demand parsing of SAM MM groups into stored sequence coordinates."""
 
-from .tags import TagCollection
 from .fields import (
     AlignmentBases,
     AlignmentSequence,
@@ -8,6 +7,7 @@ from .fields import (
     _letter,
     _valid_sequence,
 )
+from .tags import TagCollection
 
 
 enum FundamentalBase(Equatable, TrivialRegisterPassable):
@@ -53,52 +53,6 @@ enum ModificationStatus(Equatable, TrivialRegisterPassable):
     """Explicit dot marker, with the same meaning as omission."""
     case unknown
     """Question mark. No information is available for skipped bases."""
-
-
-struct ModificationLetters(Copyable):
-    """One or more ordered ASCII modification letters, preserving case."""
-
-    var _text: String
-
-    def __init__(out self, text: StringSpan) raises:
-        """Own the supplied letters, rejecting empty or nonalphabetic input."""
-        if not text.byte_length():
-            raise Error("Empty modification codes")
-        for b in text.as_bytes():
-            if not _letter(b):
-                raise Error("Invalid modification letter")
-        self._text = String(text)
-
-    def text(self) -> StringSpan[origin=type_of(self._text.as_bytes()).origin]:
-        """Borrow all letters in tag order, including duplicates."""
-        return StringSpan(unsafe_from_utf8=self._text.as_bytes())
-
-
-union ModificationCodes(Copyable):
-    """A group contains either letter codes or a single numeric identifier."""
-
-    case letters(ModificationLetters)
-    case chebi(UInt32)
-
-    def __init__(out self, letters: StringSpan) raises:
-        """Construct the letter alternative from nonempty ASCII letters."""
-        self = Self.letters(ModificationLetters(letters))
-
-
-@fieldwise_init
-struct BaseModificationGroup(Copyable):
-    """One owned MM group in the original order of the tag."""
-
-    var base: FundamentalBase
-    """Fundamental base in the original sequencing orientation."""
-    var strand: ModificationStrand
-    """The group's sign, independent of the alignment's reverse flag."""
-    var status: ModificationStatus
-    """Original skipped-base marker."""
-    var codes: ModificationCodes
-    """Ordered modification letters or a single ChEBI ID."""
-    var positions: List[Int]
-    """Zero-based indices into stored SEQ, descending for reverse reads."""
 
 
 enum ModificationErrorKind(Equatable, TrivialRegisterPassable):
@@ -151,6 +105,52 @@ enum ModificationErrorKind(Equatable, TrivialRegisterPassable):
                 return "MN does not match stored SEQ length"
 
 
+union ModificationCodes(Copyable):
+    """A group contains either letter codes or a single numeric identifier."""
+
+    case letters(ModificationLetters)
+    case chebi(UInt32)
+
+    def __init__(out self, letters: StringSpan) raises:
+        """Construct the letter alternative from nonempty ASCII letters."""
+        self = Self.letters(ModificationLetters(letters))
+
+
+struct ModificationLetters(Copyable):
+    """One or more ordered ASCII modification letters, preserving case."""
+
+    var _text: String
+
+    def __init__(out self, text: StringSpan) raises:
+        """Own the supplied letters, rejecting empty or nonalphabetic input."""
+        if not text.byte_length():
+            raise Error("Empty modification codes")
+        for b in text.as_bytes():
+            if not _letter(b):
+                raise Error("Invalid modification letter")
+        self._text = String(text)
+
+    def text(self) -> StringSpan[origin=type_of(self._text.as_bytes()).origin]:
+        """Borrow all letters in tag order, including duplicates."""
+        return StringSpan(unsafe_from_utf8=self._text.as_bytes())
+
+
+@fieldwise_init
+struct BaseModificationGroup(Copyable):
+    """One owned MM group in the original order of the tag."""
+
+    var base: FundamentalBase
+    """Fundamental base in the original sequencing orientation."""
+    var strand: ModificationStrand
+    """The group's sign, independent of the alignment's reverse flag."""
+    var status: ModificationStatus
+    """Original skipped-base marker."""
+    var codes: ModificationCodes
+    """Ordered modification letters or a single ChEBI ID."""
+    var positions: List[Int]
+    """Zero-based indices into stored SEQ, descending for reverse reads."""
+
+
 @fieldwise_init
 struct ModificationError(Writable):
     """An MM failure. Errors outside the MM payload have no group or byte location.
@@ -175,10 +175,12 @@ struct ModificationError(Writable):
 
 @fieldwise_init
 struct _MMParser[o: ImmOrigin](Movable):
+    # Fields
     var data: Span[Byte, Self.o]
     var offset: Int
     var group: Int
 
+    # Private helpers
     def _error(self, kind: ModificationErrorKind) -> ModificationError:
         return ModificationError(kind, self.group, self.offset)
 
@@ -305,6 +307,46 @@ struct _MMParser[o: ImmOrigin](Movable):
         return BaseModificationGroup(base, strand, status, codes^, positions^)
 
 
+def parse_base_modifications[
+    S: AlignmentBases
+](
+    mm: StringSpan, sequence: S, *, reverse: Bool
+) raises ModificationError -> List[BaseModificationGroup]:
+    """Decode an MM value against an alignment's validated bases.
+
+    Supply the value without the MM:Z: prefix. Set reverse when the stored
+    sequence is reverse complemented (FLAG 0x10). Packed bases stay lazy.
+    The returned groups own their codes and zero-based stored positions.
+    """
+    return _parse_modifications(mm.as_bytes(), sequence, reverse)
+
+
+def parse_base_modifications[
+    o: ImmOrigin
+](
+    mm: StringSpan, sequence: Span[Byte, o], *, reverse: Bool
+) raises ModificationError -> List[BaseModificationGroup]:
+    """Decode MM against unpacked ASCII bases in stored orientation.
+
+    Validate the entire sequence using SAM rules. Empty input and a single
+    asterisk denote missing SEQ. Groups without positions remain valid.
+    """
+    var missing = len(sequence) == 1 and sequence[0] == 42
+    if not missing and not _valid_sequence(sequence):
+        raise ModificationError(.invalid_sequence, None, None)
+    var bases = AlignmentSequence[o, SAM](
+        sequence, 0 if missing else len(sequence)
+    )
+    return _parse_modifications(mm.as_bytes(), bases, reverse)
+
+
+def parse_base_modifications(
+    mm: StringSpan, sequence: StringSpan, *, reverse: Bool
+) raises ModificationError -> List[BaseModificationGroup]:
+    """Decode an MM value against SAM sequence text in stored orientation."""
+    return parse_base_modifications(mm, sequence.as_bytes(), reverse=reverse)
+
+
 def _lookup_modification[
     T: TagCollection
 ](tags: T, standard: StringSpan, legacy: StringSpan) raises -> Optional[
@@ -348,43 +390,3 @@ def _parse_modifications[
     while parser.offset < len(data):
         groups.append(parser._group(sequence, reverse))
     return groups^
-
-
-def parse_base_modifications[
-    S: AlignmentBases
-](
-    mm: StringSpan, sequence: S, *, reverse: Bool
-) raises ModificationError -> List[BaseModificationGroup]:
-    """Decode an MM value against an alignment's validated bases.
-
-    Supply the value without the MM:Z: prefix. Set reverse when the stored
-    sequence is reverse complemented (FLAG 0x10). Packed bases stay lazy.
-    The returned groups own their codes and zero-based stored positions.
-    """
-    return _parse_modifications(mm.as_bytes(), sequence, reverse)
-
-
-def parse_base_modifications[
-    o: ImmOrigin
-](
-    mm: StringSpan, sequence: Span[Byte, o], *, reverse: Bool
-) raises ModificationError -> List[BaseModificationGroup]:
-    """Decode MM against unpacked ASCII bases in stored orientation.
-
-    Validate the entire sequence using SAM rules. Empty input and a single
-    asterisk denote missing SEQ. Groups without positions remain valid.
-    """
-    var missing = len(sequence) == 1 and sequence[0] == 42
-    if not missing and not _valid_sequence(sequence):
-        raise ModificationError(.invalid_sequence, None, None)
-    var bases = AlignmentSequence[o, SAM](
-        sequence, 0 if missing else len(sequence)
-    )
-    return _parse_modifications(mm.as_bytes(), bases, reverse)
-
-
-def parse_base_modifications(
-    mm: StringSpan, sequence: StringSpan, *, reverse: Bool
-) raises ModificationError -> List[BaseModificationGroup]:
-    """Decode an MM value against SAM sequence text in stored orientation."""
-    return parse_base_modifications(mm, sequence.as_bytes(), reverse=reverse)

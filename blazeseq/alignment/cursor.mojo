@@ -1,10 +1,11 @@
 """Shared indexed alignment traversal with owned or borrowed plans."""
 
 from blazeseq.errors import ParseError
+from blazeseq.features import Interval, Region
 from blazeseq.io import BufferedReader, VirtualOffset
 from blazeseq.io.bgzf import _BgzfSource
+
 from .index import Index
-from blazeseq.features import Region, Interval
 from .query import AlignmentQueryPlan, _PlanStorage
 from .reader import _AlignmentReader, _IndexSource
 
@@ -80,7 +81,13 @@ struct _Query[
     """Borrow an alignment reader while traversing indexed chunks in file order.
     """
 
+    # Compile-time members
     comptime encoding = Self.S.encoding
+    comptime _Row[borrow: MutOrigin, decoded: Bool] = Self.S._Row[
+        Self.o, decoded
+    ]
+
+    # Fields
     var _src: Pointer[Self.S, Self.o]
     var _plan: Self.P
     var _i: Int
@@ -88,6 +95,7 @@ struct _Query[
     var _started: Bool
     var _failed: Bool
 
+    # Lifecycle methods
     def __init__(out self, src: Pointer[Self.S, Self.o], var plan: Self.P):
         self._src = src
         self._plan = plan^
@@ -96,12 +104,19 @@ struct _Query[
         self._started = False
         self._failed = False
 
+    # Operators
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(
+        mut self,
+    ) raises StopIteration -> Self.S._Row[Self.o, False]:
+        var rows = self.views()
+        return rows.__next__()
+
+    # Trait implementations
     def _pileup_target(self, tid: Int, pos: Int, mut window: Int) -> Int:
         return self._plan._pileup_target(tid, pos, window)
-
-    comptime _Row[borrow: MutOrigin, decoded: Bool] = Self.S._Row[
-        Self.o, decoded
-    ]
 
     @inline(.always)
     def _next_view[
@@ -168,12 +183,3 @@ struct _Query[
                 raise ParseError("Unexpected EOF within indexed chunk", 1, 0, 0)
         self._failed = False
         return None
-
-    def __iter__(var self) -> Self:
-        return self^
-
-    def __next__(
-        mut self,
-    ) raises StopIteration -> Self.S._Row[Self.o, False]:
-        var rows = self.views()
-        return rows.__next__()

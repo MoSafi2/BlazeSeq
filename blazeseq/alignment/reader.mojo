@@ -1,23 +1,32 @@
 """Alignment traversal shared by SAM, BAM and indexed queries."""
 
 from blazeseq.errors import ParseError, _report_diagnostic
-from .record import AlignmentRecord, Alignment
-from .header import AlignmentHeader
 from blazeseq.io import VirtualOffset
-from .pileup import Pileup
+
 from .decoded import DecodedAlignment
+from .header import AlignmentHeader
+from .pileup import Pileup
+from .record import Alignment, AlignmentRecord
 
 
 trait _AlignmentReader(Deinitable, Movable):
     """Common checked and convenience APIs for readers and indexed queries."""
 
+    # Compile-time members
     comptime encoding: Int
     comptime Record = AlignmentRecord[Self.encoding]
     """Format-specific owner accepted by read_into()."""
+    comptime _Row[borrow: MutOrigin, decoded: Bool]: _ReaderRow
 
-    def _pileup_target(self, tid: Int, pos: Int, mut window: Int) -> Int:
-        return pos
+    # Required methods
+    def _next_view[
+        decoded: Bool, borrow: MutOrigin
+    ](ref[borrow] self) raises ParseError -> Optional[
+        Self._Row[borrow, decoded]
+    ]:
+        ...
 
+    # Default implementations
     def pileup(var self) -> Pileup[Self]:
         """Stream columns from a coordinate-sorted reader or indexed query.
 
@@ -37,15 +46,6 @@ trait _AlignmentReader(Deinitable, Movable):
             ```
         """
         return Pileup[Self](self^)
-
-    comptime _Row[borrow: MutOrigin, decoded: Bool]: _ReaderRow
-
-    def _next_view[
-        decoded: Bool, borrow: MutOrigin
-    ](ref[borrow] self) raises ParseError -> Optional[
-        Self._Row[borrow, decoded]
-    ]:
-        ...
 
     @inline(.always)
     def next_view[
@@ -105,31 +105,9 @@ trait _AlignmentReader(Deinitable, Movable):
         """
         return _OwnedRecords[Self, src, True](Pointer(to=self))
 
-
-@fieldwise_init
-struct _OwnedRecords[R: _AlignmentReader, o: MutOrigin, decoded: Bool](
-    IterableOwned, Iterator
-):
-    comptime Element = DecodedAlignment if Self.decoded else AlignmentRecord[
-        Self.R.encoding
-    ]
-    comptime IteratorOwnedType = Self
-    var src: Pointer[Self.R, Self.o]
-
-    def __iter__(var self) -> Self:
-        return self^
-
-    def __next__(mut self) raises StopIteration -> Self.Element:
-        try:
-            comptime if Self.decoded:
-                if case .some(var record) = self.src[].next_decoded():
-                    return record^
-            else:
-                if case .some(var record) = self.src[].next_record():
-                    return record^
-        except err:
-            _report_diagnostic(err)
-        raise StopIteration()
+    # Private helpers
+    def _pileup_target(self, tid: Int, pos: Int, mut window: Int) -> Int:
+        return pos
 
 
 trait _ReaderRow(Alignment, Deinitable, ImplicitlyCopyable):
@@ -157,9 +135,37 @@ trait _IndexSource(_AlignmentReader):
 
 
 @fieldwise_init
+struct _OwnedRecords[R: _AlignmentReader, o: MutOrigin, decoded: Bool](
+    IterableOwned, Iterator
+):
+    comptime Element = DecodedAlignment if Self.decoded else AlignmentRecord[
+        Self.R.encoding
+    ]
+    comptime IteratorOwnedType = Self
+
+    var src: Pointer[Self.R, Self.o]
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(mut self) raises StopIteration -> Self.Element:
+        try:
+            comptime if Self.decoded:
+                if case .some(var record) = self.src[].next_decoded():
+                    return record^
+            else:
+                if case .some(var record) = self.src[].next_record():
+                    return record^
+        except err:
+            _report_diagnostic(err)
+        raise StopIteration()
+
+
+@fieldwise_init
 struct _Views[R: _AlignmentReader, o: MutOrigin](IterableOwned, Iterator):
     comptime Element = Self.R._Row[Self.o, False]
     comptime IteratorOwnedType = Self
+
     var src: Pointer[Self.R, Self.o]
 
     def __iter__(var self) -> Self:

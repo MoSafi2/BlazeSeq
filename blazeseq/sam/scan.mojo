@@ -1,18 +1,150 @@
 """SAM field boundaries and checked integer decoding."""
-from std.memory import pack_bits
+
 from std.bit import count_trailing_zeros
+from std.memory import pack_bits
+
 from blazeseq.CONSTS import simd_width
-from blazeseq.alignment.fields import _valid_sequence, _CigarStats, CigarKind
+from blazeseq.alignment.fields import CigarKind, _CigarStats, _valid_sequence
+from blazeseq.alignment.header import AlignmentHeader
+from blazeseq.alignment.record import AlignmentFlags, _Core, _Layout, _Slice
 from blazeseq.alignment.tags import _TagNames, _hex
 from blazeseq.errors import ParseContext
 from blazeseq.io.fields import feature_score
-from blazeseq.alignment.header import AlignmentHeader
-from blazeseq.alignment.record import (
-    _Slice,
-    _Layout,
-    _Core,
-    AlignmentFlags,
-)
+
+
+def scan[
+    decoded: Bool
+](d: Span[Byte, _], header: AlignmentHeader, required: Bool,) raises -> _Layout:
+    """Split only the required fields. Optional tags have no field count cap."""
+    if not len(d) or d[0] == 64:
+        raise Error("Expected SAM alignment")
+    var f = Array[_Slice, 11](fill=_Slice(0, 0))
+    var i = 0
+    for j in range(11):
+        var start = i
+        i = _field_end(d, start)
+        if start == i or (j < 10 and i == len(d)):
+            raise Error("Expected 11 nonempty SAM fields")
+        f[j] = _Slice(start, i)
+        if i < len(d):
+            i += 1
+            if i == len(d):
+                raise Error("Empty SAM field")
+
+    if f[0].end > 254:
+        raise Error("QNAME too long")
+    for ch in f[0].get(d):
+        if ch == 64:
+            raise Error("Invalid QNAME")
+    var bases = _optional(d, f[9])
+    var scores = _optional(d, f[10])
+    if (
+        scores.end != scores.start
+        and scores.end - scores.start != bases.end - bases.start
+    ):
+        raise Error("SEQ and QUAL lengths differ")
+    if not _valid_sequence(bases.get(d)):
+        raise Error("Invalid SEQ")
+    var cigar = _optional(d, f[5])
+    var stats = _check_cigar(cigar.get(d), bases.end - bases.start)
+    if i < len(d):
+        _check_tags[decoded](d[i:])
+    var reference = _optional(d, f[2])
+    var mate = _optional(d, f[6])
+    var ref_id = _resolve(header, reference.get(d), required)
+    var mate_id = ref_id
+    if mate.end == mate.start + 1 and d[mate.start] == 61:
+        mate = reference
+    else:
+        mate_id = _resolve(header, mate.get(d), required)
+
+    var flags = AlignmentFlags(UInt16(_unsigned(f[1].get(d), 65535)))
+    var pos = _unsigned(f[3].get(d), 2147483647) - 1
+    var mapq = Byte(_unsigned(f[4].get(d), 255))
+    return _Layout(
+        _optional(d, f[0]),
+        reference,
+        cigar,
+        stats,
+        mate,
+        bases,
+        scores,
+        i,
+        _Core(
+            ref_id,
+            mate_id,
+            Int32(pos),
+            Int32(_unsigned(f[7].get(d), 2147483647) - 1),
+            Int32(_tlen(f[8].get(d))),
+            flags,
+            mapq,
+        ),
+    )
+
+
+def add_header_line(
+    mut header: AlignmentHeader, line: Span[Byte, _], offset: Int
+) raises:
+    """Validate and retain one SAM header line without its terminator."""
+    if len(line) < 3 or line[0] != 64 or (len(line) > 3 and line[3] != 9):
+        raise Error("Invalid SAM header line")
+    if line[1] == 67 and line[2] == 79:  # @CO has free-form text
+        header._lines.append(_Slice(offset, offset + len(line)))
+        return
+    var hd = line[1] == 72 and line[2] == 68
+    var sq = line[1] == 83 and line[2] == 81
+    var rg = line[1] == 82 and line[2] == 71
+    var pg = line[1] == 80 and line[2] == 71
+    if not (hd or sq or rg or pg):
+        raise Error("Unknown SAM header record")
+    if hd and header.line_count():
+        raise Error("@HD must be first")
+    var name = _Slice(0, 0)
+    var length = 0
+    if line[len(line) - 1] == 9:
+        raise Error("Empty SAM header field")
+    var duplicate = False
+    var tags = _TagNames()
+    var i = 4
+    while i < len(line):
+        var start = i
+        while i < len(line) and line[i] != 9:
+            i += 1
+        var field = line[start:i]
+        if len(field) < 4 or field[2] != 58:
+            raise Error("Invalid SAM header field")
+        duplicate = tags.mark(field[0], field[1]) or duplicate
+        var value = field[3:]
+        if (sq and field[0] == 83 and field[1] == 78) or (
+            (rg or pg) and field[0] == 73 and field[1] == 68
+        ):
+            for c in value:
+                if Int(c) < (33 if sq else 32) or c > 126:
+                    raise Error("Invalid SAM header identifier")
+            name = _Slice(offset + start + 3, offset + i)
+        elif sq and field[0] == 76 and field[1] == 78:
+            length = _unsigned(value, 2147483647)
+        elif hd and field[0] == 86 and field[1] == 78:
+            _set_version(header, value)
+        i += 1
+    if hd and not header._version:
+        raise Error("Missing @HD version")
+    if duplicate and not header._allow_duplicate_fields:
+        raise Error("Duplicate SAM header field")
+    if sq:
+        header._add_reference(name, length)
+        header._sequences.append(header.line_count())
+    elif rg or pg:
+        if name.start == name.end:
+            raise Error("Missing SAM header ID")
+        var key = String(unsafe_from_utf8=name.get(Span(header._bytes)))
+        var index = header.line_count()
+        if rg:
+            if header.read_groups.insert(key^, index):
+                raise Error("Duplicate @RG ID")
+        elif header.programs.insert(key^, index):
+            raise Error("Duplicate @PG ID")
+    header._lines.append(_Slice(offset, offset + len(line)))
 
 
 def _unsigned(d: Span[Byte, _], limit: Int) raises -> Int:
@@ -203,76 +335,6 @@ def _field_end[minimum: Byte = 33](d: Span[Byte, _], start: Int) raises -> Int:
     return i
 
 
-def scan[
-    decoded: Bool
-](d: Span[Byte, _], header: AlignmentHeader, required: Bool,) raises -> _Layout:
-    """Split only the required fields. Optional tags have no field count cap."""
-    if not len(d) or d[0] == 64:
-        raise Error("Expected SAM alignment")
-    var f = Array[_Slice, 11](fill=_Slice(0, 0))
-    var i = 0
-    for j in range(11):
-        var start = i
-        i = _field_end(d, start)
-        if start == i or (j < 10 and i == len(d)):
-            raise Error("Expected 11 nonempty SAM fields")
-        f[j] = _Slice(start, i)
-        if i < len(d):
-            i += 1
-            if i == len(d):
-                raise Error("Empty SAM field")
-
-    if f[0].end > 254:
-        raise Error("QNAME too long")
-    for ch in f[0].get(d):
-        if ch == 64:
-            raise Error("Invalid QNAME")
-    var bases = _optional(d, f[9])
-    var scores = _optional(d, f[10])
-    if (
-        scores.end != scores.start
-        and scores.end - scores.start != bases.end - bases.start
-    ):
-        raise Error("SEQ and QUAL lengths differ")
-    if not _valid_sequence(bases.get(d)):
-        raise Error("Invalid SEQ")
-    var cigar = _optional(d, f[5])
-    var stats = _check_cigar(cigar.get(d), bases.end - bases.start)
-    if i < len(d):
-        _check_tags[decoded](d[i:])
-    var reference = _optional(d, f[2])
-    var mate = _optional(d, f[6])
-    var ref_id = _resolve(header, reference.get(d), required)
-    var mate_id = ref_id
-    if mate.end == mate.start + 1 and d[mate.start] == 61:
-        mate = reference
-    else:
-        mate_id = _resolve(header, mate.get(d), required)
-
-    var flags = AlignmentFlags(UInt16(_unsigned(f[1].get(d), 65535)))
-    var pos = _unsigned(f[3].get(d), 2147483647) - 1
-    var mapq = Byte(_unsigned(f[4].get(d), 255))
-    return _Layout(
-        _optional(d, f[0]),
-        reference,
-        cigar,
-        stats,
-        mate,
-        bases,
-        scores,
-        i,
-        _Core(
-            ref_id,
-            mate_id,
-            Int32(pos),
-            Int32(_unsigned(f[7].get(d), 2147483647) - 1),
-            Int32(_tlen(f[8].get(d))),
-            flags,
-            mapq,
-        ),
-    )
-
-
 def _set_version(mut header: AlignmentHeader, value: Span[Byte, _]) raises:
     var dot = 0
     while dot < len(value) and value[dot] != 46:
@@ -286,68 +348,3 @@ def _set_version(mut header: AlignmentHeader, value: Span[Byte, _]) raises:
     if not header._version:
         header._allow_duplicate_fields = major < 1 or (major == 1 and minor < 6)
     header._version = (major, minor)
-
-
-def add_header_line(
-    mut header: AlignmentHeader, line: Span[Byte, _], offset: Int
-) raises:
-    """Validate and retain one SAM header line without its terminator."""
-    if len(line) < 3 or line[0] != 64 or (len(line) > 3 and line[3] != 9):
-        raise Error("Invalid SAM header line")
-    if line[1] == 67 and line[2] == 79:  # @CO has free-form text
-        header._lines.append(_Slice(offset, offset + len(line)))
-        return
-    var hd = line[1] == 72 and line[2] == 68
-    var sq = line[1] == 83 and line[2] == 81
-    var rg = line[1] == 82 and line[2] == 71
-    var pg = line[1] == 80 and line[2] == 71
-    if not (hd or sq or rg or pg):
-        raise Error("Unknown SAM header record")
-    if hd and header.line_count():
-        raise Error("@HD must be first")
-    var name = _Slice(0, 0)
-    var length = 0
-    if line[len(line) - 1] == 9:
-        raise Error("Empty SAM header field")
-    var duplicate = False
-    var tags = _TagNames()
-    var i = 4
-    while i < len(line):
-        var start = i
-        while i < len(line) and line[i] != 9:
-            i += 1
-        var field = line[start:i]
-        if len(field) < 4 or field[2] != 58:
-            raise Error("Invalid SAM header field")
-        duplicate = tags.mark(field[0], field[1]) or duplicate
-        var value = field[3:]
-        if (sq and field[0] == 83 and field[1] == 78) or (
-            (rg or pg) and field[0] == 73 and field[1] == 68
-        ):
-            for c in value:
-                if Int(c) < (33 if sq else 32) or c > 126:
-                    raise Error("Invalid SAM header identifier")
-            name = _Slice(offset + start + 3, offset + i)
-        elif sq and field[0] == 76 and field[1] == 78:
-            length = _unsigned(value, 2147483647)
-        elif hd and field[0] == 86 and field[1] == 78:
-            _set_version(header, value)
-        i += 1
-    if hd and not header._version:
-        raise Error("Missing @HD version")
-    if duplicate and not header._allow_duplicate_fields:
-        raise Error("Duplicate SAM header field")
-    if sq:
-        header._add_reference(name, length)
-        header._sequences.append(header.line_count())
-    elif rg or pg:
-        if name.start == name.end:
-            raise Error("Missing SAM header ID")
-        var key = String(unsafe_from_utf8=name.get(Span(header._bytes)))
-        var index = header.line_count()
-        if rg:
-            if header.read_groups.insert(key^, index):
-                raise Error("Duplicate @RG ID")
-        elif header.programs.insert(key^, index):
-            raise Error("Duplicate @PG ID")
-    header._lines.append(_Slice(offset, offset + len(line)))
