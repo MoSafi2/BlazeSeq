@@ -326,12 +326,12 @@ def test_sparse_window_union() raises:
                     and pos < Int(region.bounds.end())
                     and end > Int(region.bounds.start())
                 ):
-                    expected.write(row.qname(), " ")
+                    expected.write(t"{row.qname()} ")
                     break
         var hits = reader.execute(plan)
         var actual = String()
         while case .some(row) = hits.next_view():
-            actual.write(row.qname(), " ")
+            actual.write(t"{row.qname()} ")
         assert_equal(actual, expected)
 
 

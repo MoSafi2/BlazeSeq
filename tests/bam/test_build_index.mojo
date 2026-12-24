@@ -108,7 +108,7 @@ def test_build_reader() raises:
 
 def test_unterminated_sam_row_before_eof_markers() raises:
     var text = String(
-        HD, "@SQ\tSN:r\tLN:100\nx\t0\tr\t1\t60\t1M\t*\t0\t0\tA\t*"
+        t"{HD}@SQ\tSN:r\tLN:100\nx\t0\tr\t1\t60\t1M\t*\t0\t0\tA\t*"
     )
     var stream = member(List(text.as_bytes()))
     stream.extend(member(List[Byte]()))
@@ -172,7 +172,7 @@ def _check_boundaries[
 
 def test_header_alias_and_empty_members_before_chunk_end() raises:
     var h = _header(50000)
-    var text = String(HD, "@SQ\tSN:s\tLN:50000\n")
+    var text = String(t"{HD}@SQ\tSN:s\tLN:50000\n")
     var first = String("a\t0\ts\t1\t60\t1M\t*\t0\t0\tA\t*\n")
     var second = String("b\t0\ts\t20000\t60\t1M\t*\t0\t0\tC\t*\n")
     for workers in [1, 3]:

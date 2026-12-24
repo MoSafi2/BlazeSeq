@@ -90,7 +90,7 @@ union _Decoder(Movable):
             lib = _load(library)
         except e:
             if backend == BgzfBackend.libdeflate:
-                raise Error("libdeflate unavailable: ", e)
+                raise Error(t"libdeflate unavailable: {e}")
             self = .zlib(Engine())
             return
         self = .libdeflate(_Libdeflate(lib^))

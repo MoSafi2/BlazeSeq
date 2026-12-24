@@ -74,8 +74,10 @@ trait TagValue(Deinitable, ImplicitlyCopyable, Writable):
 trait TagCollection(Deinitable, ImplicitlyCopyable, Writable):
     """Auxiliary fields with ordered iteration and lookup."""
 
-    def _display_tags(self, mut writer: Some[Writer]):
-        var first = True
+    def _display_tags(
+        self, mut writer: Some[Writer], *, leading_tab: Bool = False
+    ):
+        var first = not leading_tab
         for tag in self:
             if not first:
                 writer.write("\t")
@@ -228,24 +230,24 @@ struct AlignmentArray[d: DType, o: ImmOrigin](
 
 
 def _write_tag[T: TagValue](tag: T, kind: StringSpan, mut writer: Some[Writer]):
-    writer.write(tag.name(), ":")
+    writer.write(t"{tag.name()}:")
     try:
         if kind == "Z":
-            writer.write("Z:", tag.as_string())
+            writer.write(t"Z:{tag.as_string()}")
         elif kind == "H":
-            writer.write("H:", tag.as_hex())
+            writer.write(t"H:{tag.as_hex()}")
         elif kind == "A":
-            writer.write("A:", chr(Int(tag.as_char())))
+            writer.write(t"A:{chr(Int(tag.as_char()))}")
         elif kind == "f":
-            writer.write("f:", Float32(tag.as_float()))
+            writer.write(t"f:{Float32(tag.as_float())}")
         elif kind == "d":
-            writer.write("d:", tag.as_float())
+            writer.write(t"d:{tag.as_float()}")
         elif kind == "B":
             tag._write_array(writer)
         else:
-            writer.write("i:", tag.as_int())
+            writer.write(t"i:{tag.as_int()}")
     except e:
-        writer.write("<invalid tag: ", e, ">")
+        writer.write(t"<invalid tag: {e}>")
 
 
 @fieldwise_init
@@ -274,7 +276,7 @@ struct AlignmentTag[o: ImmOrigin](TagValue):
 
     def _write_array(self, mut writer: Some[Writer]) raises:
         var subtype = self.subtype()
-        writer.write("B:", subtype)
+        writer.write(t"B:{subtype}")
         comptime for j in range(len(_DTYPES)):
             comptime d = _DTYPES[j]
             if subtype.as_bytes()[0] == _subtype[d]():

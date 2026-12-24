@@ -173,29 +173,19 @@ struct AlignmentFieldError(Writable):
         match self.kind:
             case .mixed_missing:
                 writer.write(
-                    "Inconsistent missing BAM quality at index ", self.index
+                    t"Inconsistent missing BAM quality at index {self.index}"
                 )
             case .invalid_score:
                 writer.write(
-                    "Invalid BAM quality score ",
-                    self.observed,
-                    " at index ",
-                    self.index,
+                    t"Invalid BAM quality score {self.observed} at index {self.index}"
                 )
             case .invalid_opcode:
                 writer.write(
-                    "Invalid BAM CIGAR opcode ",
-                    self.observed,
-                    " at index ",
-                    self.index,
+                    t"Invalid BAM CIGAR opcode {self.observed} at index {self.index}"
                 )
             case .query_length:
                 writer.write(
-                    "CIGAR and SEQ lengths differ (",
-                    self.observed,
-                    " vs ",
-                    self.expected,
-                    ")",
+                    t"CIGAR and SEQ lengths differ ({self.observed} vs {self.expected})"
                 )
 
 
@@ -426,7 +416,7 @@ struct CigarOp(ImplicitlyCopyable, Writable):
         Args:
             writer: Destination for the formatted text.
         """
-        writer.write(self.length, self.kind)
+        writer.write(t"{self.length}{self.kind}")
 
 
 @fieldwise_init

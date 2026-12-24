@@ -312,7 +312,7 @@ def _resolve(
     var key = StringSpan(unsafe_from_utf8=name)
     if case .some(id) = header.reference_id(key):
         return id
-    raise Error("Unknown SAM reference: ", key)
+    raise Error(t"Unknown SAM reference: {key}")
 
 
 @inline(.always)

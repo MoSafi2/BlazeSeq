@@ -201,7 +201,7 @@ def test_record_truncation_and_failure_state() raises:
             with assert_raises(contains="earlier failure"):
                 _ = r.next_view()
             continue
-        raise Error("Accepted partial BAM record at byte ", i)
+        raise Error(t"Accepted partial BAM record at byte {i}")
 
 
 def test_short_core_and_cigar_in_both_framers() raises:

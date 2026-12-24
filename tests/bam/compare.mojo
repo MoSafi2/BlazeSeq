@@ -29,7 +29,7 @@ def compare(
     while case .some(b) = bam.next_view():
         var other = sam.next_view()
         if not other:
-            raise Error("SAM ended before BAM record ", count + 1)
+            raise Error(t"SAM ended before BAM record {count + 1}")
         var s = other.value()
         try:
             assert_equal(String(b.qname()), String(s.qname()))
@@ -59,12 +59,7 @@ def compare(
                 assert_equal(b.phred(i), s.phred(i))
         except e:
             raise Error(
-                "Mismatch at record ",
-                count + 1,
-                " (",
-                String(b.qname()),
-                "): ",
-                e,
+                t"Mismatch at record {count + 1} ({b.qname()}): {e}"
             )
         count += 1
     assert_true(not sam.next_view(), "SAM contains extra records")

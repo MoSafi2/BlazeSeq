@@ -270,7 +270,7 @@ def test_invalid() raises:
         ("C+m,9223372036854775808;", K.numeric_overflow, 22),
     ]:
         # Invalid second group. No partial result may escape.
-        var value = String("A+m,0;", mm)
+        var value = String(t"A+m,0;{mm}")
         var rejected = False
         try:
             _ = parse_base_modifications(value, "ACCCGT", reverse=False)
@@ -347,7 +347,7 @@ def test_legacy_tags() raises:
             True,
         ),
     ]:
-        var sam = SamReader(MemoryReader(String(ROW, "\t", text)))
+        var sam = SamReader(MemoryReader(String(t"{ROW}\t{text}")))
         var data = packed_bases(False)
         data.extend(binary.as_bytes())
         var bam = reader(data)
@@ -421,7 +421,7 @@ def test_mn() raises:
             elif mismatch and not missing:
                 expected = K.sequence_length_mismatch
             var sam = SamReader(
-                MemoryReader(String(row, "\tMN:", text, "\tMm:Z:C+m;"))
+                MemoryReader(String(t"{row}\tMN:{text}\tMm:Z:C+m;"))
             )
             var data = body() if missing else packed_bases(False)
             data.extend("MMZC+m;\x00MN".as_bytes())

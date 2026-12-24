@@ -37,12 +37,7 @@ def check[A: Alignment](ref row: A) raises:
     var blocks = String()
     for block in row.aligned_blocks():
         blocks.write(
-            block.query_start,
-            "/",
-            block.reference_start,
-            "/",
-            block.length,
-            block.kind,
+            t"{block.query_start}/{block.reference_start}/{block.length}{block.kind}"
         )
     assert_equal(blocks, "2/0/3M6/8/4=10/12/6X")
     var aligned = 0

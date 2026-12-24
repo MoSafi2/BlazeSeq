@@ -20,9 +20,7 @@ def test_reference_sentinels_without_dictionary() raises:
         ("r", "=bad"),
         ("r", "*bad"),
     ]:
-        var row = String(
-            "q\t0\t", ref_name, "\t1\t0\t*\t", mate, "\t0\t0\t*\t*"
-        )
+        var row = String(t"q\t0\t{ref_name}\t1\t0\t*\t{mate}\t0\t0\t*\t*")
         var reader = SamReader(MemoryReader(row))
         with assert_raises(contains="reference name"):
             _ = reader.next_view()
@@ -167,7 +165,7 @@ def test_headers() raises:
 def test_tags() raises:
     var text = String(ROW)
     for i in range(70):
-        text += "\t" + String(chr(97 + i // 10)) + String(i % 10) + ":i:1"
+        text.write(t"\t{chr(97 + i // 10)}{i % 10}:i:1")
     var r = SamReader(MemoryReader(text), capacity=5)
     var row = r.next_view().value()
     assert_equal(len(row.raw_tags()), 6 + 70 * 7)

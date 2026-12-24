@@ -149,7 +149,7 @@ struct AlignmentReference[o: ImmOrigin](ImplicitlyCopyable, Writable):
     """Reference length in bases."""
 
     def write_to(self, mut writer: Some[Writer]):
-        writer.write("@SQ\tSN:", self.name, "\tLN:", self.length)
+        writer.write(t"@SQ\tSN:{self.name}\tLN:{self.length}")
 
     def write_repr_to(self, mut writer: Some[Writer]):
         self.write_to(writer)
@@ -308,7 +308,7 @@ struct AlignmentHeader(Movable, Writable):
             if case .some(pp) = rows[i].get("PP"):
                 var parent = _lookup(ids, pp).or_else(-1)
                 if parent < 0:
-                    raise Error("Unknown previous program ID: ", pp)
+                    raise Error(t"Unknown previous program ID: {pp}")
                 parents[i] = parent
                 # Match noodles' IndexSet.swap_remove, even for branching chains.
                 var slot = slots[parent]

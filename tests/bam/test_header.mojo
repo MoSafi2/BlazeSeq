@@ -118,7 +118,7 @@ def test_header_padding_is_terminal() raises:
 
 def test_reference_sentinels() raises:
     for marker in ["*", "="]:
-        var text = String("@SQ\tSN:", marker, "\tLN:100\n")
+        var text = String(t"@SQ\tSN:{marker}\tLN:100\n")
         with assert_raises(contains="reference name"):
             _ = SamReader(MemoryReader(text))
         var binary = header("", 1)
@@ -131,9 +131,9 @@ def test_borrowed_lookup() raises:
     var text = String()
     var ids = Dict[String, Int]()
     for i in range(1024):
-        var name = String("scaffold_with_a_long_shared_prefix_", i)
+        var name = String(t"scaffold_with_a_long_shared_prefix_{i}")
         ids[name] = i
-        text.write("@SQ\tLN:100\tSN:", name, "\n")
+        text.write(t"@SQ\tLN:100\tSN:{name}\n")
     var sam = SamReader(MemoryReader(text.copy()), capacity=3)
     ref h = sam.header()
     assert_equal(h.reference_count(), len(ids))

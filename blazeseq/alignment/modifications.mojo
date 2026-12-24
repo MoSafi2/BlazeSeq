@@ -167,10 +167,10 @@ struct ModificationError(Writable):
         """Format diagnostics only when requested."""
         writer.write("MM")
         if case .some(group) = self.group_index:
-            writer.write(" group ", group)
+            writer.write(t" group {group}")
         if case .some(offset) = self.byte_offset:
-            writer.write(" byte ", offset)
-        writer.write(" ", self.kind._message())
+            writer.write(t" byte {offset}")
+        writer.write(t" {self.kind._message()}")
 
 
 @fieldwise_init

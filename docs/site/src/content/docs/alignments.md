@@ -256,7 +256,7 @@ def score_sum[A: Alignment](ref row: A) raises -> Int:
         while case .some(q) = scores.next_score():
             total += Int(q)
     except err:
-        print("Bad quality at index", err.index, "value", err.observed)
+        print(t"Bad quality at index {err.index} value {err.observed}")
         raise err
     return total
 ```
@@ -281,7 +281,7 @@ def main() raises:
             print(bounds.start(), bounds.end(), bounds.length())
             for op in row.cigar():
                 if op.kind == CigarKind.SKIP:
-                    print("Skipped reference bases", op.length)
+                    print(t"Skipped reference bases {op.length}")
 ```
 
 Use `op.kind.code` for the ASCII symbol. To walk coordinates, advance each cursor by `op.length` when the corresponding predicate returns true.

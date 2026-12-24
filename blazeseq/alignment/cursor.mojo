@@ -150,7 +150,7 @@ struct _Query[
                     if not len(buffer):
                         buffer.source._prepare_chunk(chunk.end)
                 except e:
-                    raise ParseError(String(e, " at virtual offset ", offset))
+                    raise ParseError(String(t"{e} at virtual offset {offset}"))
                 offset = self._src[].tell().packed
             if offset >= chunk.end:
                 self._started = False
@@ -163,8 +163,7 @@ struct _Query[
                 if buffer.source._tell(len(buffer) + 1).packed >= chunk.end:
                     raise ParseError(
                         String(
-                            "Indexed chunk ends inside row at virtual offset ",
-                            offset,
+                            t"Indexed chunk ends inside row at virtual offset {offset}"
                         )
                     )
                 try:
@@ -172,7 +171,7 @@ struct _Query[
                         self._failed = False
                         return row
                 except e:
-                    raise ParseError(String(e, " at virtual offset ", offset))
+                    raise ParseError(String(t"{e} at virtual offset {offset}"))
             elif chunk.end == ~UInt64(0):
                 self._i += 1
             else:

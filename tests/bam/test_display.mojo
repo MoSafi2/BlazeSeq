@@ -81,12 +81,24 @@ def test_mapped_and_header() raises:
         assert_equal(repr(record), header)
         for field in record:
             assert_equal(
-                repr(field), String(field.name()) + ":" + String(field.value())
+                repr(field), String(t"{field.name()}:{field.value()}")
             )
     var row = s.next_view().value()
     assert_equal(String(row), line)
     var decoded = DecodedAlignment(row)
     assert_equal(repr(decoded), line)
+
+
+def test_mate_name_display() raises:
+    for mate, expected in [("*", "*"), ("r", "="), ("other", "other")]:
+        var prefix = "read\t1\tr\t2\t60\t1M\t"
+        var suffix = "\t0\t0\tA\t!"
+        var sam = SamReader(MemoryReader(String(t"{prefix}{mate}{suffix}")))
+        var row = sam.next_view().value()
+        var line = String(t"{prefix}{expected}{suffix}")
+        assert_equal(String(row), line)
+        assert_equal(String(row.to_record()), line)
+        assert_equal(String(DecodedAlignment(row)), line)
 
 
 def main() raises:

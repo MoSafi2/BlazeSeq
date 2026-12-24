@@ -17,7 +17,7 @@ def array_text[d: DType, T: TagValue](tag: T, mut line: String) raises:
     var values = List[Scalar[d]]()
     tag.decode_array_into[d](values)
     for value in values:
-        line.write(",", value)
+        line.write(t",{value}")
 
 
 def field(var text: String) -> String:
@@ -28,35 +28,24 @@ def field(var text: String) -> String:
 
 def emit[A: Alignment](ref row: A) raises:
     var line = String()
-    line.write(
-        field(String(row.qname())),
-        "\t",
-        row.flags().bits,
-        "\t",
-        field(String(row.reference_name())),
-        "\t",
-        row.start().or_else(-1) + 1,
-        "\t",
-        Int(row.mapping_quality().or_else(255)),
-        "\t",
-        field(String(row.cigar().checked())),
-        "\t",
-        field(String(row.mate_reference_name())),
-        "\t",
-        row.mate_start().or_else(-1) + 1,
-        "\t",
-        row.template_length(),
-        "\t",
-        field(String(row.sequence())),
-        "\t",
-        field(String(row.quality().checked())),
-    )
+    var name = field(String(row.qname()))
+    var reference = field(String(row.reference_name()))
+    var pos = row.start().or_else(-1) + 1
+    var mapq = Int(row.mapping_quality().or_else(255))
+    var cigar = field(String(row.cigar().checked()))
+    var mate = field(String(row.mate_reference_name()))
+    var mate_pos = row.mate_start().or_else(-1) + 1
+    var sequence = field(String(row.sequence()))
+    var quality = field(String(row.quality().checked()))
+    line.write(t"{name}\t{row.flags().bits}\t{reference}\t{pos}\t{mapq}\t")
+    line.write(t"{cigar}\t{mate}\t{mate_pos}\t{row.template_length()}\t")
+    line.write(t"{sequence}\t{quality}")
     for tag in row.tags():
         var k = String(tag.kind())
-        line.write("\t", tag.name(), ":")
+        line.write(t"\t{tag.name()}:")
         if k == "B":
             var sub = String(tag.subtype())
-            line.write("B:", sub)
+            line.write(t"B:{sub}")
             if sub == "c":
                 array_text[DType.int8](tag, line)
             elif sub == "C":
@@ -74,15 +63,15 @@ def emit[A: Alignment](ref row: A) raises:
             else:
                 raise Error("Unknown subtype")
         elif k == "Z":
-            line.write("Z:", tag.as_string())
+            line.write(t"Z:{tag.as_string()}")
         elif k == "H":
-            line.write("H:", tag.as_hex())
+            line.write(t"H:{tag.as_hex()}")
         elif k == "A":
-            line.write("A:", chr(Int(tag.as_char())))
+            line.write(t"A:{chr(Int(tag.as_char()))}")
         elif k == "f":
-            line.write("f:", tag.as_float())
+            line.write(t"f:{tag.as_float()}")
         else:
-            line.write("i:", tag.as_int())
+            line.write(t"i:{tag.as_int()}")
     print(line)
 
 
@@ -129,13 +118,8 @@ def owners[R: _AlignmentReader](mut reader: R, mode: String) raises:
 
 def dictionary(header: AlignmentHeader):
     for i in range(header.reference_count()):
-        print(
-            "@SQ\tSN:",
-            header.reference(i).value().name,
-            "\tLN:",
-            header.lengths[i],
-            sep="",
-        )
+        var name = header.reference(i).value().name
+        print(t"@SQ\tSN:{name}\tLN:{header.lengths[i]}")
 
 
 def pileup[R: _AlignmentReader](var reader: R) raises:

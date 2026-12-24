@@ -199,17 +199,10 @@ struct Gff3Record(Copyable, Movable, Writable):
     def write_to[w: Writer](self, mut writer: w):
         """Write one tab-delimited GFF3 line."""
         _write_encoded(self.region.name, writer)
-        writer.write("\t")
-        writer.write(self.Source.to_string())
-        writer.write("\t")
-        writer.write(self.Type.to_string())
-        writer.write("\t")
-        writer.write(self.start())
-        writer.write("\t")
-        writer.write(self.end())
-        writer.write("\t")
+        writer.write(t"\t{self.Source}\t{self.Type}\t")
+        writer.write(t"{self.start()}\t{self.end()}\t")
         if self.Score:
-            writer.write(String(self.Score.value()))
+            writer.write(self.Score.value())
         else:
             writer.write(".")
         writer.write("\t")

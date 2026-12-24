@@ -42,7 +42,7 @@ struct DecodedTag[o: ImmOrigin](TagValue):
 
     def _write_array(self, mut writer: Some[Writer]) raises:
         var subtype = self.subtype()
-        writer.write("B:", subtype)
+        writer.write(t"B:{subtype}")
         comptime for j in range(len(_DTYPES)):
             comptime d = _DTYPES[j]
             if subtype.as_bytes()[0] == _subtype[d]():

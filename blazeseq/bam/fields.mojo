@@ -58,7 +58,7 @@ struct _BamQuality[o: ImmOrigin](ImplicitlyCopyable, QualityScores):
         try:
             writer.write(self.checked())
         except e:
-            writer.write("<invalid quality: ", e, ">")
+            writer.write(t"<invalid quality: {e}>")
 
     def __getitem__(self, i: Int) raises -> Byte:
         if i < 0 or i >= len(self._data):
@@ -133,7 +133,7 @@ struct _BamCigar[o: ImmOrigin](CigarOperations, ImplicitlyCopyable):
         try:
             writer.write(self.checked())
         except e:
-            writer.write("<invalid CIGAR: ", e, ">")
+            writer.write(t"<invalid CIGAR: {e}>")
 
     def __getitem__(self, i: Int) raises -> CigarOp:
         if i < 0 or i >= len(self):

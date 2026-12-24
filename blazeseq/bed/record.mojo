@@ -385,7 +385,7 @@ struct BedRecord(Copyable, Movable, Writable):
         """
         var n = self.standard_fields()
         writer.write(
-            self.region.name, "\t", self.chrom_start(), "\t", self.chrom_end()
+            t"{self.region.name}\t{self.chrom_start()}\t{self.chrom_end()}"
         )
         if n >= 4:
             writer.write("\t")
@@ -394,16 +394,16 @@ struct BedRecord(Copyable, Movable, Writable):
             else:
                 writer.write(".")
         if n >= 5:
-            writer.write("\t", self.Score.or_else(0))
+            writer.write(t"\t{self.Score.or_else(0)}")
         if n >= 6:
             var strand = self.Strand.or_else(Strand.Unstranded)
-            writer.write(
-                "\t", Strand.Unstranded if strand == Strand.Unknown else strand
-            )
+            if strand == Strand.Unknown:
+                strand = Strand.Unstranded
+            writer.write(t"\t{strand}")
         if n >= 7:
-            writer.write("\t", self.ThickStart.or_else(self.chrom_start()))
+            writer.write(t"\t{self.ThickStart.or_else(self.chrom_start())}")
         if n >= 8:
-            writer.write("\t", self.ThickEnd.or_else(self.chrom_end()))
+            writer.write(t"\t{self.ThickEnd.or_else(self.chrom_end())}")
         if n >= 9:
             writer.write("\t")
             if self.ItemRgb:
@@ -411,12 +411,12 @@ struct BedRecord(Copyable, Movable, Writable):
             else:
                 writer.write("0")
         if n >= 12 and self.BlockSizes and self.BlockStarts:
-            writer.write("\t", len(self.BlockSizes.value()))
+            writer.write(t"\t{len(self.BlockSizes.value())}")
             _write_list(writer, self.BlockSizes.value())
             _write_list(writer, self.BlockStarts.value())
         if self.OtherFields:
             for field in self.OtherFields.value():
-                writer.write("\t", field)
+                writer.write(t"\t{field}")
         writer.write("\n")
 
 

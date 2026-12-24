@@ -28,4 +28,4 @@ def main() raises:
             mapped += Int(selected(row))
     else:
         raise Error("Expected sam or bam")
-    print("Alignments", total, "primary mapped", mapped)
+    print(t"Alignments {total} primary mapped {mapped}")

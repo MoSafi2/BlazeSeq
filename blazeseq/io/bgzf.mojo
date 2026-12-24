@@ -163,7 +163,7 @@ struct _Group(_Task):
                 budget -= size
         except e:
             self.terminal = True
-            self.error = String("BGZF input failure: ", e)
+            self.error = String(t"BGZF input failure: {e}")
 
     def run(mut self):
         var pos = 0
@@ -544,7 +544,7 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
                     self._failed = False
                     return False
             except e:
-                raise Error("BGZF at compressed byte ", offset, ": ", e)
+                raise Error(t"BGZF at compressed byte {offset}: {e}")
         self._failed = False
         return True
 

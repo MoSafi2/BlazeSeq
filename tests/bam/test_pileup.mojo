@@ -72,7 +72,7 @@ def test_order_and_reuse() raises:
     var p = r^.pileup()
     var result = String()
     while case .some(col) = p.next_column():
-        result.write(col.reference_id, "/", col.position)
+        result.write(t"{col.reference_id}/{col.position}")
         for e in col:
             result.write(e.record().qname())
             assert_true(not e.quality())
@@ -123,7 +123,7 @@ def test_indexed() raises:
     var p = q^.pileup()
     var result = String()
     while case .some(col) = p.next_column():
-        result.write(col.reference_id, "/", col.position)
+        result.write(t"{col.reference_id}/{col.position}")
         for e in col:
             result.write(e.kind())
     assert_equal(result, "0/3MM0/4MM0/10N0/20009N0/20010M0/30001D1/99M")
@@ -134,7 +134,7 @@ def test_indexed() raises:
     var columns = hits^.pileup()
     var text = String()
     while case .some(col) = columns.next_column():
-        text.write(col.reference_id, "/", col.position)
+        text.write(t"{col.reference_id}/{col.position}")
         for e in col:
             text.write(e.kind())
     assert_equal(text, result)
@@ -144,7 +144,7 @@ def test_depth_and_ties() raises:
     # Exceed the usual 8,000 read limit without dropping any records.
     var text = String(HD)
     for i in range(8200):
-        text.write(i, "\t0\tr\t1\t1\t1M\t*\t0\t0\tA\t!\n")
+        text.write(t"{i}\t0\tr\t1\t1\t1M\t*\t0\t0\tA\t!\n")
     var p = SamReader(MemoryReader(text)).pileup()
     var col = p.next_column().value()
     assert_equal(len(col), 8200)

@@ -28,6 +28,13 @@ from .projection import AlignedPair, _Blocks, _Pairs, _Run
 from .tags import TagCollection
 
 
+def _write_name(mut writer: Some[Writer], name: Some[Writable & Boolable]):
+    if name:
+        writer.write(name)
+    else:
+        writer.write("*")
+
+
 def _write_field(mut writer: Some[Writer], field: Some[Writable & Sized]):
     if len(field):
         writer.write(field)
@@ -125,46 +132,36 @@ trait Alignment(Writable):
     def _display_row(self, mut writer: Some[Writer]):
         """Display a SAM-style row without a newline, checking deferred fields."""
         try:
-            var name = String(self.qname())
-            var ref_name = String(self.reference_name())
-            var mate = String(self.mate_reference_name())
+            var name = self.qname()
+            var ref_name = self.reference_name()
+            var mate = self.mate_reference_name()
             var pos = self.start().or_else(-1) + 1
             var mate_pos = self.mate_start().or_else(-1) + 1
+            var mapq = self.mapping_quality().or_else(255)
             var cigar = self.cigar().checked()
             var sequence = self.sequence()
             var quality = self.quality().checked()
             var tags = self.tags()
-            if not name:
-                name = "*"
-            if not ref_name:
-                ref_name = "*"
-            if not mate:
-                mate = "*"
-            elif mate == ref_name:
-                mate = "="
-            writer.write(
-                name,
-                "\t",
-                self.flags(),
-                "\t",
-                ref_name,
-                "\t",
-                pos,
-                "\t",
-                self.mapping_quality().or_else(255),
-                "\t",
-            )
+
+            comptime assert conforms_to(type_of(name), Boolable)
+            comptime assert conforms_to(type_of(mate), Boolable & Equatable)
+            _write_name(writer, name)
+            writer.write(t"\t{self.flags()}\t")
+            _write_name(writer, ref_name)
+            writer.write(t"\t{pos}\t{mapq}\t")
             _write_field(writer, cigar)
-            writer.write(
-                "\t", mate, "\t", mate_pos, "\t", self.template_length(), "\t"
-            )
+            writer.write("\t")
+            if mate and mate == ref_name:
+                writer.write("=")
+            else:
+                _write_name(writer, mate)
+            writer.write(t"\t{mate_pos}\t{self.template_length()}\t")
             _write_field(writer, sequence)
             writer.write("\t")
             _write_field(writer, quality)
-            for tag in tags:
-                writer.write("\t", tag)
+            tags._display_tags(writer, leading_tab=True)
         except e:
-            writer.write("<invalid alignment: ", e, ">")
+            writer.write(t"<invalid alignment: {e}>")
 
     def tag[
         borrow: ImmOrigin
