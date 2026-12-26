@@ -90,7 +90,9 @@ def main() raises:
 The destination must match the layout and encoding. Use the same context.
 Copies of MAX handles can alias storage. Enqueue same-stream consumers
 immediately. For other streams, record an event on the upload stream after
-handoff and enqueue a wait on the consumer stream. Adapter cleanup waits
+handoff and enqueue a wait on the consumer stream. Before reusing that
+destination, make the upload stream wait for the consumer to finish.
+Adapter cleanup waits
 for outstanding uploads. It does not track caller work.
 
 Standalone `FastqBatch.stage(ctx)` and `to_device(ctx)` remain synchronous.
@@ -99,9 +101,16 @@ Standalone `FastqBatch.stage(ctx)` and `to_device(ctx)` remain synchronous.
 
 The adapter borrows the reader and alternates two lazy pinned slots.
 The default `pinned_bytes` is 32 MiB total. Each slot can use half,
-including endpoints and temporary replacement allocations. Packed layouts
-use a separate reusable pageable scratch buffer for ASCII bases. Device
-storage, download buffers and allocator overhead are outside this limit.
+including endpoints and temporary replacement allocations. When growing a
+column would exceed that budget while its old buffer is still live, the
+adapter can submit the current batch early. It retries the pending row in
+the next slot. Use the actual record count and endpoints for each batch.
+
+Packed layouts process complete blocks of 256 KiB of ASCII bases while
+filling the slot. A block can span records. The remaining suffix shares a
+reusable pageable buffer that can retain extra capacity. Only the final
+group of a batch needs padding. Scratch space, device storage, download
+buffers and allocator overhead are outside the pinned limit.
 
 A slot can return fewer than `max_records` complete rows. If the next row
 cannot fit in an empty slot, the error gives its number, required bytes
