@@ -47,9 +47,10 @@ struct _Column[d: DType](Movable):
         if required <= old:
             return True
         var target = _grow(old, required)
+        # Flush a partial slot if geometric growth cannot fit alongside
+        # the live buffer. Exact-size growth here can recopy a large column
+        # for every remaining row. Empty slots start with old == 0.
         if target > available // size_of[Self.d]():
-            target = required
-        if _bytes[Self.d](target) > available:
             return False
         var next = ctx.enqueue_create_host_buffer[Self.d](target)
         if used:
@@ -124,24 +125,45 @@ struct _Slot[B: _Layout](Movable):
             )
         return size
 
+    @inline(.always)
     def reserve(
         mut self, ctx: DeviceContext, limit: Int, bases: Int, names: Int
     ) raises -> Bool:
         var rows = _sum(self.rows, 1)
+        # The pinned budget can only increase. Recheck it only on growth.
+        if (
+            rows <= self.ends.capacity()
+            and (
+                not Self.B.has_ids
+                or (
+                    rows <= self.id_ends.capacity()
+                    and names <= self.ids.capacity()
+                )
+            )
+            and (not Self.B.has_qual or bases <= self.qual.capacity())
+            and (
+                not Self.B.has_seq
+                or (_elements[Self.B.encoding](bases) <= self.seq.capacity())
+            )
+        ):
+            return True
+        return self._grow_columns(ctx, limit, rows, bases, names)
+
+    @inline(.never)
+    def _grow_columns(
+        mut self,
+        ctx: DeviceContext,
+        limit: Int,
+        rows: Int,
+        bases: Int,
+        names: Int,
+    ) raises -> Bool:
         var needed = self.required(rows, bases, names)
         if needed > limit:
             return False
         # An empty slot has no live data. Discard its old shape if it cannot
         # accommodate the new row. The first allocation then fits exactly.
-        if self.rows == 0 and (
-            self.ends.capacity() < rows
-            or (Self.B.has_ids and self.ids.capacity() < names)
-            or (
-                Self.B.has_seq
-                and self.seq.capacity() < _elements[Self.B.encoding](bases)
-            )
-            or (Self.B.has_qual and self.qual.capacity() < bases)
-        ):
+        if self.rows == 0:
             self.seq.storage = None
             self.qual.storage = None
             self.ids.storage = None
@@ -167,6 +189,7 @@ struct _Slot[B: _Layout](Movable):
                 return False
         return True
 
+    @inline(.always)
     def insert(mut self, row: FastqView, mut scratch: List[Byte]):
         var end = self.bases + len(row)
         comptime if Self.B.has_ids:
