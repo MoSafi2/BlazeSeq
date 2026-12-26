@@ -15,6 +15,31 @@ This document describes all benchmarking options for BlazeSeq. Benchmark numbers
 | **Parser comparison** (gzip, 1 thread) | `pixi run -e benchmark benchmark-gzip-single` | Fair single-threaded comparison |
 | **Plot results** | `pixi run -e benchmark benchmark-plot` | Generate PNGs from JSON in `assets/` |
 
+## FASTQ device ingestion
+
+Run the standalone benchmark from the repository root with a supported GPU.
+All modes create a device context before timing.
+
+```bash
+pixi run -e dev mojo build -O3 -I . benchmark/fastq-parser/run_blazeseq_device.mojo -o /tmp/fastq-device
+for mode in views host raw packed full; do
+    /tmp/fastq-device reads.fastq "$mode" 6 4096 33554432
+done
+```
+
+The optional arguments are repetitions, maximum rows per batch and total
+pinned bytes. Use `views` for borrowed records and `host` for a reusable CPU
+batch. The GPU modes reuse the destination and synchronize before stopping
+the clock. `raw` and `packed` transfer sequences and endpoints, with
+`packed` requiring uppercase ACGTN. `full` also transfers identifiers,
+identifier endpoints and qualities. Timings include opening and reading
+the file and exclude downstream kernels and downloads.
+
+Discard the first timing in each process for a warm comparison. Compare
+median `elapsed_ns` for the same mode, input and limits. Verify the record
+and base totals match. Batch counts can vary with memory pressure and
+are zero in view mode.
+
 ## Full native library comparison
 
 ```bash
