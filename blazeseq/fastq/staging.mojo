@@ -7,6 +7,10 @@ from blazeseq.fastq.packed import Encoding, _pack, _elements
 from blazeseq.fastq.record import FastqView
 
 
+# Pack whole groups incrementally so scratch stays bounded even on long reads.
+comptime _PACK_BLOCK = 256 * 1024
+
+
 def _sum(a: Int, b: Int) raises -> Int:
     if a < 0 or b < 0 or b > Int.max - a:
         raise Error("FASTQ staging size overflow")
@@ -47,9 +51,10 @@ struct _Column[d: DType](Movable):
         if required <= old:
             return True
         var target = _grow(old, required)
+        # Flush a partial slot if geometric growth cannot fit alongside
+        # the live buffer. Exact-size growth here can recopy a large column
+        # for every remaining row. Empty slots start with old == 0.
         if target > available // size_of[Self.d]():
-            target = required
-        if _bytes[Self.d](target) > available:
             return False
         var next = ctx.enqueue_create_host_buffer[Self.d](target)
         if used:
@@ -124,24 +129,45 @@ struct _Slot[B: _Layout](Movable):
             )
         return size
 
+    @inline(.always)
     def reserve(
         mut self, ctx: DeviceContext, limit: Int, bases: Int, names: Int
     ) raises -> Bool:
         var rows = _sum(self.rows, 1)
+        # The pinned budget can only increase. Recheck it only on growth.
+        if (
+            rows <= self.ends.capacity()
+            and (
+                not Self.B.has_ids
+                or (
+                    rows <= self.id_ends.capacity()
+                    and names <= self.ids.capacity()
+                )
+            )
+            and (not Self.B.has_qual or bases <= self.qual.capacity())
+            and (
+                not Self.B.has_seq
+                or (_elements[Self.B.encoding](bases) <= self.seq.capacity())
+            )
+        ):
+            return True
+        return self._grow_columns(ctx, limit, rows, bases, names)
+
+    @inline(.never)
+    def _grow_columns(
+        mut self,
+        ctx: DeviceContext,
+        limit: Int,
+        rows: Int,
+        bases: Int,
+        names: Int,
+    ) raises -> Bool:
         var needed = self.required(rows, bases, names)
         if needed > limit:
             return False
         # An empty slot has no live data. Discard its old shape if it cannot
         # accommodate the new row. The first allocation then fits exactly.
-        if self.rows == 0 and (
-            self.ends.capacity() < rows
-            or (Self.B.has_ids and self.ids.capacity() < names)
-            or (
-                Self.B.has_seq
-                and self.seq.capacity() < _elements[Self.B.encoding](bases)
-            )
-            or (Self.B.has_qual and self.qual.capacity() < bases)
-        ):
+        if self.rows == 0:
             self.seq.storage = None
             self.qual.storage = None
             self.ids.storage = None
@@ -160,13 +186,16 @@ struct _Slot[B: _Layout](Movable):
                 return False
         comptime if Self.B.has_seq:
             comptime e = Self.B.encoding
-            # Packed data is produced only after the final row is known.
-            if not self.seq.reserve(
-                ctx, _elements[e](bases), self.bases if e == 0 else 0, free
-            ):
+            # Preserve only completed blocks across allocation. Their words
+            # are already packed. The remaining bases are still in scratch.
+            var live = self.bases
+            comptime if e != Encoding.raw:
+                live = _elements[e](self.bases - self.bases % _PACK_BLOCK)
+            if not self.seq.reserve(ctx, _elements[e](bases), live, free):
                 return False
         return True
 
+    @inline(.always)
     def insert(mut self, row: FastqView, mut scratch: List[Byte]):
         var end = self.bases + len(row)
         comptime if Self.B.has_ids:
@@ -193,18 +222,46 @@ struct _Slot[B: _Layout](Movable):
                         row._sequence_bytes()
                     )
             else:
-                scratch.extend(row._sequence_bytes())
+                var src = row._sequence_bytes()
+                if len(src) < _PACK_BLOCK - len(scratch):
+                    scratch.extend(src)
+                else:
+                    self._flush_blocks(src, scratch)
         self.ends.storage.value().as_span()[self.rows] = Int64(end)
         self.rows += 1
         self.bases = end
 
+    @inline(.never)
+    def _flush_blocks(mut self, src: Span[Byte, _], mut scratch: List[Byte]):
+        comptime assert _PACK_BLOCK > 0 and _PACK_BLOCK % 32 == 0
+        comptime e = Self.B.encoding
+        var words = rebind[HostBuffer[.uint32]](self.seq.storage.value())
+        var start = self.bases - len(scratch)
+        var pos = 0
+        if len(scratch):
+            pos = _PACK_BLOCK - len(scratch)
+            scratch.extend(src[:pos])
+            _pack[e](scratch[:], words.as_span()[_elements[e](start) :])
+            scratch.clear()
+            start += _PACK_BLOCK
+        while len(src) - pos >= _PACK_BLOCK:
+            _pack[e](
+                src[pos : pos + _PACK_BLOCK],
+                words.as_span()[_elements[e](start) :],
+            )
+            start += _PACK_BLOCK
+            pos += _PACK_BLOCK
+        scratch.extend(src[pos:])
+
     def pack(mut self, scratch: List[Byte]):
         comptime if Self.B.encoding != Encoding.raw:
-            if self.bases:
+            if len(scratch):
+                comptime e = Self.B.encoding
                 var words = rebind[HostBuffer[.uint32]](
                     self.seq.storage.value()
                 )
-                _pack[Self.B.encoding](scratch[:], words.as_span())
+                var first = _elements[e](self.bases - len(scratch))
+                _pack[e](scratch[:], words.as_span()[first:])
 
     def upload(
         mut self, ctx: DeviceContext, dst: _Buffers[Self.B.encoding]
