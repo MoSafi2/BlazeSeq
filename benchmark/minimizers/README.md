@@ -1,10 +1,22 @@
 # FASTQ to compact minimizer sketches
 
-On an RTX 4070 and Core i7-13700K, **count–scan–write was 3.00× faster
-than the 16-worker CPU baseline on 150 bp reads and 4.58× faster on
-variable-length reads**. These measurements cover uncompressed synthetic
-files on tmpfs, from opening each file through the last host-visible sketch.
-Storage, data distribution and hardware can change the result.
+The example uses count–scan–write on an RTX 4070. Both columns compare
+it with the 16-worker CPU implementation on a Core i7-13700K.
+
+| Workload | Overall | Minimizer-only |
+|---|---:|---:|
+| 150 bp | 3.00× | 18.77× |
+| 5–40 kb | 4.58× | 22.25× |
+| **Geometric mean** | **3.71×** | **20.44×** |
+
+**Overall** measures from opening FASTQ to the final host-visible sketch.
+**Minimizer-only** measures extraction and compaction on resident inputs,
+including all GPU passes. It excludes file reads, FASTQ parsing, input
+staging, DNA packing and transfers. Each speedup divides the median CPU
+time by the median GPU time for the same workload and timing boundary.
+
+Inputs were synthetic, uncompressed files on tmpfs. Storage, data
+distribution and hardware can change the result.
 
 ## Reproduce
 
@@ -35,7 +47,7 @@ python3 benchmark/minimizers/report.py "$work/short.txt" "$work/long.txt"
 
 To inspect the recorded runs without a GPU, run
 `python3 benchmark/minimizers/report.py benchmark/minimizers/results/{short,long}.txt`
-in Bash.
+in Bash. Add `--details` for both GPU strategies, raw timings and memory use.
 
 ## Results
 
@@ -61,8 +73,7 @@ for both workloads because it also avoids 30.0 and 57.9 MiB of temporary
 storage. It recomputes minimizers after the scan. Gather stores candidates
 in per-chunk regions and copies them into compact arrays after the same scan.
 
-Compute alone sped up by 18.8× on short reads and 22.3× on long reads
-against the multicore CPU. The CPU spent most of its time extracting
+The CPU spent most of its time extracting
 sketches. The GPU pipeline spent most of its time preparing the input.
 
 ## Where the GPU path spends time
