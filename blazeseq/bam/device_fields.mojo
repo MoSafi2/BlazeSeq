@@ -1,0 +1,328 @@
+"""Allocation-free BAM access for kernels over the native batch layout.
+
+The caller supplies spans of the active bytes and offsets. These borrowed
+views never allocate, throw or depend on a host dictionary.
+"""
+
+from blazeseq.alignment.record import AlignmentFlags
+from blazeseq.alignment.fields import CigarKind, CigarOp
+
+
+@inline(.always)
+def _word(d: Span[Byte, _], p: Int) -> Int:
+    return (
+        Int(d[p])
+        | (Int(d[p + 1]) << 8)
+        | (Int(d[p + 2]) << 16)
+        | (Int(d[p + 3]) << 24)
+    )
+
+
+@fieldwise_init
+struct DeviceBamSequence[o: ImmOrigin](ImplicitlyCopyable, Sized):
+    """Stored orientation. The final padding nibble is outside len(self)."""
+
+    var packed: Span[Byte, Self.o]
+    var _length: Int
+
+    def __len__(self) -> Int:
+        return self._length
+
+    def code(self, i: Int) -> Byte:
+        """Return the native four-bit base code at a valid index."""
+        assert 0 <= i < self._length
+        return (self.packed[i // 2] >> Byte(4 - 4 * (i & 1))) & 15
+
+    def __getitem__(self, i: Int) -> Byte:
+        """Return an ASCII base at a valid index, including ambiguities."""
+        var c = self.code(i)
+        # Little-endian byte tables for =ACMGRSV and TWYHKDBN.
+        var table = UInt64(0x565352474D43413D) if c < 8 else UInt64(
+            0x4E42444B48595754
+        )
+        return Byte(table >> UInt64((c & 7) * 8))
+
+
+@fieldwise_init
+struct DeviceBamCigar[o: ImmOrigin](ImplicitlyCopyable, Sized):
+    """Checked logical operations including the long-CIGAR representation."""
+
+    var _data: Span[Byte, Self.o]
+
+    def __len__(self) -> Int:
+        return len(self._data) // 4
+
+    def word(self, i: Int) -> Int:
+        """Return the packed operation at a valid index."""
+        assert 0 <= i < len(self)
+        return _word(self._data, i * 4)
+
+    def __getitem__(self, i: Int) -> CigarOp:
+        var w = self.word(i)
+        var code = w & 15
+        # MIDNSHP= followed by X.
+        var symbol = Byte(88) if code == 8 else Byte(
+            UInt64(0x3D5048534E44494D) >> UInt64(8 * (code & 7))
+        )
+        return CigarOp(w >> 4, CigarKind(symbol))
+
+
+@fieldwise_init
+struct DeviceBamTag[o: ImmOrigin](ImplicitlyCopyable):
+    """Native tag type and payload. Arrays omit their subtype and count.
+    Text excludes its terminator. A zero kind represents an absent key.
+    """
+
+    var kind: Byte
+    var subtype: Byte
+    var payload: Span[Byte, Self.o]
+
+    def found(self) -> Bool:
+        return self.kind != 0
+
+    def as_int(self) -> Optional[Int]:
+        """Sign- or zero-extend a scalar integer. Other types return None."""
+        var k = self.kind
+        if k == 99 or k == 67:
+            return Int(Int8(self.payload[0])) if k == 99 else Int(
+                self.payload[0]
+            )
+        if k == 115 or k == 83:
+            var x = Int(self.payload[0]) | (Int(self.payload[1]) << 8)
+            return Int(Int16(x)) if k == 115 else x
+        if k == 105 or k == 73:
+            var x = _word(self.payload, 0)
+            return Int(Int32(x)) if k == 105 else x
+        return None
+
+
+def _letter(c: Byte) -> Int:
+    if 65 <= c <= 90:
+        return Int(c) - 65
+    if 97 <= c <= 122:
+        return Int(c) - 97 + 26
+    if 48 <= c <= 57:
+        return Int(c) - 48 + 52
+    return 62
+
+
+def _width(c: Byte) -> Int:
+    if c == 99 or c == 67 or c == 65:
+        return 1
+    if c == 115 or c == 83:
+        return 2
+    if c == 105 or c == 73 or c == 102:
+        return 4
+    return 8 if c == 100 else 0
+
+
+@fieldwise_init
+struct DeviceBamView[o: ImmOrigin](ImplicitlyCopyable):
+    """One bounded record body. IDs and zero-based starts retain -1 for missing.
+    Use valid_coordinates() to check them against the dictionary size.
+    """
+
+    var _body: Span[Byte, Self.o]
+    var _seq: Int
+    var _qual: Int
+    var _aux: Int
+
+    def flags(self) -> AlignmentFlags:
+        return AlignmentFlags(
+            UInt16(self._body[14]) | (UInt16(self._body[15]) << 8)
+        )
+
+    def mapping_quality(self) -> Optional[Byte]:
+        if self._body[9] == 255:
+            return None
+        return self._body[9]
+
+    def reference_id(self) -> Int:
+        return Int(Int32(_word(self._body, 0)))
+
+    def start(self) -> Int:
+        return Int(Int32(_word(self._body, 4)))
+
+    def mate_reference_id(self) -> Int:
+        return Int(Int32(_word(self._body, 20)))
+
+    def mate_start(self) -> Int:
+        return Int(Int32(_word(self._body, 24)))
+
+    def template_length(self) -> Int:
+        return Int(Int32(_word(self._body, 28)))
+
+    def valid_coordinates(self, references: Int) -> Bool:
+        return (
+            -1 <= self.reference_id() < references
+            and -1 <= self.mate_reference_id() < references
+            and self.start() >= -1
+            and self.mate_start() >= -1
+        )
+
+    def qname(self) -> Optional[Span[Byte, Self.o]]:
+        """Empty for '*', None for an invalid or unterminated name."""
+        var end = 31 + Int(self._body[8])
+        if end < 33 or self._body[end] != 0:
+            return None
+        for i in range(32, end):
+            var c = self._body[i]
+            if c < 33 or c > 126 or c == 64:
+                return None
+        if end == 33 and self._body[32] == 42:
+            end = 32
+        return self._body[32:end]
+
+    def sequence(self) -> DeviceBamSequence[Self.o]:
+        return DeviceBamSequence(
+            self._body[self._seq : self._qual], self._aux - self._qual
+        )
+
+    def quality(self) -> Optional[Span[Byte, Self.o]]:
+        """Return numeric scores, empty for missing, None for invalid QUAL."""
+        var scores = self._body[self._qual : self._aux]
+        if len(scores) and scores[0] == 255:
+            for i in range(len(scores)):
+                if scores[i] != 255:
+                    return None
+            return scores[:0]
+        for i in range(len(scores)):
+            if scores[i] > 93:
+                return None
+        return scores
+
+    def _placeholder(self) -> Bool:
+        var start = 32 + Int(self._body[8])
+        return (
+            self._seq == start + 8
+            and _word(self._body, start) == (self._aux - self._qual) * 16 + 4
+            and (self._body[start + 4] & 15) == 3
+        )
+
+    def raw_tags(self) -> Span[Byte, Self.o]:
+        """Borrow unvalidated auxiliary bytes."""
+        return self._body[self._aux :]
+
+    def tag(self, first: Byte, second: Byte) -> Optional[DeviceBamTag[Self.o]]:
+        """Scan for two ASCII key bytes. None signals invalid tags or key."""
+        if _letter(first) >= 52 or _letter(second) >= 62:
+            return None
+        var d = self.raw_tags()
+        var result = DeviceBamTag(Byte(0), Byte(0), d[:0])
+        var seen = Array[UInt64, 52](fill=0)
+        var placeholder = self._placeholder()
+        var i = 0
+        while i < len(d):
+            if len(d) - i < 3:
+                return None
+            var a = d[i]
+            var b = d[i + 1]
+            var k = d[i + 2]
+            var x = _letter(a)
+            var y = _letter(b)
+            if x >= 52 or y >= 62:
+                return None
+            var bit = UInt64(1) << UInt64(y)
+            if seen[x] & bit:
+                return None
+            seen[x] |= bit
+            i += 3
+            var sub = Byte(0)
+            var begin = i
+            var end: Int
+            if k == 66:
+                if len(d) - i < 5:
+                    return None
+                sub = d[i]
+                var width = _width(sub)
+                if width == 0 or sub == 65 or sub == 100:
+                    return None
+                begin += 5
+                end = begin + width * _word(d, i + 1)
+                i = end
+            elif k == 90 or k == 72:
+                while i < len(d) and d[i] != 0:
+                    if k == 72 and not (48 <= d[i] <= 57 or 65 <= d[i] <= 70):
+                        return None
+                    i += 1
+                if i == len(d) or (k == 72 and (i - begin) % 2 != 0):
+                    return None
+                end = i
+                i += 1
+            else:
+                var width = _width(k)
+                if not width or width > len(d) - i:
+                    return None
+                if k == 65 and not 33 <= d[i] <= 126:
+                    return None
+                i += width
+                end = i
+            if end > len(d):
+                return None
+            if (
+                placeholder
+                and a == 67
+                and b == 71
+                and (sub != 73 or end == begin)
+            ):
+                return None
+            if a == first and b == second:
+                result = DeviceBamTag(k, sub, d[begin:end])
+        return result
+
+    def cigar(self) -> Optional[DeviceBamCigar[Self.o]]:
+        """None on malformed operations, placeholder or query length mismatch.
+        """
+        var ops = self._body[32 + Int(self._body[8]) : self._seq]
+        if self._aux < len(self._body) and self._placeholder():
+            guard case .some(cg) = self.tag(67, 71) else:
+                return None
+            if cg.found():
+                ops = cg.payload
+        var query = 0
+        for i in range(0, len(ops), 4):
+            var w = _word(ops, i)
+            var code = w & 15
+            if code > 8:
+                return None
+            if code == 0 or code == 1 or code == 4 or code >= 7:
+                query += w >> 4
+        if (
+            self._aux != self._qual
+            and len(ops)
+            and query != self._aux - self._qual
+        ):
+            return None
+        return DeviceBamCigar(ops)
+
+
+@fieldwise_init
+struct DeviceBamBatchView[d: ImmOrigin, o: ImmOrigin](
+    ImplicitlyCopyable, Sized
+):
+    """Kernel-side view over the active data and N + 1 offsets of a batch."""
+
+    var data: Span[Byte, Self.d]
+    var offsets: Span[Int64, Self.o]
+
+    def __len__(self) -> Int:
+        return max(0, len(self.offsets) - 1)
+
+    def row(self, i: Int) -> Optional[DeviceBamView[Self.d]]:
+        """Check the selected interval, length word and layout through QUAL."""
+        if i < 0 or i >= len(self):
+            return None
+        var begin = Int(self.offsets[i])
+        var end = Int(self.offsets[i + 1])
+        if begin < 0 or end > len(self.data) or end < 36 or begin > end - 36:
+            return None
+        var n = end - begin - 4
+        if n > 2147483647 or _word(self.data, begin) != n:
+            return None
+        var body = self.data[begin + 4 : end]
+        var bases = _word(body, 16)
+        var seq = 32 + Int(body[8]) + 4 * (Int(body[12]) + 256 * Int(body[13]))
+        var qual = seq + (bases + 1) // 2
+        if qual + bases > n:
+            return None
+        return DeviceBamView(body, seq, qual, qual + bases)

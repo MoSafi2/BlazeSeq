@@ -25,6 +25,8 @@ from blazeseq.io import (
 from blazeseq.io.bgzf import _BgzfSource, _indexed, _positioned
 from blazeseq.sam.scan import add_header_line
 
+from max.gpu.host import DeviceContext
+from .device_reader import BamDeviceBatches
 from .batch import _Batches
 from .record import BamRecord, BamView
 
@@ -280,6 +282,25 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         Retain whole batches by moving them. Each row borrows its batch.
         """
         return _Batches[Self.R, decoded](self^, max_records)
+
+    def device_batches(
+        var self,
+        ctx: DeviceContext,
+        *,
+        pinned_bytes: Int = 32 * 1024 * 1024,
+        max_records: Int = 65536,
+    ) raises -> BamDeviceBatches[Self.R]:
+        """Consume this reader for stream-ordered uploads of native BAM records.
+
+        Two staging slots share pinned_bytes, including offsets. Retained
+        device batches are caller-owned. Field validation stays deferred.
+        """
+        return BamDeviceBatches[Self.R](
+            self^.batches(max_records=max_records),
+            ctx,
+            pinned_bytes,
+            max_records,
+        )
 
     # Private helpers
     @inline(.never)

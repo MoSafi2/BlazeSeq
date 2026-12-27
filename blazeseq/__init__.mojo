@@ -5,7 +5,7 @@ Use next_view() for borrowed fields and next_record() for owned records.
 Both return None at clean EOF and raise ParseError on read failure.
 Tabular views parse fields lazily. Call validate() for complete checks.
 Explicit views() and records() loops report errors to stderr and stop.
-FASTQ supports GPU transfer. FASTQ and BAM support batch traversal.
+FASTQ and BAM support batch traversal and GPU transfer.
 
 SamReader and BamReader share alignment views and owned records.
 Use SamWriter, BamWriter or open_writer(path, header) for alignment output.
@@ -147,6 +147,16 @@ from blazeseq.bam import (
     BamRecord,
     BamView,
     AlignmentBatch,
+    BamBatchView,
+    StagedBamBatch,
+    DeviceBamBatch,
+    DeviceBamGather,
+    DeviceBamBatchView,
+    DeviceBamView,
+    DeviceBamSequence,
+    DeviceBamCigar,
+    DeviceBamTag,
+    BamDeviceBatches,
     DecodedBatch,
 )
 

@@ -1,0 +1,200 @@
+"""Exercise the native BAM layout through actual device storage."""
+from blazeseq import (
+    DeviceBamBatch,
+    BamReader,
+    BamWriter,
+    MemoryReader,
+    StagedBamBatch,
+)
+from max.gpu.host import DeviceContext
+from std.sys import has_accelerator
+from std.testing import TestSuite, assert_equal, assert_raises, assert_true
+
+
+def test_device_bam() raises:
+    with DeviceContext() as ctx:
+        for name in ["reads.bam", "long.bam"]:
+            var path = String("tests/test_data/alignment/") + name
+            var batches = BamReader(path, workers=2).batches(max_records=2)
+            var h = batches.header().copy()
+            var output = List[Byte]()
+            with BamWriter(output, h) as writer:
+                while case .some(var batch) = batches.next_batch():
+                    var staged = StagedBamBatch(batch, ctx)
+                    var device = staged.to_device(ctx)
+                    var restored = device.copy_to_host(ctx)
+                    var view = restored.view()
+                    assert_equal(len(view), len(batch))
+                    for i in range(len(view)):
+                        var row = view.row(i, h)
+                        assert_equal(
+                            String(row.qname()), String(batch[i].qname())
+                        )
+                    writer.write_raw(view)
+                    restored.offsets.as_span()[0] = 4
+                    with assert_raises():
+                        _ = restored.view()
+            var expected = BamReader(path)
+            var actual = BamReader(MemoryReader(output^))
+            while case .some(row) = expected.next_view():
+                var other = actual.next_view().value()
+                assert_equal(String(row.qname()), String(other.qname()))
+                assert_equal(len(row.cigar()), len(other.cigar()))
+            assert_true(not actual.next_view())
+
+
+def _input(count: Int) raises -> List[Byte]:
+    var src = BamReader("tests/test_data/alignment/reads.bam")
+    var data = List[Byte]()
+    with BamWriter(data, src.header()) as writer:
+        var row = src.next_view().value().to_record()
+        for _ in range(count):
+            writer.write_raw(row)
+    return data^
+
+
+def test_retain_and_reuse() raises:
+    with DeviceContext() as ctx:
+        var stream = BamReader(
+            MemoryReader(_input(23)), workers=2
+        ).device_batches(ctx, max_records=4, pinned_bytes=8192)
+        var h = stream.header().copy()
+        var saved = List[DeviceBamBatch]()
+        while case .some(var batch) = stream.next_batch():
+            saved.append(batch^)
+        assert_equal(len(saved), 6)
+        assert_true(not stream.missing_eof_marker())
+        for i in range(len(saved)):
+            var restored = saved[i].copy_to_host(ctx)
+            var view = restored.view()
+            assert_equal(len(view), 3 if i == 5 else 4)
+            view.row(0, h).validate()
+        var second = BamReader(MemoryReader(_input(9))).device_batches(
+            ctx, max_records=4, pinned_bytes=8192
+        )
+        var n = 0
+        while second.read_into(saved[0]):
+            n += saved[0].num_records
+        assert_equal(n, 9)
+        assert_equal(saved[0].num_records, 1)
+        var last = saved[0].copy_to_host(ctx)
+        assert_equal(len(last.view()), 1)
+        assert_equal(len(saved[0].offsets), 5)
+
+
+def test_capacity_retry() raises:
+    with DeviceContext() as ctx:
+        var stream = BamReader(
+            "tests/test_data/alignment/long.bam", capacity=1
+        ).device_batches(ctx, pinned_bytes=128)
+        with assert_raises(contains="pinned bytes"):
+            _ = stream.next_batch()
+        with assert_raises():
+            stream.increase_pinned_limit(128)
+        stream.increase_pinned_limit(4 * 1024 * 1024)
+        var pending = stream.next_batch()
+        var restored = pending.value().copy_to_host(ctx)
+        assert_equal(
+            len(restored.view().row(0, stream.header()).cigar()), 65536
+        )
+        assert_true(not stream.next_batch())
+
+
+def test_error_order() raises:
+    with DeviceContext() as ctx:
+        var data = _input(3)
+        data.resize(len(data) - 1, 0)
+        var stream = BamReader(MemoryReader(data^)).device_batches(
+            ctx, pinned_bytes=8192
+        )
+        var batch = stream.next_batch()
+        assert_equal(batch.value().num_records, 3)
+        with assert_raises():
+            _ = stream.next_batch()
+        with assert_raises():
+            _ = stream.next_batch()
+
+
+def test_byte_budget_and_early_exit() raises:
+    with DeviceContext() as ctx:
+        var probe = BamReader(MemoryReader(_input(1))).batches()
+        var size = probe.next_batch().value().encoded_size()
+        var budget = 2 * (size + 16)
+        var stream = BamReader(MemoryReader(_input(7))).device_batches(
+            ctx, max_records=16, pinned_bytes=budget
+        )
+        var n = 0
+        while case .some(var batch) = stream.next_batch():
+            assert_equal(batch.num_records, 1)
+            assert_equal(batch.num_bytes, size)
+            n += 1
+        assert_equal(n, 7)
+        for i in range(2):
+            ref buffers = stream._slots[i].storage.value()
+            assert_equal(
+                len(buffers.data) + 8 * len(buffers.offsets), budget // 2
+            )
+        with assert_raises():
+            _ = BamReader(MemoryReader(_input(1))).device_batches(
+                ctx, max_records=0
+            )
+        with assert_raises():
+            _ = BamReader(MemoryReader(_input(1))).device_batches(
+                ctx, pinned_bytes=0
+            )
+        var empty = BamReader(MemoryReader(_input(0))).device_batches(ctx)
+        assert_true(not empty.next_batch())
+        var retained = _first(ctx)
+        var host = retained.copy_to_host(ctx)
+        assert_equal(len(host.view()), 2)
+
+
+def _first(ctx: DeviceContext) raises -> DeviceBamBatch:
+    var stream = BamReader(MemoryReader(_input(9))).device_batches(
+        ctx, max_records=2, pinned_bytes=8192
+    )
+    var result = stream.next_batch()
+    return result.take()
+
+
+def test_stream_ordered_reuse() raises:
+    # Queue device reads without waiting between uploads. Each payload has a
+    # distinct name, and varying lengths also exercise destination growth.
+    from blazeseq import AlignmentHeader, DecodedAlignment
+
+    var raw = List[Byte]()
+    var h = AlignmentHeader.parse("@HD\tVN:1.6\n")
+    with BamWriter(raw, h) as writer:
+        var row = DecodedAlignment()
+        for i in range(64):
+            row.set_qname(String(i) + "x" * (i % 7))
+            writer.write(row)
+    with DeviceContext() as ctx:
+        var stream = BamReader(MemoryReader(raw^)).device_batches(
+            ctx, max_records=1, pinned_bytes=256
+        )
+        var pending = stream.next_batch()
+        var dst = pending.take()
+        var queued = List[StagedBamBatch]()
+        while True:
+            var data = ctx.enqueue_create_host_buffer[.uint8](dst.num_bytes)
+            var offsets = ctx.enqueue_create_host_buffer[.int64](2)
+            ctx.enqueue_copy(
+                data, dst.data.create_sub_buffer[.uint8](0, dst.num_bytes)
+            )
+            ctx.enqueue_copy(offsets, dst.offsets)
+            queued.append(StagedBamBatch(data^, offsets^))
+            if not stream.read_into(dst):
+                break
+        ctx.synchronize()
+        assert_equal(len(queued), 64)
+        for i in range(len(queued)):
+            var view = queued[i].view()
+            assert_equal(
+                String(view.row(0, h).qname()), String(i) + "x" * (i % 7)
+            )
+
+
+def main() raises:
+    comptime assert has_accelerator(), "GPU tests require an accelerator"
+    TestSuite.discover_tests[__functions_in_module()]().run()

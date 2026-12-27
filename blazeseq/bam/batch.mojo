@@ -55,6 +55,63 @@ struct AlignmentBatch(Movable, Sized):
     def __len__(self) -> Int:
         return self._end - self._start
 
+    def encoded_size(self) -> Int:
+        """Return the size of all records including their BAM length words."""
+        if not len(self):
+            return 0
+        ref storage = self._window[].storage
+        ref last = storage.rows[self._end - 1]
+        if last.start < 0:
+            return len(storage.split)
+        return (
+            Int(last.position - storage.rows[self._start].position)
+            + Int(last.end)
+            - Int(last.start)
+            + 4
+        )
+
+    def copy_encoded_into[
+        d: MutOrigin, o: MutOrigin
+    ](self, data: Span[Byte, d], offsets: Span[Int64, o]) raises:
+        """Copy native BAM records into caller-owned storage.
+
+        Supply encoded_size() bytes and len(self) + 1 offsets. Offsets start
+        at zero and end at encoded_size(). Capacity errors leave both spans
+        untouched. This preserves the reader's deferred validation.
+        """
+        var size = self.encoded_size()
+        if len(data) < size or len(offsets) <= len(self):
+            raise Error("Insufficient BAM batch capacity")
+        self._copy_into(data, offsets, 0, size)
+
+    def _copy_into[
+        d: MutOrigin, o: MutOrigin
+    ](
+        self,
+        data: Span[Byte, d],
+        offsets: Span[Int64, o],
+        base_offset: Int,
+        size: Int,
+    ):
+        offsets[len(self)] = Int64(base_offset + size)
+        if not len(self):
+            return
+        ref storage = self._window[].storage
+        var first = self._start
+        var base = storage.rows[first].position - Int64(base_offset)
+        for i in range(len(self)):
+            offsets[i] = storage.rows[first + i].position - base
+        # The first row alone can span input windows. The rest are contiguous.
+        var copied = 0
+        if storage.rows[first].start < 0:
+            copied = len(storage.split)
+            data[:copied].copy_from(Span(storage.split))
+            first += 1
+        if first < self._end:
+            var begin = Int(storage.rows[first].start) - 4
+            var end = Int(storage.rows[self._end - 1].end)
+            data[copied:size].copy_from(Span(storage.data)[begin:end])
+
     def _at(self, i: Int) -> type_of(self._window[].row(0)):
         return self._window[].row(self._start + i)
 

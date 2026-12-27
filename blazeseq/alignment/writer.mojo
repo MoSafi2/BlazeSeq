@@ -1,6 +1,9 @@
 """Scoped SAM and BAM output with optional coordinate indexing."""
 
 from std.pathlib import Path
+from std.memory import ArcPointer
+from max.gpu.host import DeviceContext, DeviceEvent
+from blazeseq.bam.device import DeviceBamBatch, StagedBamBatch
 from blazeseq.io.bgzf import VirtualOffset
 from blazeseq.io.bgzf_writer import BgzfEncoder, BLOCK
 from blazeseq.io.writers import (
@@ -13,6 +16,8 @@ from blazeseq.io.writers import (
 )
 from blazeseq.sam.record import SamView, SamRecord
 from blazeseq.bam.record import BamView, BamRecord
+from blazeseq.bam.batch import AlignmentBatch
+from blazeseq.bam.encoded import BamBatchView
 from .record import Alignment
 from .header import AlignmentHeader
 from .index import IndexBuilder, IndexFormat
@@ -113,10 +118,54 @@ struct _Sidecar(Movable):
         index.write(self.path)
 
 
+struct _Download(Movable):
+    """Retain the source allocations until both active prefixes have arrived."""
+
+    var host: StagedBamBatch
+    var done: DeviceEvent
+    var source: Optional[DeviceBamBatch]
+
+    def __init__(out self, ctx: DeviceContext, batch: DeviceBamBatch) raises:
+        self.host = StagedBamBatch(
+            ctx.enqueue_create_host_buffer[.uint8](batch.num_bytes),
+            ctx.enqueue_create_host_buffer[.int64](batch.num_records + 1),
+        )
+        self.done = ctx.create_event()
+        self.source = None
+
+    def start(mut self, ctx: DeviceContext, batch: DeviceBamBatch) raises:
+        if len(self.host.data) < batch.num_bytes:
+            self.host.data = ctx.enqueue_create_host_buffer[.uint8](
+                batch.num_bytes
+            )
+        if len(self.host.offsets) <= batch.num_records:
+            self.host.offsets = ctx.enqueue_create_host_buffer[.int64](
+                batch.num_records + 1
+            )
+        var src = DeviceBamBatch(batch.data.copy(), batch.offsets.copy())
+        src.num_bytes = batch.num_bytes
+        src.num_records = batch.num_records
+        batch._enqueue_download(ctx, self.host)
+        try:
+            ctx.stream().record_event(self.done)
+        except err:
+            ctx.stream().synchronize()
+            raise err^
+        self.source = src^
+
+    def __deinit__(deinit self):
+        if self.source:
+            try:
+                self.done.synchronize()
+            except:
+                pass
+
+
 struct _Stream[S: WriterBackend](WriterBackend):
     var plain: Optional[Self.S]
     var compressed: Optional[BgzfEncoder[Self.S]]
     var index: Optional[_Sidecar]
+    var pending: Optional[_Download]
 
     def __init__(
         out self,
@@ -126,6 +175,7 @@ struct _Stream[S: WriterBackend](WriterBackend):
         level: Int,
         var sidecar: Optional[_Sidecar],
     ) raises:
+        self.pending = None
         self.index = sidecar^
         if bgzf:
             self.plain = None
@@ -170,7 +220,7 @@ struct AlignmentWriter[S: WriterBackend](Movable):
     """Single-use scope. The header snapshot never borrows the input reader."""
 
     var _scope: BufferedWriter[_Stream[Self.S]]
-    var _header: Optional[AlignmentHeader]
+    var _header: ArcPointer[AlignmentHeader]
     var _bam: Bool
 
     def __init__(
@@ -186,12 +236,12 @@ struct AlignmentWriter[S: WriterBackend](Movable):
         self._scope = BufferedWriter(
             _Stream(sink^, bgzf, workers, level, sidecar^)
         )
-        self._header = h.copy()
+        self._header = ArcPointer(h.copy())
         self._bam = binary
 
     def __enter__(mut self) raises -> AlignmentWriterHandle[Self.S]:
         var out_stream = self._scope.__enter__()
-        var h = self._header.take()
+        ref h = self._header[]
         var data = List[Byte]()
         if self._bam:
             bam_header(data, h)
@@ -203,14 +253,29 @@ struct AlignmentWriter[S: WriterBackend](Movable):
             index.value().marks.append(_Mark(len(data), -2, 0, 0, False))
         out_stream.write_bytes(data)
         return AlignmentWriterHandle(
-            out_stream^, h^, self._bam, List[Byte](), _Text()
+            out_stream^,
+            self._header.copy(),
+            self._bam,
+            List[Byte](),
+            _Text(),
+            None,
         )
 
     def __exit__(mut self) raises:
+        var out_stream = WriterHandle(self._scope._state.copy())
+        try:
+            _ = _drain_download(out_stream, self._header[])
+        except err:
+            _ = self._scope.__exit__(err)
+            raise err^
         self._scope.__exit__()
 
     def __exit__[E: Movable](mut self, err: E) -> Bool:
-        return self._scope.__exit__(err)
+        try:
+            self.__exit__()
+        except:
+            pass
+        return False
 
 
 @fieldwise_init
@@ -219,18 +284,25 @@ struct AlignmentWriterHandle[S: WriterBackend](Movable):
     """
 
     var _out: WriterHandle[_Stream[Self.S]]
-    var _header: AlignmentHeader
+    var _header: ArcPointer[AlignmentHeader]
     var _bam: Bool
     var _data: List[Byte]
     var _text: _Text
+    var _spare: Optional[_Download]
+
+    def _drain(mut self) raises:
+        self._out._state[].check()
+        if self._out._state[].backend.value().pending:
+            self._spare = _drain_download(self._out, self._header[])
 
     def flush(mut self) raises:
+        self._drain()
         self._out.flush()
 
     def write[A: Alignment](mut self, row: A) raises:
         """Serialize a logical alignment. Record errors leave output usable."""
-        self._out._state[].check()
-        var id, mate = check(row, self._header)
+        self._drain()
+        var id, mate = check(row, self._header[])
         if self._bam:
             self._data.clear()
             bam(self._data, row, id, mate)
@@ -240,8 +312,54 @@ struct AlignmentWriterHandle[S: WriterBackend](Movable):
             self._out.write_bytes(self._data)
         else:
             self._text.data.clear()
-            sam(self._text, row, self._header, id, mate)
+            sam(self._text, row, self._header[], id, mate)
             self._out.write_bytes(self._text.data)
+
+    def device_batches(
+        mut self, ctx: DeviceContext
+    ) raises -> _DeviceOutput[Self.S, origin_of(self)]:
+        """Bind the producing context for a series of native batch writes."""
+        self._out._state[].check()
+        if not self._bam:
+            raise Error("Cannot write raw BAM to SAM")
+        return _DeviceOutput(Pointer(to=self), ctx.copy().into_unknown_target())
+
+    def write_raw(mut self, batch: DeviceBamBatch, ctx: DeviceContext) raises:
+        """Queue this download before writing the previous batch.
+
+        Reuse the source on the same stream. Flush before unordered reuse.
+        Deferred validation and transfer errors can surface on scope exit.
+        """
+        self._out._state[].check()
+        if not self._bam:
+            raise Error("Cannot write raw BAM to SAM")
+        batch._check_extents()
+        var slot = self._spare.take() if self._spare else _Download(ctx, batch)
+        try:
+            slot.start(ctx, batch)
+            self._drain()
+        except err:
+            self._out._state[].failure = err.copy()
+            raise err^
+        self._out._state[].backend.value().pending = slot^
+
+    def write_raw(mut self, batch: AlignmentBatch) raises:
+        """Write native BAM rows in input order with the usual row checks."""
+        for row in batch:
+            self.write_raw(row)
+
+    def write_raw[
+        d: ImmOrigin, o: ImmOrigin
+    ](mut self, batch: BamBatchView[d, o]) raises:
+        """Write framed rows in caller order, resolving IDs in this header.
+
+        The caller supplies bytes using the output dictionary. An error on
+        a later row does not roll back earlier accepted rows.
+        """
+        self._drain()
+        if not self._bam:
+            raise Error("Cannot write raw BAM to SAM")
+        _write_framed(self._out, self._header[], batch)
 
     def write_raw(mut self, row: SamRecord) raises:
         self.write_raw(row.view())
@@ -251,10 +369,10 @@ struct AlignmentWriterHandle[S: WriterBackend](Movable):
 
     def write_raw[o: ImmOrigin](mut self, row: SamView[o]) raises:
         """Validate and retain the original SAM fields, with a single LF."""
-        self._out._state[].check()
+        self._drain()
         if self._bam or not len(row._data):
             raise Error("Expected an encoded SAM row for SAM output")
-        _ = check(row, self._header)
+        _ = check(row, self._header[])
         self._out.write_bytes(row._data)
         self._out.write_bytes(StringSpan("\n").as_bytes())
 
@@ -263,10 +381,10 @@ struct AlignmentWriterHandle[S: WriterBackend](Movable):
     ](mut self, row: BamView[o, h]) raises:
         """Validate and retain the BAM payload, recomputing its length prefix.
         """
-        self._out._state[].check()
+        self._drain()
         if not self._bam:
             raise Error("Cannot write raw BAM to SAM")
-        var id, _ = check(row, self._header)
+        var id, _ = check(row, self._header[])
         self._data.clear()
         size32(self._data, len(row._data))
         ref index = self._out._state[].backend.value().index
@@ -274,6 +392,77 @@ struct AlignmentWriterHandle[S: WriterBackend](Movable):
             index.value().record(row, id, len(row._data) + 4)
         self._out.write_bytes(self._data)
         self._out.write_bytes(row._data)
+
+
+def _write_framed[
+    S: WriterBackend, d: ImmOrigin, o: ImmOrigin
+](
+    mut dst: WriterHandle[_Stream[S]],
+    header: AlignmentHeader,
+    batch: BamBatchView[d, o],
+) raises:
+    for i in range(len(batch)):
+        var row = batch.row(i, header)
+        var id, _ = check(row, header)
+        var encoded = batch.encoded_record(i)
+        ref index = dst._state[].backend.value().index
+        if index:
+            index.value().record(row, id, len(encoded))
+        dst.write_bytes(encoded)
+
+
+def _drain_download[
+    S: WriterBackend
+](
+    mut dst: WriterHandle[_Stream[S]], header: AlignmentHeader
+) raises -> Optional[_Download]:
+    dst._state[].check()
+    if not dst._state[].backend.value().pending:
+        return None
+    var slot = dst._state[].backend.value().pending.take()
+    try:
+        slot.done.synchronize()
+        var src = slot.source.take()
+        var batch = BamBatchView(
+            slot.host.data.as_span()[: src.num_bytes],
+            slot.host.offsets.as_span()[: src.num_records + 1],
+        )
+        _write_framed(dst, header, batch)
+    except err:
+        # A previously accepted batch failed. Suppress partial index publication.
+        dst._state[].failure = err.copy()
+        raise err^
+    return slot^
+
+
+@fieldwise_init
+struct _DeviceOutput[S: WriterBackend, w: MutOrigin](Movable):
+    var writer: Pointer[AlignmentWriterHandle[Self.S], Self.w]
+    var ctx: DeviceContext.Unknown
+
+    def __enter__(mut self) -> _DeviceSink[Self.S, Self.w, origin_of(self)]:
+        return _DeviceSink(Pointer(to=self))
+
+    def __exit__(mut self) raises:
+        self.writer[]._drain()
+
+    def __exit__[E: Movable](mut self, err: E) -> Bool:
+        try:
+            self.writer[]._drain()
+        except:
+            pass
+        return False
+
+
+@fieldwise_init
+struct _DeviceSink[S: WriterBackend, w: MutOrigin, o: MutOrigin](Movable):
+    var scope: Pointer[_DeviceOutput[Self.S, Self.w], Self.o]
+
+    def write_raw(mut self, batch: DeviceBamBatch) raises:
+        self.scope[].writer[].write_raw(batch, self.scope[].ctx)
+
+    def flush(mut self) raises:
+        self.scope[].writer[].flush()
 
 
 def _path(
