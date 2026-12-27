@@ -235,6 +235,31 @@ def _row() -> List[Byte]:
     return row^
 
 
+def test_truncated_refill_preserves_last_batch() raises:
+    for gpu in [False, True]:
+        var raw: List[Byte] = [66, 65, 77, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+        var row = _row()
+        raw.extend(Span(row))
+        row[36] = 88
+        raw.extend(Span(row)[:37])
+        with DeviceContext() as ctx:
+            var stream = BamReader(
+                decoded=MemoryReader(raw^), capacity=1
+            ).device_batches(
+                ctx, gpu_framing=gpu, max_records=1, pinned_bytes=8192
+            )
+            var first = stream.next_batch()
+            var dst = first.take()
+            var before = dst.copy_to_host(ctx)
+            with assert_raises(contains="Truncated"):
+                _ = stream.read_into(dst)
+            var after = dst.copy_to_host(ctx)
+            assert_equal(dst.num_records, 1)
+            assert_equal(dst.num_bytes, 38)
+            assert_true(before.data.as_span() == after.data.as_span())
+            assert_true(before.offsets.as_span() == after.offsets.as_span())
+
+
 def test_gpu_recovery_and_limits() raises:
     # A real B:C array containing consecutive plausible records in three tiles.
     var raw: List[Byte] = [66, 65, 77, 1, 0, 0, 0, 0, 0, 0, 0, 0]

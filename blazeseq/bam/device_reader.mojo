@@ -12,7 +12,7 @@ from blazeseq.errors import _report_diagnostic
 from blazeseq.io.bgzf import _BgzfSource
 from blazeseq.io.readers import Reader
 from .batch import BamBatch, _Batches
-from .device import DeviceBamBatch, StagedBamBatch
+from .device import DeviceBamBatch, StagedBamBatch, _Spare
 
 
 struct _Slot(Movable):
@@ -333,6 +333,9 @@ struct BamDeviceBatches[
         try:
             slot.upload(self._ctx, dst)
         except err:
+            # One column may already have been overwritten by a failed DMA.
+            dst.num_bytes = 0
+            dst.num_records = 0
             self._terminal = err^
             self._ready = False
             raise self._terminal.value().copy()
@@ -461,10 +464,31 @@ struct BamDeviceBatches[
 
     def read_into(mut self, mut dst: DeviceBamBatch) raises -> Bool:
         """Reuse storage after prior uses on the same stream. Use num_bytes
-        and num_records for active lengths. Buffer capacities may be larger.
+        and num_records for active lengths. EOF and input errors preserve dst.
+        GPU framing alternates two buffer pairs to isolate speculative writes.
+        Discard the destination after a device transfer failure.
         """
         if self._gpu:
-            return self._frame_device(dst)
+            # A truncated tail can be detected only after uploading it. Keep
+            # the previous pair alive and untouched until framing succeeds.
+            if not dst._spare:
+                dst._spare = _Spare(
+                    self._ctx.enqueue_create_buffer[.uint8](1),
+                    self._ctx.enqueue_create_buffer[.int64](1),
+                )
+            ref spare = dst._spare.value()
+            var candidate = DeviceBamBatch(
+                spare.data.copy(), spare.offsets.copy()
+            )
+            if not self._frame_device(candidate):
+                return False
+            swap(dst.data, candidate.data)
+            swap(dst.offsets, candidate.offsets)
+            dst.num_bytes = candidate.num_bytes
+            dst.num_records = candidate.num_records
+            swap(spare.data, candidate.data)
+            swap(spare.offsets, candidate.offsets)
+            return True
         if not self._fill():
             return False
         ref slot = self._slots[self._index]

@@ -5,6 +5,12 @@ from .batch import BamBatch
 from .encoded import BamBatchView
 
 
+@fieldwise_init
+struct _Spare(Movable):
+    var data: DeviceBuffer[.uint8]
+    var offsets: DeviceBuffer[.int64]
+
+
 struct DeviceBamBatch(Movable):
     """Owned device buffers. Numeric reference IDs use the source dictionary."""
 
@@ -13,12 +19,15 @@ struct DeviceBamBatch(Movable):
 
     var num_records: Int
     var num_bytes: Int
+    # Keep speculative uploads separate from the last published device rows.
+    var _spare: Optional[_Spare]
 
     def __init__(
         out self,
         var data: DeviceBuffer[.uint8],
         var offsets: DeviceBuffer[.int64],
     ):
+        self._spare = None
         self.num_bytes = len(data)
         self.num_records = len(offsets) - 1
         self.data = data^
@@ -95,7 +104,11 @@ struct StagedBamBatch(Movable):
         """Upload on the supplied context and wait for both copies."""
         var data = ctx.enqueue_create_buffer[.uint8](len(self.data))
         var offsets = ctx.enqueue_create_buffer[.int64](len(self.offsets))
-        ctx.enqueue_copy(data, self.data)
-        ctx.enqueue_copy(offsets, self.offsets)
+        try:
+            ctx.enqueue_copy(data, self.data)
+            ctx.enqueue_copy(offsets, self.offsets)
+        except err:
+            ctx.synchronize()
+            raise err^
         ctx.synchronize()
         return DeviceBamBatch(data^, offsets^)
