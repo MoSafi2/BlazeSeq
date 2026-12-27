@@ -1,0 +1,7 @@
+@HD	VN:1.6
+@SQ	SN:chr1	LN:1000
+@SQ	SN:chr2	LN:2000
+@CO	test input only
+pair1	97	chr1	1	60	1S2M1I1M	chr2	11	-17	ACGTN	!+5?I	NM:i:1	ZZ:Z:a b	XY:B:s,-2,7
+missing	4	*	0	255	*	*	0	0	*	*
+placed	4	chr1	100	0	*	*	0	0	ACMGRSVTWYHKDBN	*

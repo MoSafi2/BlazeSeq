@@ -43,7 +43,7 @@ def main() raises:
             var reader = BedReader[3, FileReader](FileReader(Path(path)))
             for row in reader.records():
                 count += 1
-                digest += Int(row.ChromEnd)
+                digest += Int(row.chrom_end())
             print(mode, trial, count, digest, perf_counter_ns() - start)
     if mode == "fai-views":
         for trial in range(n):
@@ -83,7 +83,7 @@ def main() raises:
             var reader = Gff3Reader[FileReader](FileReader(Path(path)))
             for row in reader.records():
                 count += 1
-                digest += Int(row.End)
+                digest += Int(row.end())
             print(mode, trial, count, digest, perf_counter_ns() - start)
     if mode == "gtf-views":
         for trial in range(n):
@@ -103,7 +103,7 @@ def main() raises:
             var reader = GtfReader[FileReader](FileReader(Path(path)))
             for row in reader.records():
                 count += 1
-                digest += Int(row.End)
+                digest += Int(row.end())
                 if n == 1:
                     print(
                         "gene",

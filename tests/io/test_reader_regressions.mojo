@@ -51,10 +51,13 @@ def test_bed_empty_endpoints_and_adjacency() raises:
     for _ in range(2):
         var v = reader.next_view().value().copy()
         var rec = v.to_record()
-        assert_true(not v.interval() and not rec.interval())
-        assert_true(not v.end_position() and not rec.end_position())
-    var left = reader.next_view().value().interval().value()
-    var right = reader.next_record().value().interval().value()
+        assert_true(v.interval().is_empty() and rec.interval().is_empty())
+        assert_true(
+            not v.interval().end_position()
+            and not rec.interval().end_position()
+        )
+    var left = reader.next_view().value().interval()
+    var right = reader.next_record().value().interval()
     assert_equal(left.length(), UInt64(1))
     assert_true(not left.intersects(right))
 
@@ -71,7 +74,7 @@ def test_bed_thick_bounds() raises:
     var valid = BedReader[8, MemoryReader](
         MemoryReader(prefix + "10\t10\n" + prefix + "10\t20")
     )
-    assert_true(not valid.next_view().value().thick_interval())
+    assert_true(valid.next_view().value().thick_interval().value().is_empty())
     assert_equal(
         valid.next_view().value().thick_interval().value().length(), UInt64(10)
     )
@@ -80,14 +83,9 @@ def test_bed_thick_bounds() raises:
 def test_empty_annotation_storage_has_no_coordinates() raises:
     var g = Gff3Record()
     var t = GtfRecord()
-    with assert_raises():
-        _ = g.start_position()
-    with assert_raises():
-        _ = t.end_position()
-    with assert_raises():
-        _ = g.interval()
-    with assert_raises():
-        _ = t.interval()
+    assert_true(g.interval().is_empty() and t.interval().is_empty())
+    assert_true(not g.interval().start_position())
+    assert_true(not t.interval().end_position())
     var feature = String("x\t.\tgene\t1\t1\t.\t-\t.\t.")
     var gr = Gff3Reader(MemoryReader(feature))
     var tr = GtfReader(MemoryReader(feature))
@@ -106,7 +104,8 @@ def test_gff3_seqid_roundtrip_preserves_following_features() raises:
         assert_equal(String(v.raw_seqid()), key)
         var owned = v.to_record()
         assert_equal(v.seqid(), owned.seqid())
-        assert_equal(owned.seqid(), r.sequence_regions()[0].seqid.to_string())
+        assert_true(v.intersects(owned.region))
+        assert_equal(owned.seqid(), r.sequence_regions()[0].name.to_string())
         var again = Gff3Reader(MemoryReader(String(owned) + "other" + tail))
         assert_equal(again.next_record().value().seqid(), owned.seqid())
         assert_equal(again.next_record().value().seqid(), "other")
@@ -142,9 +141,9 @@ def test_gff3_target_roundtrip() raises:
         var rec = r.next_record().value().copy()
         assert_equal(String(rec), line)
         var target = parse_target_attribute(rec.get_attribute("Target").value())
-        assert_equal(target.target_id.to_string(), "foo bar,b")
-        assert_equal(target.start, UInt64(1))
-        assert_equal(target.end, UInt64(4))
+        assert_equal(target.region.name.to_string(), "foo bar,b")
+        assert_equal(target.region.bounds.start(), UInt64(0))
+        assert_equal(target.region.bounds.end(), UInt64(4))
     for bad in [
         "id 0 2",
         "id 1 0",

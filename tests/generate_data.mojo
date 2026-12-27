@@ -1,7 +1,6 @@
 from blazeseq.fastq.record import FastqRecord
 from blazeseq.fastq.quality_schema import QualitySchema, generic_schema
-import random
-from collections.string import chr, String
+import std.random as random
 from std.time import perf_counter_ns
 
 comptime QUAL_LOWER: Int64 = 33
@@ -19,8 +18,9 @@ def generate_fastq_record(
 
     random.seed(Int(perf_counter_ns()) % (2**32))
 
+    var last_base = Int64(len(DNA_BASES) - 1)
     for _ in range(length):
-        var index = random.random_si64(min=0, max=len(DNA_BASES) - 1)
+        var index = Int(random.random_si64(min=0, max=last_base))
         var letter = DNA_BASES[index]
         seq += letter
         var chr_ = Int(random.random_si64(min=QUAL_LOWER, max=QUAL_UPPER))

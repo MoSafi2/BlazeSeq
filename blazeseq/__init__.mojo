@@ -1,11 +1,14 @@
 """Read and write sequencing records with BlazeSeq.
 
-Read FASTQ, FASTA, FAI, BED, GFF3, GTF and delimited rows.
+Read FASTQ, FASTA, FAI, BED, GFF3, GTF, SAM, BAM and delimited rows.
 Use next_view() for borrowed fields and next_record() for owned records.
 Both return None at clean EOF and raise ParseError on read failure.
 Tabular views parse fields lazily. Call validate() for complete checks.
 Explicit views() and records() loops report errors to stderr and stop.
-Only FASTQ supports batches and GPU transfer.
+FASTQ supports GPU transfer. FASTQ and BAM support batch traversal.
+
+SamReader and BamReader share alignment views and owned records.
+Use SamWriter, BamWriter or open_writer(path, header) for alignment output.
 
 Write plain or gzip output with a scoped writer. Consume each view
 before advancing the reader.
@@ -23,6 +26,7 @@ def main() raises:
 
 from blazeseq.fastq.record import FastqRecord, FastqView
 from blazeseq.fastq.reader import FastqReader
+from blazeseq.features import Position, Interval, Region, Strand
 from blazeseq.features.attributes import AttributeIndex
 from blazeseq.fasta import FastaRecord, FastaView, FastaReader
 from blazeseq.fai import FaiRecord, FaiView, FaiReader
@@ -40,7 +44,6 @@ from blazeseq.bed import (
     BedRecord,
     BedView,
     BedWriter,
-    Strand,
     ItemRgb,
 )
 from blazeseq.gtf import (
@@ -60,10 +63,15 @@ from blazeseq.gff import (
 )
 
 from blazeseq.io import (
+    BgzfReader,
+    VirtualOffset,
+    BgzfBackend,
     FileReader,
     MemoryReader,
     GZFile,
     Reader,
+    Tellable,
+    Seekable,
     EOFError,
     LineIteratorError,
     BufferedReader,
@@ -85,3 +93,61 @@ from blazeseq.fastq.paired import PairedFastqReader, PairError
 from blazeseq.fastq.device import Full, Seq, Qual, Both
 from blazeseq.fastq.packed import PackedDnaView, Encoding
 from blazeseq.fastq.device_reader import DeviceBatches
+
+from blazeseq.alignment import (
+    Alignment,
+    Pileup,
+    PileupColumn,
+    PileupEntry,
+    AlignedBlock,
+    AlignedPair,
+    AlignmentQueryPlan,
+    Index,
+    IndexFormat,
+    IndexBuilder,
+    IndexMetadata,
+    AlignmentHeader,
+    AlignmentHeaderRecord,
+    AlignmentHeaderField,
+    AlignmentReference,
+    AlignmentFlags,
+    BaseModificationGroup,
+    FundamentalBase,
+    ModificationCodes,
+    ModificationError,
+    ModificationErrorKind,
+    ModificationLetters,
+    ModificationStatus,
+    ModificationStrand,
+    parse_base_modifications,
+    AlignmentBases,
+    AlignmentFieldError,
+    AlignmentFieldErrorKind,
+    QualityScores,
+    ScoreCursor,
+    CigarCursor,
+    CigarKind,
+    CigarOp,
+    AlignmentCigar,
+    CigarOperations,
+    CigarIterator,
+    AlignmentTag,
+    AlignmentTags,
+    AlignmentArray,
+    DecodedAlignment,
+    DecodedAlignmentView,
+    DecodedCigar,
+    DecodedTag,
+    DecodedTags,
+)
+from blazeseq.sam import SamReader, SamQuery, SamRecord, SamView
+from blazeseq.bam import (
+    BamReader,
+    BamQuery,
+    BamRecord,
+    BamView,
+    AlignmentBatch,
+    DecodedBatch,
+)
+
+from blazeseq.alignment.writer import SamWriter, BamWriter

@@ -1,5 +1,8 @@
 """Destination adapters for open_writer."""
 
+from blazeseq.alignment.writer import AlignmentWriter
+from blazeseq.alignment.header import AlignmentHeader
+from blazeseq.alignment.index import IndexFormat
 from std.pathlib import Path
 from std.utils import Variant
 from blazeseq.CONSTS import DEFAULT_CAPACITY
@@ -132,4 +135,44 @@ def open_writer(
     var gzip = compression._select(False, level, capacity)
     return BufferedWriter(
         _Output(_Memory(Pointer(to=output)), gzip, level), capacity=capacity
+    )
+
+
+def open_writer(
+    path: String,
+    header: AlignmentHeader,
+    *,
+    workers: Int = 1,
+    level: Int = 6,
+    index: Bool = False,
+    index_format: IndexFormat = .auto,
+) raises -> AlignmentWriter[FileWriter]:
+    """Select an alignment encoder from a recognized suffix before opening."""
+    from blazeseq.alignment.writer import _path
+
+    var bam = path.endswith(".bam")
+    var bgzf = path.endswith(".sam.gz") or path.endswith(".sam.bgz")
+    if not (bam or bgzf or path.endswith(".sam")):
+        raise Error("Expected .sam, .sam.gz, .sam.bgz or .bam")
+    return _path(
+        path, header, bam, bam or bgzf, workers, level, index, index_format
+    )
+
+
+def open_writer(
+    path: Path,
+    header: AlignmentHeader,
+    *,
+    workers: Int = 1,
+    level: Int = 6,
+    index: Bool = False,
+    index_format: IndexFormat = .auto,
+) raises -> AlignmentWriter[FileWriter]:
+    return open_writer(
+        String(path),
+        header,
+        workers=workers,
+        level=level,
+        index=index,
+        index_format=index_format,
     )

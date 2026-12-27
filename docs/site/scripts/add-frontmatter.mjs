@@ -6,11 +6,23 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../src/content/docs/api/', import.meta.url));
 
+// Index.md and the generated module index.md share a Starlight route.
+// Move the type first so the module rename is safe on case-insensitive disks.
+// Starlight also strips a trailing /index from module routes.
+function routePath(path) {
+  return path
+    .replace(/(^|\/)index(?=\/|$)/g, '$1index-module')
+    .replace(/(^|\/)Index$/, '$1index-type');
+}
+
 async function walk(dir) {
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
+  const entries = await readdir(dir, { withFileTypes: true });
+  entries.sort((a, b) => Number(a.name === '_index.md') - Number(b.name === '_index.md'));
+  for (const entry of entries) {
     const file = join(dir, entry.name);
     if (entry.isDirectory()) {
       await walk(file);
+      if (entry.name === 'index') await rename(file, join(dir, routePath(entry.name)));
       continue;
     }
     if (!entry.name.endsWith('.md')) continue;
@@ -26,11 +38,12 @@ async function walk(dir) {
       .replace(/^fn def /gm, 'def ')
       .replace(/^# `[^`\n]+`\n/m, '')
       .replace(/\]\(([\w/.-]+)\.md\)/g, (_, target) => {
-        const route = target.replace(/\/_index$/, '').toLowerCase();
+        const route = routePath(target).replace(/\/_index$/, '').toLowerCase();
         return `](${index ? './' : '../'}${route}/)`;
       });
     await writeFile(file, `---\ntitle: ${JSON.stringify(title)}\n---\n\n${body}`);
-    if (index) await rename(file, join(dir, 'index.md'));
+    const dest = index ? 'index' : routePath(title);
+    if (dest + '.md' !== entry.name) await rename(file, join(dir, dest + '.md'));
   }
 }
 

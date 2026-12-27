@@ -1,0 +1,203 @@
+"""Alignment traversal shared by SAM, BAM and indexed queries."""
+
+from blazeseq.errors import ParseError, _report_diagnostic
+from blazeseq.io import VirtualOffset
+
+from .decoded import DecodedAlignment
+from .header import AlignmentHeader
+from .pileup import Pileup
+from .record import Alignment, _Core, _Layout
+
+# Only decoded reads need scratch space for the validated field boundaries.
+# Passing an unused layout on ordinary reads adds work to every query hit.
+comptime _Checked[decoded: Bool] = Optional[_Layout] if decoded else type_of(
+    None
+)
+
+
+trait _EncodedRecord(Alignment, Defaultable, Deinitable, Movable):
+    """Reusable encoded storage returned by an alignment reader."""
+
+    def _core(self) -> _Core:
+        ...
+
+    def validate(self) raises:
+        ...
+
+
+trait _AlignmentReader(Deinitable, Movable):
+    """Common checked and convenience APIs for readers and indexed queries."""
+
+    # Compile-time members
+    comptime encoding: Int
+    comptime Record: _EncodedRecord
+    """Format-specific owner accepted by read_into()."""
+    comptime _Row[borrow: MutOrigin]: _ReaderRow
+
+    # Required methods
+    def _next_view[
+        decoded: Bool, borrow: MutOrigin
+    ](
+        ref[borrow] self, mut checked: _Checked[decoded]
+    ) raises ParseError -> Optional[Self._Row[borrow]]:
+        ...
+
+    # Default implementations
+    def pileup(var self) -> Pileup[Self]:
+        """Stream columns from a coordinate-sorted reader or indexed query.
+
+        Transfer a named source with `^` because the pileup reads ahead.
+        A temporary such as `BamReader("reads.bam").pileup()` needs no sigil.
+        For indexed queries, `hits^.pileup()` clips columns to the requested
+        intervals. Finish using each column before advancing.
+
+        Example:
+            ```mojo
+            from blazeseq import BamReader
+
+            var reader = BamReader("reads.bam")
+            var pileup = reader^.pileup()
+            while case .some(column) = pileup.next_column():
+                print(column.reference_id, column.position, len(column))
+            ```
+        """
+        return Pileup[Self](self^)
+
+    @inline(.always)
+    def next_view[
+        borrow: MutOrigin
+    ](ref[borrow] self) raises ParseError -> Optional[Self._Row[borrow]]:
+        """Borrow a bounded row. Field access checks its contents."""
+        var unused = None
+        return self._next_view[False](unused)
+
+    def read_into(
+        mut self, mut record: DecodedAlignment
+    ) raises ParseError -> Bool:
+        """Replace the decoded owner on success. Preserve it on EOF or error."""
+        # Validate before query filtering and reuse the checked fields when decoding.
+        var checked = Optional[_Layout]()
+        guard case .some(row) = self._next_view[True](checked) else:
+            return False
+        row._decode_into(record, checked.value())
+        return True
+
+    def read_into(mut self, mut record: Self.Record) raises ParseError -> Bool:
+        """Preserve the previous record on EOF or error."""
+        guard case .some(row) = self.next_view() else:
+            return False
+        _store_row(row, record)
+        return True
+
+    def views[borrow: MutOrigin](ref[borrow] self) -> _Views[Self, borrow]:
+        """Iterate borrowed alignments. Report a parse error and stop."""
+        return _Views(Pointer(to=self))
+
+    def next_record(
+        mut self,
+    ) raises ParseError -> Optional[Self.Record]:
+        """Read an independent encoded owner, returning None at clean EOF."""
+        if case .some(row) = self.next_view():
+            comptime assert Self.Record == type_of(row).Record
+            var result = Optional(row.to_record())
+            return rebind[Optional[Self.Record]](result).take()
+        return None
+
+    def next_decoded(mut self) raises ParseError -> Optional[DecodedAlignment]:
+        """Read an independent decoded owner, returning None at clean EOF."""
+        var record = DecodedAlignment()
+        if self.read_into(record):
+            return record^
+        return None
+
+    def records[src: MutOrigin](ref[src] self) -> _Records[Self, src]:
+        """Yield independent encoded records. Report a parse error and stop."""
+        return _Records(Pointer(to=self))
+
+    def decoded_records[
+        src: MutOrigin
+    ](ref[src] self) -> _Records[Self, src, decoded=True]:
+        """Yield independent decoded records. Report a parse error and stop."""
+        return _Records[Self, src, decoded=True](Pointer(to=self))
+
+    # Private helpers
+    def _pileup_target(self, tid: Int, pos: Int, mut window: Int) -> Int:
+        return pos
+
+
+trait _ReaderRow(Alignment, Deinitable, ImplicitlyCopyable):
+    comptime Record: _EncodedRecord
+
+    def to_record(self) -> Self.Record:
+        ...
+
+    def _store(self, mut record: Self.Record):
+        ...
+
+    def _decode_into(self, mut record: DecodedAlignment, layout: _Layout):
+        ...
+
+
+def _store_row[R: _ReaderRow, T: _EncodedRecord](row: R, mut dst: T):
+    # The reader's owner is independent of the lifetime of the borrowed row.
+    comptime assert R.Record == T
+    row._store(rebind[R.Record](dst))
+
+
+trait _IndexSource(_AlignmentReader):
+    """A positioned reader that can supply index boundaries."""
+
+    def header(ref[_] self) -> ref[self] AlignmentHeader:
+        ...
+
+    def _first_offset(self) -> VirtualOffset:
+        ...
+
+    def tell(self) -> VirtualOffset:
+        ...
+
+
+@fieldwise_init
+struct _Records[R: _AlignmentReader, o: MutOrigin, decoded: Bool = False](
+    IterableOwned, Iterator
+):
+    comptime Element = DecodedAlignment if Self.decoded else Self.R.Record
+    comptime IteratorOwnedType = Self
+
+    var src: Pointer[Self.R, Self.o]
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(mut self) raises StopIteration -> Self.Element:
+        try:
+            comptime if Self.decoded:
+                if case .some(var record) = self.src[].next_decoded():
+                    return record^
+            else:
+                if case .some(var record) = self.src[].next_record():
+                    return record^
+        except err:
+            _report_diagnostic(err)
+        raise StopIteration()
+
+
+@fieldwise_init
+struct _Views[R: _AlignmentReader, o: MutOrigin](IterableOwned, Iterator):
+    comptime Element = Self.R._Row[Self.o]
+    comptime IteratorOwnedType = Self
+
+    var src: Pointer[Self.R, Self.o]
+
+    def __iter__(var self) -> Self:
+        return self^
+
+    def __next__(
+        mut self,
+    ) raises StopIteration -> Self.R._Row[Self.o]:
+        try:
+            if case .some(row) = self.src[].next_view():
+                return row
+        except err:
+            _report_diagnostic(err)
+        raise StopIteration()

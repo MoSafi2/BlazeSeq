@@ -163,9 +163,9 @@ data row. Use `BedReader[6, flexible=True]` or `DelimitedReader[flexible=True]`
 for varying widths. A BED6 row still needs six columns. Tabs preserve spaces
 inside a BED name. Rows without tabs can use spaces as separators.
 
-Both annotation formats use one-based inclusive coordinates. The position and
-interval accessors on a default GFF3 or GTF record raise until a successful
-read supplies coordinates. GFF3 `seqid()` returns the decoded string used by
+Both annotation formats use one-based inclusive coordinates. A default GFF3
+or GTF record has an empty interval with no endpoint positions until a
+successful read supplies coordinates. GFF3 `seqid()` returns the decoded string used by
 owned records and sequence-region declarations. Use `raw_seqid()` on a view
 to borrow the original field without decoding it.
 
@@ -176,6 +176,27 @@ behavior as reader loops. GFF3 splits lists before decoding percent escapes.
 `items()` yields each key and its decoded field value. Use `get_all()` for
 individual list values. `attributes().to_owned()` checks the whole column and builds an
 independent `AttributeIndex` for repeated `get()` and `get_all()` calls.
+
+### Genomic coordinates
+
+`Position` counts bases from one. `Interval` stores zero-based, half-open
+boundaries. `Region` owns the reference name and an interval in `bounds`.
+For example, `Interval(Position(11), Position(20))` equals `Interval(10, 20)`.
+
+| Input for bases 11 through 20 | Native access | `interval()` |
+| --- | --- | --- |
+| BED | `chrom_start()` = 10, `chrom_end()` = 20 | [10, 20) |
+| GFF3 and GTF | `start()` = 11, `end()` = 20 | [10, 20) |
+| SAM POS 11 or BAM offset 10 with 10M | `start()` = 10, `start_position().value().get()` = 11 | [10, 20) when mapped |
+
+On BED, GFF3 and GTF views, call `to_region()` to keep a region beyond
+the next read. Owned records store it as `record.region`. A GFF3 region
+uses the decoded sequence name. Use `view.intersects(region)` or `record.region.intersects(region)` to check the
+reference as well as the boundaries. A BED interval [10, 10) is empty,
+has no endpoint positions and intersects nothing. Use `interval.start_position()` and `interval.end_position()` for the first and last bases. A missing thick interval
+returns `None`. Equal thick bounds yield an empty interval. GFF3 and GTF coordinates are inclusive, so 11 through 11
+covers one base. A dot denotes `Strand.Unstranded` and GFF3 permits
+`?` for `Strand.Unknown`.
 
 ### Strict profiles
 

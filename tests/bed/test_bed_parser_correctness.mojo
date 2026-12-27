@@ -102,7 +102,9 @@ def _assert_invariants_for_file[expected_fields: Int](path: String) raises:
             assert_true(view.strand(), "strand present for BED6+")
             var st = view.strand().value()
             assert_true(
-                st == Strand.Plus or st == Strand.Minus or st == Strand.Unknown,
+                st == Strand.Plus
+                or st == Strand.Minus
+                or st == Strand.Unstranded,
                 "strand value",
             )
 
@@ -172,8 +174,8 @@ def test_track_line_skipped() raises:
     assert_true(parser.has_more())
     var rec = parser.next_record().value().copy()
     assert_equal(rec.chrom(), "chr1")
-    assert_equal(rec.ChromStart, 0)
-    assert_equal(rec.ChromEnd, 100)
+    assert_equal(rec.chrom_start(), 0)
+    assert_equal(rec.chrom_end(), 100)
     assert_true(not parser.has_more())
 
 
@@ -184,7 +186,7 @@ def test_browser_line_skipped() raises:
     var parser = BedReader[3, MemoryReader](reader^)
     var rec = parser.next_record().value().copy()
     assert_equal(rec.chrom(), "chr1")
-    assert_equal(rec.ChromEnd, 500)
+    assert_equal(rec.chrom_end(), 500)
 
 
 def test_track_and_browser_before_data() raises:
@@ -277,14 +279,14 @@ def test_strand_absent_is_none_for_bed3() raises:
 
 
 def test_strand_dot_is_unknown_for_bed6() raises:
-    """BED6 with '.' in strand field yields Optional(Strand.Unknown), not None.
+    """BED6 with '.' in strand field yields Optional(Strand.Unstranded), not None.
     """
     var data = "chr1\t0\t100\tname\t0\t.\n"
     var reader = MemoryReader(data)
     var parser = BedReader[6, MemoryReader](reader^)
     var rec = parser.next_record().value().copy()
     assert_true(rec.Strand, "strand present (dot) → not None")
-    assert_equal(rec.Strand.value(), Strand.Unknown)
+    assert_equal(rec.Strand.value(), Strand.Unstranded)
 
 
 def test_strand_plus_minus_round_trip() raises:
@@ -323,7 +325,8 @@ def test_score_out_of_range_rejected() raises:
         _ = parser.next_record()
     except e:
         assert_true(
-            String(e).find("score").or_else(-1) != -1 or String(e).find("1000").or_else(-1) != -1
+            String(e).find("score").or_else(-1) != -1
+            or String(e).find("1000").or_else(-1) != -1
         )
         saw_error = True
     assert_true(saw_error)
@@ -353,8 +356,8 @@ def test_bedwriter_round_trip_bed6() raises:
 
     # Field values are correct (writer produces output; parsing was already tested above)
     assert_equal(rec.chrom(), "chr1")
-    assert_equal(rec.ChromStart, 1000)
-    assert_equal(rec.ChromEnd, 2000)
+    assert_equal(rec.chrom_start(), 1000)
+    assert_equal(rec.chrom_end(), 2000)
     assert_equal(rec.Name.value().to_string(), "feature")
     assert_equal(rec.Score.value(), 500)
     assert_equal(rec.Strand.value(), Strand.Plus)

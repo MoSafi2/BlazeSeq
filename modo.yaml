@@ -62,7 +62,7 @@ pre-run:
         elif isinstance(obj, list):
             for v in obj:
                 strip_key(v, key)
-    for key in ('isStabilityTracked', 'isStable', 'sinceVersion'):
+    for key in ('isStabilityTracked', 'isStable', 'sinceVersion', 'condition'):
         strip_key(d, key)
     with open('docs/src/blazeseq.json', 'w') as f:
         json.dump(d, f, indent=2)
