@@ -5,6 +5,7 @@ from blazeseq.features import Interval, Region
 from blazeseq.io import BufferedReader, VirtualOffset
 from blazeseq.io.bgzf import _BgzfSource
 
+from .batches import _RowBatches
 from .index import Index
 from .query import AlignmentQueryPlan, _PlanStorage
 from .reader import _AlignmentReader, _Checked, _IndexSource
@@ -55,7 +56,8 @@ trait _QuerySource(_IndexSource):
     ](
         ref[o] self, index: Index, *, include_placed: Bool = False
     ) raises -> _Query[Self, o]:
-        """Read the unplaced tail or scan all flag-unmapped rows if requested."""
+        """Read the unplaced tail or scan all flag-unmapped rows if requested.
+        """
         index._check(self.header())
         var plan = index.plan_unmapped(include_placed=include_placed)
         return _Query(Pointer(to=self), plan^)
@@ -65,7 +67,8 @@ trait _QuerySource(_IndexSource):
     ](ref[o] self, plan: AlignmentQueryPlan) raises -> _Query[
         Self, o, type_of(plan._view())
     ]:
-        """Borrow a plan built for this exact input and reposition this reader on iteration."""
+        """Borrow a plan built for this exact input and reposition this reader on iteration.
+        """
         if plan._sam.or_else(self.header()._sam) != self.header()._sam:
             raise Error("Alignment plan format mismatch")
         if plan._reference_count != self.header().reference_count():
@@ -76,7 +79,8 @@ trait _QuerySource(_IndexSource):
 struct _Query[
     S: _QuerySource, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan
 ](_AlignmentReader):
-    """Borrow an alignment reader while traversing indexed chunks in file order."""
+    """Borrow an alignment reader while traversing indexed chunks in file order.
+    """
 
     # Compile-time members
     comptime encoding = Self.S.encoding
@@ -99,6 +103,20 @@ struct _Query[
         self._window = 0
         self._started = False
         self._failed = False
+
+    def batches(
+        var self, *, max_records: Int = 4096
+    ) raises -> _RowBatches[Self, False]:
+        """Consume the remaining rows in order as native batches."""
+        var h = self._src[].header().copy()
+        return _RowBatches[Self, False](self^, h^, max_records)
+
+    def decoded_batches(
+        var self, *, max_records: Int = 4096
+    ) raises -> _RowBatches[Self, True]:
+        """Consume the remaining rows in order as decoded batches."""
+        var h = self._src[].header().copy()
+        return _RowBatches[Self, True](self^, h^, max_records)
 
     # Operators
     def __iter__(var self) -> Self:
@@ -162,7 +180,8 @@ struct _Query[
                 if buffer.source._tell(len(buffer) + 1).packed >= chunk.end:
                     raise ParseError(
                         String(
-                            t"Indexed chunk ends inside row at virtual offset {offset}"
+                            t"Indexed chunk ends inside row at virtual offset"
+                            t" {offset}"
                         )
                     )
                 try:

@@ -3,6 +3,8 @@ title: Read and write SAM and BAM
 description: Stream alignments with checked reads and choose how long to keep a record.
 ---
 
+See the [SAM and BAM support matrix](../alignment-support/) for feature coverage and gaps.
+
 Use `SamReader` for text or gzip-compressed SAM and `BamReader` for BGZF-compressed BAM. Both expose the header before the first alignment. BAM readers deliver verified BGZF members in file order.
 
 ```mojo
@@ -638,7 +640,7 @@ Full validation checks auxiliary field boundaries and rejects duplicate tags. SA
 
 Drive `next_view()` or `next_record()` to clean EOF to check framing. Call `validate()` on every row to include fields you skip. `has_more()` is a hint and can return false after failure. Ordinary loops report errors to standard error and stop.
 
-After a clean BAM scan, `reader.missing_eof_marker()` reports whether the final empty BGZF member was absent. A missing marker can indicate a file cut between complete blocks. A truncated block or record raises an error during the scan.
+After a clean scan with `BamReader` or `SamReader.open_bgzf`, `reader.missing_eof_marker()` reports whether the final empty BGZF member was absent. A missing marker can indicate a file cut between complete blocks. A truncated block or record raises an error during the scan.
 
 ## Choose a record lifetime
 
@@ -650,6 +652,82 @@ After a clean BAM scan, `reader.missing_eof_marker()` reports whether the final 
 | Reuse either owner | `reader.read_into(record)` | Use a `while` loop |
 
 Use `enumerate(reader.views(), start=1)` for numbered borrowed rows. Use `enumerate(reader.records())` for numbered owned records. Both loops stop after reporting a parse error.
+
+## Read alignment batches
+
+Use `batches()` for retainable native rows or `decoded_batches()` for
+a fully checked `DecodedAlignmentBatch`. Both methods also work on indexed
+queries. Indexing and iteration borrow rows. Call `batch[i].to_record()` to
+keep one independent row after the batch is released or refilled.
+
+| Batch | Borrowed row | Independent row | Storage |
+|---|---|---|---|
+| `SamBatch` | `SamView` | `SamRecord` | Text, offsets and parsed field ranges |
+| `BamBatch` | `BamView` | `BamRecord` | Retained range of a decompressed BAM window |
+| `DecodedAlignmentBatch` | `DecodedAlignmentView` | `DecodedAlignment` | Groups of pooled names, bases, scores, CIGARs and tags |
+
+```mojo
+from blazeseq import SamReader, SamWriter
+
+def rewrite_sam(src: String, dst: String) raises:
+    var stream = SamReader(src).batches(max_records=4096)
+    with SamWriter(dst, stream.header()) as writer:
+        while case .some(var batch) = stream.next_batch():
+            writer.write_raw(batch)
+```
+
+A named reader moves into the stream with `reader^.batches()`. The positive
+`max_records` limit defaults to 4,096. A batch can be shorter. Sequential
+SAM and indexed cursors also stop after about 8 MiB of source record
+data, keeping the final row intact. Decoded fields can occupy more memory.
+Use `next_batch()` for checked traversal. A valid prefix can be delivered
+before a later parse error is reported on the next call.
+
+`SamBatch.copy_encoded_into(data, offsets)` takes writable spans sized for
+`batch.encoded_size()` bytes and `len(batch) + 1` Int64 offsets. Each
+half-open interval includes exactly one trailing LF, including for CRLF
+input and a final line without a newline. Headers stay separate. Raw SAM
+batch output validates the fields in order. Use `writer.write(batch)` with
+any of the three host batches to serialize logical records in order, including
+SAM to BAM and BAM to SAM conversion. A failure leaves earlier writes intact.
+
+### Reuse SAM and decoded storage
+
+```mojo
+from blazeseq import SamReader, SamBatch, DecodedAlignmentBatch
+
+def read_sam(src: String) raises:
+    var stream = SamReader(src).batches()
+    var batch = SamBatch()
+    var decoded = DecodedAlignmentBatch()
+    while stream.read_into(batch):
+        batch.decode_into(decoded)
+        for row in decoded:
+            print(row.qname())
+```
+
+`read_into(batch)` on a native SAM traversal replaces the contents using the
+existing allocations. EOF returns false. EOF and an error before the first
+row preserve the destination. After a successful partial batch, the next
+read reports any pending error. Use `batch.clear()` to discard SAM rows.
+
+Both native batch types offer `decode()` for a new independent batch and
+`decode_into(dst)` for reuse. If validation fails, `dst` contains the valid
+prefix. If all rows need decoding, prefer `decoded_batches()` directly so
+the BAM reader can schedule decoding on its workers.
+
+`DecodedAlignmentBatch.append(row)` copies a decoded view or an edited
+`DecodedAlignment` after validating the edit. `clear()` retains the first
+field pool for reuse and releases additional groups.
+
+### Keep a BAM range
+
+`batch.slice(start, count)` retains a zero-based range without copying
+record bytes. For example, `batch.slice(0, min(10, len(batch)))` keeps up
+to ten rows. A slice can outlive the reader and its parent batch. Even one
+row keeps the entire backing window alive. The cache holds only idle windows.
+Reading continues by allocating new storage when all windows are retained.
+Limit outstanding batches or use `to_record()` for sparse long-lived results.
 
 ## Reuse a record
 
@@ -820,8 +898,34 @@ Use `reader.query_unmapped(index)` for the unplaced tail (samtools region `*`). 
 
 For reusable unmapped queries, pass `index.plan_unmapped()` or
 `index.plan_unmapped(include_placed=True)` to `execute()` via a named plan.
-BlazeSeq builds indexes in memory. To write a sidecar, use an external tool
-such as `samtools index -c sample.bam`.
+Use `index.write(path)` to save a standalone BAI or CSI sidecar.
+
+### Batch indexed results
+
+Move a query into `batches()` after planning. This works for a single
+region, a union of intervals, an unmapped query or a reusable plan.
+The batch stream keeps the query's reader and plan borrows. Returned
+batches can outlive that stream. Query results keep file order and the
+same overlap and duplicate rules as record-by-record traversal.
+
+```mojo
+from blazeseq import BamReader, Index, Region
+
+def count_hits(path: String) raises -> Int:
+    var reader = BamReader(path)
+    var idx = Index.discover(path)
+    var hits = reader.query(idx, Region("chr1", 0, 1000))
+    var batches = hits^.decoded_batches(max_records=256)
+    var count = 0
+    while case .some(var batch) = batches.next_batch():
+        count += len(batch)
+    return count
+```
+
+For indexed SAM, open the reader with `SamReader.open_bgzf(path)`.
+Use `backend()` and `workers()` on that reader to inspect the decoder.
+Indexed batching collects hits from the existing record cursor. It does
+not parallelize the query.
 
 ## Write alignments
 
@@ -857,6 +961,194 @@ BGZF writing requires libdeflate. The default level is 6, with levels 0 through 
 - Validation and encoding errors emit no part of the offending record. Catch the error inside the scope to skip that record. I/O and compression failures stop further output. An exception in the loop can still leave a readable file containing the accepted prefix.
 
 **Keep dictionaries compatible.** SAM names resolve against the output header. BAM and decoded rows with numeric IDs retain them, including mate IDs. The writer checks bounds. Reordering the dictionary can silently change which reference a valid ID denotes. Update the record IDs yourself before writing.
+
+### Move encoded BAM batches
+
+Use `writer.write_raw(batch)` to pass a `BamBatch` straight through. To supply your own memory, allocate `batch.encoded_size()` bytes and `len(batch) + 1` Int64 offsets, then call `batch.copy_encoded_into(Span(data), Span(offsets))`. The first offset is zero. Each interval contains one complete BAM record including its length word. Pass only the used spans to `BamBatchView`.
+
+For a GPU application the same buffers can live in pinned memory. This example shows a synchronized round trip. It retains the header on the host.
+
+```mojo
+from blazeseq import BamReader, BamWriter
+from max.gpu.host import DeviceContext
+
+def copy_bam(src: String, dst: String) raises:
+    var stream = BamReader(src).batches()
+    with DeviceContext() as ctx:
+        with BamWriter(dst, stream.header()) as writer:
+            while case .some(var batch) = stream.next_batch():
+                var device = batch.to_device(ctx)
+                # Application kernels can use device.data and device.offsets.
+                var result = device.copy_to_host(ctx)
+                writer.write_raw(result.view())
+```
+
+Use `StagedBamBatch(batch, ctx)` to manage pinned storage explicitly. Staging preserves deferred validation. A host view checks framing and borrows its buffers. Keep the storage unchanged until the view expires. Call `view.row(i, header)` for a borrowed record or `view.encoded_record(i)` for its framed bytes. The writer validates each row in the supplied order. Previously accepted rows remain written if a later record fails.
+
+### Stream BAM to the GPU
+
+Use `device_batches(ctx)` for sequential uploads. It consumes the BAM reader like `batches()`. Use `reader^.device_batches(ctx)` for a named reader. The runtime argument `gpu_framing` defaults to `False`. Both modes decompress BGZF on the CPU and defer field content checks. Complete records from several input windows can share one upload.
+
+Set `gpu_framing=True` to build record offsets on the GPU. For seekable BAM files with libdeflate and at least 1 MiB of free input space, the reader can inflate complete BGZF members directly into pinned memory. It drains any header read-ahead, reuses the worker pool and uploads verified ranges in order while later members decompress. Other sources, zlib and small windows retain buffered input. The device checks proposed boundaries against the chain of BAM record lengths and repairs failed segments locally. The reader waits for the record count and complete byte extent before returning each batch. This synchronizes earlier work on the same stream. A record split across windows may be uploaded again. Batch boundaries can differ between modes.
+
+```mojo
+from blazeseq import BamReader
+from max.gpu.host import DeviceContext
+
+def upload(path: String, gpu_framing: Bool = False) raises -> Int:
+    with DeviceContext() as ctx:
+        var stream = BamReader(path, workers=8).device_batches(
+            ctx, pinned_bytes=32 * 1024 * 1024, max_records=65536,
+            gpu_framing=gpu_framing,
+        )
+        var pending = stream.next_batch()
+        var count = 0
+        if pending:
+            var dst = pending.take()
+            while True:
+                # Enqueue application work on ctx before reusing dst.
+                count += dst.num_records
+                if not stream.read_into(dst):
+                    break
+        ctx.synchronize()
+        return count
+```
+
+- `next_batch()` returns an independent `DeviceBamBatch` with exact lengths, or `None` at EOF. Retained batches consume caller-owned device memory.
+- `read_into(dst)` reuses or grows device buffers. Use the first `dst.num_bytes` bytes and `dst.num_records + 1` offsets. The rest of each allocation may contain stale values. EOF and input errors preserve the last successful batch. With GPU framing enabled, a reusable destination alternates two device buffer pairs so incomplete input cannot overwrite published rows. This costs up to one additional pair per reused destination. Always read the current buffer handles after success. Discard the destination if a device transfer itself fails.
+- Enqueue consumers on the same context stream. Coordinate any other stream explicitly before using or overwriting its buffers. With CPU framing the reader waits on a slot's upload event before refilling it. Synchronize at the end to observe asynchronous errors.
+- The total pinned budget covers two slots and host metadata. CPU decode buffers, a pending reader batch and device allocations are separate. If one record cannot fit, call `stream.increase_pinned_limit(larger_total)` and retry on the same stream. CPU framing needs the encoded length plus 16 bytes per slot. GPU framing reserves 24 bytes total for status and divides the remainder between the two data slots. Each slot must fit a complete record. Reader record-size limits still apply.
+- Use `stream.header()` for the dictionary. After successful exhaustion, `stream.missing_eof_marker()` reports missing BGZF termination. Use explicit reads for error handling. Iteration reports an error to stderr and stops.
+
+### Read BAM fields inside a kernel
+
+Pass `batch.data`, `batch.offsets`, `Int64(batch.num_bytes)` and
+`Int64(batch.num_records)` to the kernel with a result buffer sized for the
+active rows. This example writes the stored sequence length and reserves
+-1 for an invalid record layout.
+
+```mojo
+from blazeseq import DeviceBamBatchView
+from max.gpu import global_idx
+
+def lengths(
+    data: ImmPointer[Byte, ImmUntrackedOrigin],
+    offsets: ImmPointer[Int64, ImmUntrackedOrigin],
+    size: Int64,
+    count: Int64,
+    output: MutPointer[Int64, MutUntrackedOrigin],
+):
+    var i = global_idx.x
+    if i < Int(count):
+        var rows = DeviceBamBatchView(
+            Span(unsafe_ptr=data, length=Int(size)),
+            Span(unsafe_ptr=offsets, length=Int(count) + 1),
+        )
+        guard case .some(row) = rows.row(i) else:
+            output[unsafe_offset=i] = -1
+            return
+        output[unsafe_offset=i] = Int64(len(row.sequence()))
+```
+
+All views borrow the batch. Keep it unchanged until the kernel finishes.
+`row(i)` checks the selected offset pair, length word and layout through
+QUAL. Other checks happen on access.
+
+- Use `flags().bits`, `template_length()` and `mapping_quality()`. A missing MAPQ (255) returns None.
+- `reference_id()`, `start()`, `mate_reference_id()` and `mate_start()` keep the BAM value -1 for missing. Positions are zero-based. Pass the host header's reference count to `valid_coordinates(count)` to check IDs and lower bounds.
+- `sequence().packed` borrows the original bytes. For indices below the sequence length, `seq.code(i)` reads a four-bit code and `seq[i]` reads its ASCII symbol in stored orientation.
+- `qname()`, `quality()` and `cigar()` return None on invalid fields and empty views for missing fields. Quality scores are numeric. CIGAR resolves long operations from CG when the placeholder is present. Use `ops[i]` for a CigarOp or `ops.word(i)` for its packed word.
+- `tag(78, 77)` looks up NM by ASCII bytes and checks the entire auxiliary section. None indicates a bad key or malformed section. A valid lookup with `found()` false means the key is absent. Use `as_int()` for integer scalars or inspect `kind`, `subtype` and the borrowed little-endian `payload`. Text omits the terminator and arrays omit the subtype and count. `raw_tags()` skips validation.
+
+### Gather records on the GPU
+
+Use `DeviceBamGather` to materialize a selection from one `DeviceBamBatch`.
+Supply zero-based Int64 row IDs in device memory. For example, IDs
+`[2, 0, 2]` copy the third, first and third records in that order. Each
+record keeps its length word, native fields and original reference IDs.
+
+```mojo
+from blazeseq import DeviceBamBatch, DeviceBamGather
+from max.gpu.host import DeviceBuffer, DeviceContext
+
+def select_rows(
+    ctx: DeviceContext,
+    mut gather: DeviceBamGather,
+    src: DeviceBamBatch,
+    ids: DeviceBuffer[.int64],
+    count: Int,
+    mut dst: DeviceBamBatch,
+) raises:
+    var required = gather.gather_into(ctx, src, ids, count, dst)
+    if required > len(dst.data):
+        dst.data = ctx.enqueue_create_buffer[.uint8](required)
+        _ = gather.gather_into(ctx, src, ids, count, dst)
+```
+
+Create `DeviceBamGather(ctx, max_records=65536)` once and reuse it on
+the same context. The limit applies to selected rows including duplicates.
+Supply separate destination buffers with at least `count + 1` Int64 offsets.
+The byte capacity of the source suffices for a selection without duplicates.
+Use only the first `count` IDs and keep inputs unchanged through any retry.
+
+The call synchronizes to return the required byte count. If capacity is
+short, the destination stays unchanged. On success, use `dst.num_bytes`
+and `dst.num_records` for the active prefixes. An empty selection produces
+one zero offset. Invalid IDs, malformed selected boundaries or length words,
+overlapping output storage and inadequate offset or scratch space raise
+errors. Gathering preserves deferred field validation. Keep the source
+dictionary with the result.
+
+### Write a device batch to BAM
+
+Pass a native or gathered device batch and its producing context to the
+ordinary BAM writer. Use the same reference dictionary as the source.
+This example reuses one device allocation throughout the stream.
+
+```mojo
+from blazeseq import BamReader, BamWriter
+from max.gpu.host import DeviceContext
+
+def rewrite(src: String, dst: String) raises:
+    with DeviceContext() as ctx:
+        var stream = BamReader(src, workers=8).device_batches(ctx)
+        with BamWriter(dst, stream.header(), workers=8) as writer:
+            var pending = stream.next_batch()
+            if pending:
+                var batch = pending.take()
+                while True:
+                    writer.write_raw(batch, ctx)
+                    if not stream.read_into(batch):
+                        break
+```
+
+Use a separate output file. Uploads and downloads automatically use two
+pinned slots per direction. The reader records an event after each upload.
+The writer queues the current download before waiting for the previous
+download and writing its records on the CPU. The first call can return
+with its transfer still in flight. CPU validation, compression and optional
+BAI/CSI indexing keep submission order.
+
+- Use the same context for the whole loop. You can immediately reuse
+  `batch` with `stream.read_into(batch)` or enqueue another kernel on
+  that stream. The writer retains the device buffers until their transfer
+  completes. Flush before overwriting them from a different stream, or
+  explicitly order the streams with events.
+- The writer stages only active prefixes. Keep batch sizes bounded because
+  its two slots grow to fit incoming data and offsets independently of the
+  reader's pinned memory budget.
+- A transfer or validation error can surface on a subsequent write, flush
+  or scope exit. A failed drain stops output and suppresses index publication.
+  Use `writer.flush()` to wait for pending writes and flush CPU buffers.
+  Check for success after the writer closes.
+- A CPU record write drains pending device output first. For a group of
+  device writes you can also bind the context with
+  `with writer.device_batches(ctx) as output:` and call
+  `output.write_raw(batch)`. Leaving that inner scope drains the last
+  download. Both forms use the same pipeline.
+- The standalone `copy_to_host(ctx)` and `to_device(ctx)` helpers wait for
+  completion. For a plain rewrite that needs no device processing, use CPU
+  batches to avoid the round trip.
 
 ### Construct and edit records
 
@@ -906,6 +1198,6 @@ def main() raises:
     index.write("sorted.bam.csi")
 ```
 
-Path-based BAM output supports `index=True`. The default is disabled. Choose `index_format=.auto`, `.bai` or `.csi`. Automatic selection uses CSI when a declared reference exceeds 2²⁹ bases. Forced BAI rejects such a header. Indexing requires `SO:coordinate`, ordered positions within each reference and all unplaced rows at the end. An out-of-order row is rejected before output. A standalone index uses its resolved format regardless of the path you supply to `Index.write`.
+Path-based BAM and BGZF SAM output support `index=True`. For example, use `SamWriter("sorted.sam.bgz", header, index=True, index_format=.csi)`. Both `.sam.gz` and `.sam.bgz` select BGZF through `open_writer`. Plain SAM rejects indexing before opening the destination. The default is disabled. Choose `index_format=.auto`, `.bai` or `.csi`. Automatic selection uses CSI when a declared reference exceeds 2²⁹ bases. Forced BAI rejects such a header. Indexing requires `SO:coordinate`, ordered positions within each reference and all unplaced rows at the end. An out-of-order row is rejected before output. A standalone index uses its resolved format regardless of the path you supply to `Index.write`.
 
 **Manage old indexes when replacing files.** Only the requested sidecar is written. An older adjacent CSI takes precedence over a new BAI in `Index.discover()`. If finalization fails, verify both files before using them.

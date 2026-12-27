@@ -25,6 +25,8 @@ from blazeseq.io import (
 from blazeseq.io.bgzf import _BgzfSource, _indexed, _positioned
 from blazeseq.sam.scan import add_header_line
 
+from max.gpu.host import DeviceContext
+from .device_reader import BamDeviceBatches
 from .batch import _Batches
 from .record import BamRecord, BamView
 
@@ -267,19 +269,44 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         """Report clean exhaustion without a terminal empty BGZF member."""
         return not self._failed and self._buffer.source.missing_eof_marker()
 
-    def batches[
-        decoded: Bool = False
-    ](var self, *, max_records: Int = 4096) raises -> _Batches[Self.R, decoded]:
-        """Consume this reader for ordered, retainable batches.
+    def batches(
+        var self, *, max_records: Int = 4096
+    ) raises -> _Batches[Self.R, False]:
+        """Consume this reader for ordered, retainable native BAM windows.
 
-        Use reader^.batches() for encoded views or
-        reader^.batches[decoded=True]() for fully decoded rows.
-        max_records is a positive upper bound. Batches may be shorter.
-        N workers includes the caller and N-1 pool threads. Parallel
-        BGZF input uses one additional feeder thread.
-        Retain whole batches by moving them. Each row borrows its batch.
+        max_records is an upper bound. Rows borrow their batch. Holding
+        batches keeps their windows alive outside the idle window cache.
         """
-        return _Batches[Self.R, decoded](self^, max_records)
+        return _Batches[Self.R, False](self^, max_records)
+
+    def decoded_batches(
+        var self, *, max_records: Int = 4096
+    ) raises -> _Batches[Self.R, True]:
+        """Decode ordered field pools with the reader's worker budget."""
+        return _Batches[Self.R, True](self^, max_records)
+
+    def device_batches(
+        var self,
+        ctx: DeviceContext,
+        *,
+        pinned_bytes: Int = 32 * 1024 * 1024,
+        max_records: Int = 65536,
+        gpu_framing: Bool = False,
+    ) raises -> BamDeviceBatches[Self.R, ctx.target]:
+        """Consume this reader for stream-ordered uploads of native BAM records.
+
+        CPU framing is the default. Set gpu_framing=True to discover record
+        offsets on the device after host decompression. Two staging slots
+        share pinned_bytes, including host metadata. Retained
+        device batches are caller-owned. Field validation stays deferred.
+        """
+        return BamDeviceBatches[Self.R, ctx.target](
+            self^.batches(max_records=max_records),
+            ctx,
+            pinned_bytes,
+            max_records,
+            gpu_framing,
+        )
 
     # Private helpers
     @inline(.never)

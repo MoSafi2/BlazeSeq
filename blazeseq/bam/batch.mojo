@@ -4,7 +4,7 @@ from std.ffi import external_call
 from std.memory import ArcPointer, OwnedPointer
 
 from blazeseq.alignment import AlignmentHeader
-from blazeseq.alignment.decoded import DecodedAlignmentView, _DecodedPool
+from blazeseq.alignment.decoded import DecodedAlignmentBatch, _DecodedPool
 from blazeseq.alignment.fields import _le32
 from blazeseq.errors import ParseError, _report_diagnostic
 from blazeseq.io import Reader
@@ -22,6 +22,8 @@ from blazeseq.io._pool import (
 from blazeseq.io.bgzf import _BgzfSource, _LIMIT, _group_count
 from blazeseq.io.readers import _can_prefetch, read_into_span
 
+from max.gpu.host import DeviceContext
+from .device import DeviceBamBatch, StagedBamBatch
 from .decode import _BamBounds, _body_size
 from .reader import BamReader
 from .record import BamView
@@ -36,7 +38,7 @@ comptime _CACHE_SLOTS = 16
 
 
 @fieldwise_init
-struct AlignmentBatch(Movable, Sized):
+struct BamBatch(Movable, Sized):
     """Retainable encoded BAM rows. Views borrow this batch."""
 
     var _window: ArcPointer[_Window]
@@ -55,44 +57,116 @@ struct AlignmentBatch(Movable, Sized):
     def __len__(self) -> Int:
         return self._end - self._start
 
+    def slice(self, start: Int, count: Int) raises -> Self:
+        """Retain a zero-based range without copying its window."""
+        if (
+            start < 0
+            or count < 0
+            or start > len(self)
+            or count > len(self) - start
+        ):
+            raise Error("Invalid BAM batch range")
+        var begin = self._start + start
+        return Self(self._window.copy(), begin, begin + count)
+
+    def to_device(self, ctx: DeviceContext) raises -> DeviceBamBatch:
+        """Synchronously stage and upload this range. Use device_batches for streaming.
+        """
+        return StagedBamBatch(self, ctx).to_device(ctx)
+
+    def decode(self) raises -> DecodedAlignmentBatch:
+        """Validate and materialize independent logical fields."""
+        var result = DecodedAlignmentBatch()
+        self.decode_into(result)
+        return result^
+
+    def decode_into(self, mut dst: DecodedAlignmentBatch) raises:
+        """Reuse the destination pool. On error it holds the valid prefix."""
+        dst.clear()
+        for row in self:
+            dst._decode(row)
+
+    def encoded_size(self) -> Int:
+        """Return the size of all records including their BAM length words."""
+        if not len(self):
+            return 0
+        ref storage = self._window[].storage
+        ref last = storage.rows[self._end - 1]
+        if last.start < 0:
+            return len(storage.split)
+        return (
+            Int(last.position - storage.rows[self._start].position)
+            + Int(last.end)
+            - Int(last.start)
+            + 4
+        )
+
+    def copy_encoded_into[
+        d: MutOrigin, o: MutOrigin
+    ](self, data: Span[Byte, d], offsets: Span[Int64, o]) raises:
+        """Copy native BAM records into caller-owned storage.
+
+        Supply encoded_size() bytes and len(self) + 1 offsets. Offsets start
+        at zero and end at encoded_size(). Capacity errors leave both spans
+        untouched. This preserves the reader's deferred validation.
+        """
+        var size = self.encoded_size()
+        if len(data) < size or len(offsets) <= len(self):
+            raise Error("Insufficient BAM batch capacity")
+        self._copy_into(data, offsets, 0, size)
+
+    def _copy_into[
+        d: MutOrigin, o: MutOrigin
+    ](
+        self,
+        data: Span[Byte, d],
+        offsets: Span[Int64, o],
+        base_offset: Int,
+        size: Int,
+    ):
+        offsets[len(self)] = Int64(base_offset + size)
+        if not len(self):
+            return
+        ref storage = self._window[].storage
+        var first = self._start
+        var base = storage.rows[first].position - Int64(base_offset)
+        for i in range(len(self)):
+            offsets[i] = storage.rows[first + i].position - base
+        # The first row alone can span input windows. The rest are contiguous.
+        var copied = 0
+        if storage.rows[first].start < 0:
+            copied = len(storage.split)
+            data[:copied].copy_from(Span(storage.split))
+            first += 1
+        if first < self._end:
+            var begin = Int(storage.rows[first].start) - 4
+            var end = Int(storage.rows[self._end - 1].end)
+            data[copied:size].copy_from(Span(storage.data)[begin:end])
+
+    def _append[
+        o: ImmOrigin, h: ImmOrigin
+    ](mut self, row: BamView[o, h]) raises ParseError:
+        # Indexed hits can be discontiguous. Materialize a packed window.
+        ref storage = self._window[].storage
+        var data = row._data
+        var start = len(storage.data)
+        if start + 4 + len(data) > 2147483647:
+            raise ParseError("BAM batch exceeds offset range")
+        for shift in range(0, 32, 8):
+            storage.data.append(Byte(len(data) >> shift))
+        storage.data.extend(data)
+        storage.rows.append(
+            _Body(
+                Int64(start),
+                Int32(start + 4),
+                Int32(len(storage.data)),
+                row._layout,
+            )
+        )
+        self._end += 1
+
     def _at(self, i: Int) -> type_of(self._window[].row(0)):
         return self._window[].row(self._start + i)
-
-
-struct DecodedBatch(Movable, Sized):
-    """Retainable ordered groups of pooled fields. Rows borrow their group."""
-
-    var _groups: List[_DecodedPool]
-
-    def __init__(out self):
-        self._groups = List[_DecodedPool]()
-
-    def __getitem__(self, i: Int) raises -> type_of(self._row(0, 0)):
-        """Borrow a zero-based row in logarithmic time in the group count."""
-        if i < 0 or i >= len(self):
-            raise Error("Invalid decoded batch index")
-        var lo = 0
-        var hi = len(self._groups) - 1
-        while lo < hi:
-            var mid = (lo + hi) // 2
-            if self._groups[mid].end <= i:
-                lo = mid + 1
-            else:
-                hi = mid
-        return self._row(lo, i - (self._groups[lo - 1].end if lo else 0))
-
-    def __iter__(ref[_] self) -> _DecodedRows[origin_of(self)]:
-        return _DecodedRows(Pointer(to=self), 0, 0)
-
-    def __len__(self) -> Int:
-        return self._groups[len(self._groups) - 1].end if len(
-            self._groups
-        ) else 0
-
-    def _row(
-        self, group: Int, i: Int
-    ) -> DecodedAlignmentView[origin_of(self._groups[0])]:
-        return DecodedAlignmentView(Pointer(to=self._groups[group]), i + 1)
 
 
 @fieldwise_init
@@ -268,7 +342,7 @@ struct _Window(Movable):
 
 @fieldwise_init
 struct _AlignmentRows[o: ImmOrigin](Movable):
-    var batch: Pointer[AlignmentBatch, Self.o]
+    var batch: Pointer[BamBatch, Self.o]
     var i: Int
 
     def __next__(mut self) raises StopIteration -> type_of(self.batch[]._at(0)):
@@ -278,27 +352,8 @@ struct _AlignmentRows[o: ImmOrigin](Movable):
         return self.batch[]._at(self.i - 1)
 
 
-@fieldwise_init
-struct _DecodedRows[o: ImmOrigin](Movable):
-    var batch: Pointer[DecodedBatch, Self.o]
-    var group: Int
-    var i: Int
-
-    def __next__(
-        mut self,
-    ) raises StopIteration -> type_of(self.batch[]._row(0, 0)):
-        if self.group == len(self.batch[]._groups):
-            raise StopIteration()
-        var row = self.batch[]._row(self.group, self.i)
-        self.i += 1
-        if self.i == len(self.batch[]._groups[self.group]):
-            self.group += 1
-            self.i = 0
-        return row
-
-
 struct _Job(_Task):
-    var input: Optional[AlignmentBatch]
+    var input: Optional[BamBatch]
     var output: _DecodedPool
     var error: Optional[ParseError]
     var charge: Int
@@ -336,7 +391,7 @@ struct _Job(_Task):
 
 struct _Batches[R: Reader, decoded: Bool](Movable):
     # Compile-time members
-    comptime Element = DecodedBatch if Self.decoded else AlignmentBatch
+    comptime Element = DecodedAlignmentBatch if Self.decoded else BamBatch
 
     # Fields
     var _src: BamReader[Self.R]
@@ -546,13 +601,13 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
         )
         self._frame_done = True
 
-    def _take(mut self, n: Int) -> AlignmentBatch:
+    def _take(mut self, n: Int) -> BamBatch:
         var begin = self._index
         self._index += n
         var window = self._window.take()
         if self._index < len(window[].storage.rows):
             self._window = window.copy()
-        return AlignmentBatch(window^, begin, self._index)
+        return BamBatch(window^, begin, self._index)
 
     def _dispatch(mut self):
         while self._queued < len(self._jobs):
@@ -587,8 +642,8 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
             self._queued += 1
             _submit(executor, self._job_base + tail, job, False)
 
-    def _collect(mut self) -> DecodedBatch:
-        var batch = DecodedBatch()
+    def _collect(mut self) -> DecodedAlignmentBatch:
+        var batch = DecodedAlignmentBatch()
         while self._queued:
             var k = self._job_base + self._head
             if len(batch):
