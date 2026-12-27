@@ -281,6 +281,39 @@ def test_packed_block_boundaries() raises:
         _check_pack_blocks[Encoding.dna2n](ctx)
 
 
+def test_packed_prefix_before_error() raises:
+    from blazeseq.fastq.staging import _PACK_BLOCK
+
+    with DeviceContext() as ctx:
+        var seq = String("ACGT") * (_PACK_BLOCK // 4)
+        var row = (
+            String("@r\n") + seq + "\n+\n" + String("I") * _PACK_BLOCK + "\n"
+        )
+        for invalid in ["@bad\nX\n+\nI\n", "!bad\nA\n+\nI\n"]:
+            var r = FastqReader(MemoryReader(row + String(invalid)))
+            var batches = r.device_batches[Full[Encoding.dna2n]](ctx)
+            var first = batches.next_batch()
+            assert_equal(String(first.value().copy_to_host(ctx)), row)
+            with assert_raises():
+                _ = batches.next_batch()
+
+
+def test_growth_after_completed_blocks() raises:
+    from blazeseq.fastq.staging import _PACK_BLOCK
+
+    with DeviceContext() as ctx:
+        var rows = String()
+        for n in [2 * _PACK_BLOCK + 5, _PACK_BLOCK, 19, 1, 7, 33]:
+            var seq = String("G") * (n - 1) + "N"
+            rows += String("@r\n") + seq + "\n+\n" + String("I") * n + "\n"
+        var reader = FastqReader(MemoryReader(rows.copy()), batch_size=2)
+        var batches = reader.device_batches[Full[Encoding.dna2n]](ctx)
+        var result = String()
+        while case .some(batch) = batches.next_batch():
+            result += String(batch.copy_to_host(ctx))
+        assert_equal(result, rows)
+
+
 def test_packed_scratch_across_batches() raises:
     with DeviceContext() as ctx:
         var data = String()

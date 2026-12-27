@@ -186,7 +186,8 @@ struct _Slot[B: _Layout](Movable):
                 return False
         comptime if Self.B.has_seq:
             comptime e = Self.B.encoding
-            # Scratch holds only the suffix after the last complete block.
+            # Preserve only completed blocks across allocation. Their words
+            # are already packed. The remaining bases are still in scratch.
             var live = self.bases
             comptime if e != Encoding.raw:
                 live = _elements[e](self.bases - self.bases % _PACK_BLOCK)
@@ -232,6 +233,7 @@ struct _Slot[B: _Layout](Movable):
 
     @inline(.never)
     def _flush_blocks(mut self, src: Span[Byte, _], mut scratch: List[Byte]):
+        comptime assert _PACK_BLOCK > 0 and _PACK_BLOCK % 32 == 0
         comptime e = Self.B.encoding
         var words = rebind[HostBuffer[.uint32]](self.seq.storage.value())
         var start = self.bases - len(scratch)

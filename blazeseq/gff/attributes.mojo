@@ -107,22 +107,44 @@ struct Gff3Attributes(Copyable, Movable, Sized, Writable):
                 writer.write(";")
             _write_encoded(self._pairs[i][0], writer)
             writer.write("=")
+            var target = self._pairs[i][0].as_string_slice() == "Target"
             for j in range(len(self._pairs[i][1])):
                 if j > 0:
                     writer.write(",")
-                _write_encoded(self._pairs[i][1][j], writer)
+                _write_encoded(self._pairs[i][1][j], writer, target=target)
 
 
 # ---------------------------------------------------------------------------
-def _write_encoded[w: Writer](value: BString, mut writer: w):
+def _target_id_end(raw: Span[Byte, _]) -> Int:
+    """Locate the coordinate suffix of a decoded Target, whose ID may contain spaces.
+    """
+    var i = len(raw)
+    while i and raw[i - 1] == 32:
+        i -= 1
+    if i >= 2 and raw[i - 2] == 32 and (raw[i - 1] == 43 or raw[i - 1] == 45):
+        i -= 2
+    for _ in range(2):
+        while i and raw[i - 1] == 32:
+            i -= 1
+        while i and raw[i - 1] != 32:
+            i -= 1
+    return i - 1 if i else 0
+
+
+def _write_encoded[
+    w: Writer
+](value: BString, mut writer: w, *, target: Bool = False, seqid: Bool = False):
     """Protect field and value delimiters when writing decoded bytes."""
     var raw = value.as_span()
     var start = 0
     var digits = "0123456789ABCDEF"
+    var id_end = _target_id_end(raw) if target else len(raw)
     for i in range(len(raw)):
         var b = raw[i]
         if (
-            b <= 32
+            b < 32
+            or (b == 32 and i < id_end)
+            or (seqid and (b == 35 or b == 62))
             or b == 37
             or b == 38
             or b == 44

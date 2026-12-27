@@ -27,6 +27,7 @@ struct GtfView[O: ImmOrigin](Copyable, Movable):
 
     var row: DelimitedView[Self.O, 9]
     var strict: Bool
+    var require_frame: Bool
 
     def seqid(self) -> StringSpan[origin=Self.O]:
         return StringSpan[origin=Self.O](unsafe_from_utf8=self.row.get_span(0))
@@ -59,6 +60,14 @@ struct GtfView[O: ImmOrigin](Copyable, Movable):
         var data = self.row.get_span(7)
         if len(data) == 1:
             if data[0] == 46:
+                if self.require_frame and (
+                    self.feature_type() == "start_codon"
+                    or self.feature_type() == "stop_codon"
+                    or self.feature_type() == "CDS"
+                ):
+                    raise field_error(
+                        self.row.ctx, "Coding feature requires frame"
+                    )
                 return None
             if 48 <= data[0] <= 50:
                 return data[0] - 48
