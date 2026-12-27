@@ -1,6 +1,7 @@
 """Retainable SAM text and row-relative parsed field ranges."""
 
 from blazeseq.alignment.record import _Layout
+from blazeseq.alignment.decoded import DecodedAlignmentBatch
 from .record import SamView
 
 
@@ -26,6 +27,25 @@ struct SamBatch(Movable, Sized):
 
     def __iter__(ref[_] self) -> _Rows[origin_of(self)]:
         return _Rows(Pointer(to=self), 0)
+
+    def clear(mut self):
+        """Discard rows and retain the text and layout allocations."""
+        self._data.clear()
+        self._offsets.clear()
+        self._offsets.append(0)
+        self._layouts.clear()
+
+    def decode(self) raises -> DecodedAlignmentBatch:
+        """Validate and materialize independent logical fields."""
+        var result = DecodedAlignmentBatch()
+        self.decode_into(result)
+        return result^
+
+    def decode_into(self, mut dst: DecodedAlignmentBatch) raises:
+        """Reuse the destination pool. On error it holds the valid prefix."""
+        dst.clear()
+        for row in self:
+            dst._decode(row)
 
     def encoded_size(self) -> Int:
         return len(self._data)

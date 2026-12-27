@@ -11,7 +11,7 @@ from blazeseq.alignment.header import AlignmentHeader
 from blazeseq.errors import _report_diagnostic
 from blazeseq.io.bgzf import _BgzfSource
 from blazeseq.io.readers import Reader
-from .batch import AlignmentBatch, _Batches
+from .batch import BamBatch, _Batches
 from .device import DeviceBamBatch, StagedBamBatch
 
 
@@ -60,13 +60,13 @@ struct _Slot(Movable):
         var offsets = ctx.enqueue_create_host_buffer[.int64](count + 1)
         self.storage = StagedBamBatch(data^, offsets^)
 
-    def append(mut self, mut batch: AlignmentBatch) -> Bool:
+    def append(mut self, mut batch: BamBatch) -> Bool:
         ref host = self.storage.value()
         var available = len(host.data) - self.size
         var room = len(host.offsets) - 1 - self.rows
         if not room:
             return False
-        var part = AlignmentBatch(
+        var part = BamBatch(
             batch._window.copy(),
             batch._start,
             min(batch._end, batch._start + room),
@@ -238,7 +238,7 @@ struct BamDeviceBatches[
     var _index: Int
     var _limit: Int
     var _max_rows: Int
-    var _pending: Optional[AlignmentBatch]
+    var _pending: Optional[BamBatch]
     var _terminal: Optional[Error]
     var _ready: Bool
     var _gpu: Optional[_GpuWindows]

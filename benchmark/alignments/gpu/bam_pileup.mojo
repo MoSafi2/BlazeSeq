@@ -3,7 +3,7 @@ from std.sys import argv
 from std.sys.info import num_logical_cores
 from std.time import perf_counter_ns
 from max.gpu.host import DeviceContext
-from blazeseq import AlignmentBatch, BamReader, DeviceBamBatch
+from blazeseq import BamBatch, BamReader, DeviceBamBatch
 from examples.bam_gpu_pileup.aggregate import (
     Region,
     cpu,
@@ -20,7 +20,7 @@ def measure[
 ](ctx: DeviceContext, path: String, r: Region, trials: Int) raises:
     var expected = cpu[full](path, r, 1)
     finish[full](expected, r)
-    var host = List[AlignmentBatch]()
+    var host = List[BamBatch]()
     var device = List[DeviceBamBatch]()
     var src = BamReader(path).batches(max_records=1024)
     while case .some(var batch) = src.next_batch():

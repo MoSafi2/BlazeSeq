@@ -15,7 +15,7 @@ Median milliseconds on an i7-13700K and RTX 4070, Mojo 1.3.0. Each cell gives CP
 
 The [benchmark](bam_rewrite.mojo) starts before opening the input and stops after closing the BAM writer, including the final BGZF member. Both paths use CPU BGZF decoding, record framing, checked raw writing, level 6 CPU compression and local file output. The timer includes per-pass buffers and transfers. Context creation, warmup, output comparison and indexing are excluded. The filesystem cache is warm and there is no explicit fsync. Each configuration has one warmup and five timed pairs with alternating execution order. See [raw trials](results/rewrite/).
 
-- **Rewrite** uses AlignmentBatch on CPU. The GPU path streams reusable DeviceBamBatch buffers directly to `writer.write_raw(batch, ctx)`. It includes the cost of uploading and downloading all records without any filtering.
+- **Rewrite** uses BamBatch on CPU. The GPU path streams reusable DeviceBamBatch buffers directly to `writer.write_raw(batch, ctx)`. It includes the cost of uploading and downloading all records without any filtering.
 - **Filter** keeps nonempty sequences with at least half the stored bases equal to G or C. The CPU iterates sequences on one consumer. The GPU counts native four-bit bases, computes stable row IDs, reads back the selected count, gathers records and sends the selected batch to the same writer. All selection logic lives in the benchmark.
 - This measurement used the earlier synchronous download path. The current runner uses [automatic asynchronous downloads](async.md). Retaining device data for further processing can avoid intermediate transfers. A straight rewrite benefits from keeping the input on CPU.
 

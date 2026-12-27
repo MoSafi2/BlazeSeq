@@ -20,8 +20,7 @@ def test_device_bam() raises:
             var output = List[Byte]()
             with BamWriter(output, h) as writer:
                 while case .some(var batch) = batches.next_batch():
-                    var staged = StagedBamBatch(batch, ctx)
-                    var device = staged.to_device(ctx)
+                    var device = batch.to_device(ctx)
                     var restored = device.copy_to_host(ctx)
                     var view = restored.view()
                     assert_equal(len(view), len(batch))

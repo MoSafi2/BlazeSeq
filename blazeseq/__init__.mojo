@@ -135,6 +135,7 @@ from blazeseq.alignment import (
     AlignmentTags,
     AlignmentArray,
     DecodedAlignment,
+    DecodedAlignmentBatch,
     DecodedAlignmentView,
     DecodedCigar,
     DecodedTag,
@@ -146,7 +147,7 @@ from blazeseq.bam import (
     BamQuery,
     BamRecord,
     BamView,
-    AlignmentBatch,
+    BamBatch,
     BamBatchView,
     StagedBamBatch,
     DeviceBamBatch,
@@ -157,7 +158,6 @@ from blazeseq.bam import (
     DeviceBamCigar,
     DeviceBamTag,
     BamDeviceBatches,
-    DecodedBatch,
 )
 
 from blazeseq.alignment.writer import SamWriter, BamWriter

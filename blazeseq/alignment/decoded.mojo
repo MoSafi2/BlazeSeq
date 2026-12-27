@@ -386,9 +386,10 @@ struct DecodedAlignment(Movable, _ParsedScalars):
         self._name = _save(fields.names, row.qname())
         self._reference = _save(fields.names, row.reference_name())
         self._scalars = row._core()
+        # Headerless SAM can assign -1 to two different names.
         self._mate = (
-            self._reference if self._scalars.ref_id
-            == self._scalars.mate_id else _save(
+            self._reference if row.reference_name()
+            == row.mate_reference_name() else _save(
                 fields.names, row.mate_reference_name()
             )
         )
@@ -451,6 +452,10 @@ struct DecodedAlignmentView[o: ImmOrigin](ImplicitlyCopyable, _ParsedScalars):
 
     def write_repr_to(self, mut writer: Some[Writer]):
         self.write_to(writer)
+
+    def to_record(self) -> DecodedAlignment:
+        """Copy this row into independent, editable storage."""
+        return DecodedAlignment(self)
 
     def validate(self) raises:
         """Batch decoding has already checked every field."""
@@ -547,6 +552,157 @@ struct _RowEnds(ImplicitlyCopyable):
     var tags: UInt32
 
 
+struct DecodedAlignmentBatch(Movable, Sized):
+    """Retainable ordered groups of pooled fields. Rows borrow their group."""
+
+    var _groups: List[_DecodedPool]
+
+    def __init__(out self):
+        self._groups = List[_DecodedPool]()
+
+    def __getitem__(self, i: Int) raises -> type_of(self._row(0, 0)):
+        """Borrow a zero-based row in logarithmic time in the group count."""
+        if i < 0 or i >= len(self):
+            raise Error("Invalid decoded batch index")
+        var lo = 0
+        var hi = len(self._groups) - 1
+        while lo < hi:
+            var mid = (lo + hi) // 2
+            if self._groups[mid].end <= i:
+                lo = mid + 1
+            else:
+                hi = mid
+        return self._row(lo, i - (self._groups[lo - 1].end if lo else 0))
+
+    def __iter__(ref[_] self) -> _DecodedRows[origin_of(self)]:
+        return _DecodedRows(Pointer(to=self), 0, 0)
+
+    def __len__(self) -> Int:
+        return self._groups[len(self._groups) - 1].end if len(
+            self._groups
+        ) else 0
+
+    def clear(mut self):
+        """Keep the first field pool for reuse and release additional groups."""
+        while len(self._groups) > 1:
+            _ = self._groups.pop()
+        if len(self._groups):
+            ref pool = self._groups[0]
+            pool.end = 0
+            pool.fields.clear()
+            var zero = pool.index[0]
+            pool.index.resize(1, zero)
+
+    def append(mut self, row: DecodedAlignment) raises:
+        """Validate an edited record and copy its fields into this batch."""
+        row.validate()
+        self._append_fields(
+            row._core(),
+            row.qname(),
+            row.reference_name(),
+            row.mate_reference_name(),
+            row.sequence()._bytes,
+            row.quality()._bytes,
+            row.cigar(),
+            row.tags(),
+        )
+
+    def append[o: ImmOrigin](mut self, row: DecodedAlignmentView[o]) raises:
+        """Copy a decoded row without serializing its fields."""
+        self._append_fields(
+            row._core(),
+            row.qname(),
+            row.reference_name(),
+            row.mate_reference_name(),
+            row.sequence()._bytes,
+            row.quality()._bytes,
+            row.cigar(),
+            row.tags(),
+        )
+
+    def _ensure_pool(mut self):
+        if not len(self._groups):
+            self._groups.append(_DecodedPool())
+
+    def _decode[o: ImmOrigin](mut self, row: SamView[o]) raises:
+        row.validate()
+        self._ensure_pool()
+        _ = row._append_decoded(self._groups[0], row._layout)
+
+    def _decode[
+        o: ImmOrigin, h: ImmOrigin
+    ](mut self, row: BamView[o, h]) raises:
+        var layout = row._checked_layout()
+        self._ensure_pool()
+        _ = row._append_decoded(self._groups[0], layout)
+
+    def _append_fields(
+        mut self,
+        core: _Core,
+        name: StringSpan,
+        reference: StringSpan,
+        mate: StringSpan,
+        seq: Span[Byte, _],
+        qual: Span[Byte, _],
+        cigar: DecodedCigar[_],
+        tags: DecodedTags[_],
+    ) raises:
+        self._ensure_pool()
+        ref pool = self._groups[len(self._groups) - 1]
+        ref fields = pool.fields
+        var same = reference == mate
+        if (
+            max(
+                len(fields.names)
+                + len(name.as_bytes())
+                + len(reference.as_bytes())
+                + (0 if same else len(mate.as_bytes())),
+                len(fields.bases) + len(seq),
+                len(fields.scores) + len(qual),
+                len(fields.ops) + len(cigar),
+                len(fields.tags.entries) + len(tags),
+            )
+            > 0xFFFFFFFF
+        ):
+            raise Error("Decoded row exceeds field pool capacity")
+        var q = _save(fields.names, name)
+        var r = _save(fields.names, reference)
+        var m = r if same else _save(fields.names, mate)
+        fields.bases.extend(seq)
+        fields.scores.extend(qual)
+        fields.ops.extend(cigar._ops)
+        for i in range(tags._start, tags._end):
+            fields.tags._copy_from(tags._store[], i)
+        pool._finish(core, cigar._stats, q, r, m)
+        pool.end += 1
+
+    def _row(
+        self, group: Int, i: Int
+    ) -> DecodedAlignmentView[origin_of(self._groups[0])]:
+        return DecodedAlignmentView(Pointer(to=self._groups[group]), i + 1)
+
+
+@fieldwise_init
+struct _DecodedRows[o: ImmOrigin](Movable):
+    var batch: Pointer[DecodedAlignmentBatch, Self.o]
+    var group: Int
+    var i: Int
+
+    def __next__(
+        mut self,
+    ) raises StopIteration -> type_of(self.batch[]._row(0, 0)):
+        if self.group == len(self.batch[]._groups) or not len(
+            self.batch[]._groups[self.group]
+        ):
+            raise StopIteration()
+        var row = self.batch[]._row(self.group, self.i)
+        self.i += 1
+        if self.i == len(self.batch[]._groups[self.group]):
+            self.group += 1
+            self.i = 0
+        return row
+
+
 struct _DecodedPool(Movable, Sized):
     # Cumulative row end, assigned when the batch takes this pool.
     var end: Int
@@ -593,11 +749,21 @@ struct _DecodedPool(Movable, Sized):
         e: Int = BAM
     ](mut self, data: Span[Byte, _], names: Span[Byte, _], l: _Layout):
         var name, reference, mate = self.fields.append[e](data, names, l)
+        self._finish(l.core, l.stats, name, reference, mate)
+
+    def _finish(
+        mut self,
+        core: _Core,
+        stats: _CigarStats,
+        name: ByteRange,
+        reference: ByteRange,
+        mate: ByteRange,
+    ):
         self.index.append(
             _RowEnds(
-                l.core,
-                l.stats.query,
-                l.stats.span,
+                core,
+                stats.query,
+                stats.span,
                 UInt32(name.end),
                 UInt32(reference.end),
                 UInt32(mate.start),

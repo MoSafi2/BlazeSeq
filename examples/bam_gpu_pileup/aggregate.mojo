@@ -5,7 +5,7 @@ from max.algorithm import parallelize
 from max.gpu import global_idx
 from max.gpu.host import DeviceContext, DeviceBuffer
 from blazeseq import (
-    AlignmentBatch,
+    BamBatch,
     BamReader,
     BamView,
     DeviceBamBatch,
@@ -123,7 +123,7 @@ def cpu_row[
 
 def cpu_group[
     full: Bool
-](batches: List[AlignmentBatch], r: Region, dst: Output, workers: Int):
+](batches: List[BamBatch], r: Region, dst: Output, workers: Int):
     def process(i: Int) {imm}:
         try:
             for row in batches[i]:
@@ -145,7 +145,7 @@ def cpu[
             cpu_row[full, False](row, r, ptr)
     else:
         var stream = reader^.batches(max_records=1024)
-        var group = List[AlignmentBatch]()
+        var group = List[BamBatch]()
         while case .some(var batch) = stream.next_batch():
             group.append(batch^)
             if len(group) >= workers * 2:

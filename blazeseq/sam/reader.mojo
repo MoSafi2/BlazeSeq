@@ -223,15 +223,19 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         """Check for possible input. Use next_view() to confirm clean EOF."""
         return not self._failed and self._lines.has_more()
 
-    def batches[
-        decoded: Bool = False
-    ](var self, *, max_records: Int = 4096) raises -> _RowBatches[
-        Self, decoded
-    ]:
-        """Consume this SAM reader into retainable encoded or decoded batches.
-        """
+    def batches(
+        var self, *, max_records: Int = 4096
+    ) raises -> _RowBatches[Self, False]:
+        """Consume the remaining rows in order as native batches."""
         var h = self.header().copy()
-        return _RowBatches[Self, decoded](self^, h^, max_records)
+        return _RowBatches[Self, False](self^, h^, max_records)
+
+    def decoded_batches(
+        var self, *, max_records: Int = 4096
+    ) raises -> _RowBatches[Self, True]:
+        """Consume the remaining rows in order as decoded batches."""
+        var h = self.header().copy()
+        return _RowBatches[Self, True](self^, h^, max_records)
 
     def backend(self) -> BgzfBackend where conforms_to(Self.R, _BgzfSource):
         return self._lines.buffer.source.backend()

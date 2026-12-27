@@ -28,7 +28,7 @@ Median milliseconds on an i7-13700K and RTX 4070, Mojo 1.3.0. Each cell gives CP
 
 ## What the timers include
 
-- **Resident** measures a single CPU loop over retained AlignmentBatch rows or one GPU thread per row over retained DeviceBamBatch buffers. Both write an ordered result array. GPU time includes kernel launches and final synchronization. Upload and download are outside this timer.
+- **Resident** measures a single CPU loop over retained BamBatch rows or one GPU thread per row over retained DeviceBamBatch buffers. Both write an ordered result array. GPU time includes kernel launches and final synchronization. Upload and download are outside this timer.
 - **File** starts at reader construction with a warm filesystem cache. Both paths use CPU BGZF decoding and framing. Workers control BGZF parallelism. The current CPU baseline has one field consumer calling `next_view()`. The GPU path includes bounded `device_batches(ctx)` staging, `read_into` reuse, kernels, copying all results to pinned host memory and synchronization. Both reuse output storage. Context creation, compilation, result comparison and file output are excluded.
 - Each configuration has one warmup and five timed trials. File trials alternate CPU/GPU order. Every pass checks every ordered UInt64 result against the one-worker CPU reader outside the timer. The harness keeps full resident copies and output arrays for comparison, so choose an input that fits in memory. The [streaming reader](upload.md) can reuse buffers across larger files.
 

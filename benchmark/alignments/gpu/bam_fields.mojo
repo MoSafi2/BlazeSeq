@@ -6,7 +6,7 @@ from max.gpu.host import DeviceContext, DeviceBuffer
 from blazeseq import (
     BamReader,
     BamView,
-    AlignmentBatch,
+    BamBatch,
     DeviceBamBatch,
     DeviceBamBatchView,
     DeviceBamView,
@@ -149,7 +149,7 @@ def measure[
     ctx: DeviceContext,
     path: String,
     trials: Int,
-    host: List[AlignmentBatch],
+    host: List[BamBatch],
     device: List[DeviceBamBatch],
     only: Int,
 ) raises:
@@ -229,7 +229,7 @@ def main() raises:
             "Expected positive repetitions and 0, 1, 4, 8 or 16 workers"
         )
     with DeviceContext() as ctx:
-        var host = List[AlignmentBatch]()
+        var host = List[BamBatch]()
         var device = List[DeviceBamBatch]()
         var source = BamReader(path, workers=8).batches()
         while case .some(var batch) = source.next_batch():

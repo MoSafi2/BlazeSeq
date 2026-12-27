@@ -3,22 +3,21 @@
 from std.memory import ArcPointer
 from blazeseq.errors import ParseError, _report_diagnostic
 from blazeseq.bam.batch import (
-    AlignmentBatch,
-    DecodedBatch,
+    BamBatch,
     _Window,
     _WindowCache,
 )
 from blazeseq.sam.batch import SamBatch
 from .reader import _AlignmentReader, _ReaderRow
 from .record import _Layout
-from .decoded import _DecodedPool
+from .decoded import DecodedAlignmentBatch, _DecodedPool
 from .fields import SAM, BAM
 from .header import AlignmentHeader
 
 
 struct _RowBatches[R: _AlignmentReader, decoded: Bool](Movable):
-    comptime Element = DecodedBatch if Self.decoded else (
-        SamBatch if Self.R.encoding == SAM else AlignmentBatch
+    comptime Element = DecodedAlignmentBatch if Self.decoded else (
+        SamBatch if Self.R.encoding == SAM else BamBatch
     )
     var _src: Self.R
     var _header: ArcPointer[AlignmentHeader]
@@ -60,6 +59,17 @@ struct _RowBatches[R: _AlignmentReader, decoded: Bool](Movable):
             _report_diagnostic(err)
         raise StopIteration()
 
+    def read_into(
+        mut self, mut dst: SamBatch
+    ) raises ParseError -> Bool where Self.Element == SamBatch:
+        """Reuse SAM storage. EOF or an error before the first row preserves dst.
+        """
+        if self._error:
+            raise self._error.take()
+        if self._done:
+            return False
+        return self._fill(rebind[Self.Element](dst))
+
     def next_batch(mut self) raises ParseError -> Optional[Self.Element]:
         """Return a valid prefix before reporting a later error on the next call.
         """
@@ -69,7 +79,7 @@ struct _RowBatches[R: _AlignmentReader, decoded: Bool](Movable):
             return None
         var result: Self.Element
         comptime if Self.decoded:
-            result = DecodedBatch()
+            result = DecodedAlignmentBatch()
             result._groups.append(_DecodedPool())
         elif Self.R.encoding == SAM:
             result = SamBatch()
@@ -80,7 +90,12 @@ struct _RowBatches[R: _AlignmentReader, decoded: Bool](Movable):
             # The sequential BAM cache reuses the allocation and its length.
             # A query appends packed hits starting at byte zero.
             window.storage.data.clear()
-            result = AlignmentBatch(ArcPointer(window^), 0, 0)
+            result = BamBatch(ArcPointer(window^), 0, 0)
+        if not self._fill(result):
+            return None
+        return result^
+
+    def _fill(mut self, mut result: Self.Element) raises ParseError -> Bool:
         var used = 0
         try:
             for _ in range(self._limit):
@@ -98,18 +113,19 @@ struct _RowBatches[R: _AlignmentReader, decoded: Bool](Movable):
                     guard case .some(row) = self._src.next_view() else:
                         self._done = True
                         break
+                    comptime if Self.R.encoding == SAM:
+                        if not used:
+                            result.clear()
                     used += _append(row, result)
                 # Soft input-byte budget. Never split the last record.
                 if used >= 8 * 1024 * 1024:
                     break
         except err:
             self._done = True
-            if not len(result):
+            if not used:
                 raise err^
             self._error = err^
-        if not len(result):
-            return None
-        return result^
+        return used != 0
 
 
 def _append[

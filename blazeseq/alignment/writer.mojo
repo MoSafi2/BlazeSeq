@@ -17,8 +17,9 @@ from blazeseq.io.writers import (
 from blazeseq.sam.batch import SamBatch
 from blazeseq.sam.record import SamView, SamRecord
 from blazeseq.bam.record import BamView, BamRecord
-from blazeseq.bam.batch import AlignmentBatch
+from blazeseq.bam.batch import BamBatch
 from blazeseq.bam.encoded import BamBatchView
+from .decoded import DecodedAlignmentBatch
 from .record import Alignment
 from .header import AlignmentHeader
 from .index import IndexBuilder, IndexFormat
@@ -300,6 +301,21 @@ struct AlignmentWriterHandle[S: WriterBackend](Movable):
         self._drain()
         self._out.flush()
 
+    def write(mut self, batch: SamBatch) raises:
+        """Serialize rows in order. Earlier successful writes survive errors."""
+        for row in batch:
+            self.write(row)
+
+    def write(mut self, batch: BamBatch) raises:
+        """Serialize rows in order. Earlier successful writes survive errors."""
+        for row in batch:
+            self.write(row)
+
+    def write(mut self, batch: DecodedAlignmentBatch) raises:
+        """Serialize rows in order. Earlier successful writes survive errors."""
+        for row in batch:
+            self.write(row)
+
     def write[A: Alignment](mut self, row: A) raises:
         """Serialize a logical alignment. Record errors leave output usable."""
         self._drain()
@@ -355,7 +371,7 @@ struct AlignmentWriterHandle[S: WriterBackend](Movable):
         for row in batch:
             self.write_raw(row)
 
-    def write_raw(mut self, batch: AlignmentBatch) raises:
+    def write_raw(mut self, batch: BamBatch) raises:
         """Write native BAM rows in input order with the usual row checks."""
         for row in batch:
             self.write_raw(row)

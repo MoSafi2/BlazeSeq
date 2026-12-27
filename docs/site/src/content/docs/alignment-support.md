@@ -21,7 +21,10 @@ Both formats support record and batch I/O, conversion, pileup, indexed queries a
 | CIGAR, query/reference projection and aligned blocks | Yes, text operations | Yes, including long CIGAR via CG |
 | Typed tags, arrays, raw tags and base modifications | Yes | Yes |
 | Streaming CPU pileup | Yes, coordinate order required | Yes, coordinate order required |
-| Retainable encoded and decoded batches | SamBatch and DecodedBatch | AlignmentBatch and DecodedBatch |
+| Retainable encoded and decoded batches | SamBatch and DecodedAlignmentBatch | BamBatch and DecodedAlignmentBatch |
+| Native batch reuse | `stream.read_into(batch)` | Automatic window recycling on release |
+| Zero-copy retained range | No | `batch.slice(start, count)` |
+| Decode a native batch | `decode()` or `decode_into(dst)` | `decode()` or `decode_into(dst)` |
 
 See [record lifetimes](../alignments/#choose-a-record-lifetime), [field validation](../alignments/#references-and-validation) and [pileup](../alignments/#stream-pileup-columns).
 
@@ -35,7 +38,8 @@ See [record lifetimes](../alignments/#choose-a-record-lifetime), [field validati
 | Parallel CPU BGZF compression and levels 0–12 | Yes for BGZF | Yes |
 | Logical `write(row)` and conversion between formats | Yes, subject to destination constraints | Yes, subject to destination constraints |
 | Checked `write_raw(row)` | Preserves SAM fields and emits LF | Preserves the BAM body |
-| Native raw batch output | SamBatch, one LF per row | AlignmentBatch, BamBatchView and DeviceBamBatch |
+| Logical batch output | All three host batch types | All three host batch types |
+| Native raw batch output | SamBatch, one LF per row | BamBatch, BamBatchView and DeviceBamBatch |
 | Virtual offsets, seek and region queries | BGZF only, use `open_bgzf` | BGZF |
 | Single region, region union, unmapped reads and reusable plans | Yes on seekable BGZF | Yes on seekable BGZF |
 | Standalone BAI/CSI build, load, discover and write | Yes for BGZF SAM | Yes |
@@ -48,7 +52,7 @@ Index construction requires coordinate order and a matching reference dictionary
 
 | Capability | SAM | BAM |
 | --- | --- | --- |
-| Native host batch representation | LF-terminated text and N + 1 Int64 offsets | Length-prefixed records and N + 1 Int64 offsets |
+| Exported host batch representation | LF-terminated text and N + 1 Int64 offsets | Length-prefixed records and N + 1 Int64 offsets |
 | Automatic asynchronous, double-buffered upload | Experiment only | `reader.device_batches(ctx)` with owned or reusable batches |
 | GPU record framing | No | Optional `reader.device_batches(ctx, gpu_framing=True)` with local recovery |
 | Device-native fields | Experimental SEQ scan only | Core fields, names, packed sequence, scores, CIGAR and auxiliary lookup |

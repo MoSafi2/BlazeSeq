@@ -12,7 +12,7 @@ The unit passed between stages is a batch of complete native BAM records. Keep t
 | Decode window | Ordered decoded bytes, with carry into the next window | Yes |
 | Record batch | Whole length-prefixed records and relative byte offsets | No |
 
-A batch with N records uses a byte buffer and N + 1 signed 64-bit offsets. Offset zero is 0, the sentinel is the used byte count, and each half-open interval includes its four-byte little-endian length. A header and BGZF framing never appear in these buffers. Reference IDs are relative to the original dictionary. Carry that dictionary once per stream. Changing dictionary order requires an explicit application remap.
+The contiguous transport layout for N records uses a byte buffer and N + 1 signed 64-bit offsets. Offset zero is 0, the sentinel is the used byte count, and each half-open interval includes its four-byte little-endian length. A header and BGZF framing never appear in these buffers. Reference IDs are relative to the original dictionary. Carry that dictionary once per stream. Changing dictionary order requires an explicit application remap.
 
 This layout permits repeated, omitted or reordered records without adding a sort or filter API. Applications can keep an index vector referencing immutable input while computing. They materialize a new byte stream only when needed. A vector index means a row in one retained batch, never an address or a global ID.
 
@@ -20,9 +20,10 @@ This layout permits repeated, omitted or reordered records without adding a sort
 
 | Operation | Contract |
 |---|---|
-| `BamReader.batches()` | Consume a reader into retainable `AlignmentBatch` owners. Use `next_batch()` for explicit error propagation. |
+| `BamReader.batches()` | Consume a reader into retainable `BamBatch` owners. Use `next_batch()` for explicit error propagation. |
 | `batch.encoded_size()`, `batch.copy_encoded_into(data, offsets)` | Pack straight into caller-owned spans, including pinned memory. Check capacities before writing. Copy the leading split record separately when present. |
 | `BamBatchView(data, offsets)` | Borrow used prefixes only. Reject nonzero initial offsets, partial records, inconsistent lengths and trailing bytes. `encoded_record(i)` returns a framed slice. `row(i, header)` checks the field layout and returns a borrowed BamView. |
+| `batch.to_device(ctx)` | Stage and upload a native BamBatch or retained slice synchronously. |
 | `StagedBamBatch(batch, ctx)` | Own pinned bytes and offsets. `view()` borrows them. |
 | `staged.to_device(ctx)`, `device.copy_to_host(ctx)` | Transfer both buffers on the caller's context. These convenience operations synchronize. Custom pipelines can reuse caller-owned buffers directly. |
 | `BamReader.device_batches(ctx)` | Consume a reader and combine complete records into two bounded pinned slots. Use `next_batch()` for independent ownership or `read_into(dst)` for reuse on the context stream. |
@@ -30,7 +31,7 @@ This layout permits repeated, omitted or reordered records without adding a sort
 | `DeviceBamGather(ctx).gather_into(ctx, src, ids, count, dst)` | Gather complete records by batch-local Int64 row ID. Preserve order and duplicates, rebuild offsets and return required byte capacity. See the [benchmark](../benchmark/alignments/gpu/gather.md). |
 | `writer.write_raw(batch, ctx)` | Queue the active prefixes, retain source allocations and wait on the previous event before CPU writing. CPU writes, flush and close drain pending output. See [end-to-end results](../benchmark/alignments/gpu/async.md). |
 | `writer.device_batches(ctx)` | Bind the context for the same two-slot download staging. Submit the current transfer before writing the previous batch. Flush and scope exit drain the last batch. See [measurements](../benchmark/alignments/gpu/staging.md). |
-| `writer.write_raw(batch)` | Accept an AlignmentBatch or BamBatchView, complete deferred checks for each row and update the optional BAI or CSI. An error may leave earlier rows accepted. |
+| `writer.write_raw(batch)` | Accept a BamBatch or BamBatchView, complete deferred checks for each row and update the optional BAI or CSI. An error may leave earlier rows accepted. |
 
 Keep borrowed storage immutable while views exist, including through other GPU handles. After a kernel changes a buffer, wait for completion before reading it and construct a fresh checked view. Device buffers carry no claim that application-modified bytes are valid. CPU and GPU transfer preserve the reader's deferred validation. Host framing alone does not ensure semantic validity. A caller that needs validated input before computation should validate each row first.
 

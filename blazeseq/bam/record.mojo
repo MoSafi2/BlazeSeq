@@ -17,7 +17,7 @@ from blazeseq.alignment.record import (
 from blazeseq.alignment.tags import AlignmentTags
 from blazeseq.bam.decode import _BamBounds, _check_id, _check_position
 from blazeseq.bam.fields import _BamCigar, _BamQuality
-from .batch import AlignmentBatch
+from .batch import BamBatch
 from blazeseq.io import ByteRange
 
 
@@ -183,7 +183,7 @@ struct BamView[
     def _store(self, mut record: Self.Record):
         record.replace(self)
 
-    comptime _Native = AlignmentBatch
+    comptime _Native = BamBatch
 
     def _append_encoded(self, mut batch: Self._Native) raises ParseError -> Int:
         batch._append(self)

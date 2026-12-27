@@ -31,7 +31,7 @@ def test_display() raises:
     data.extend([78, 77, 67, 1, 88, 65, 66, 99, 2, 0, 0, 0, 255, 2])
     var stream = header()
     stream.extend(frame(data))
-    var batches = BamReader(decoded=MemoryReader(stream^)).batches[decoded=True](
+    var batches = BamReader(decoded=MemoryReader(stream^)).decoded_batches(
         max_records=1
     )
     var pending = batches.next_batch()
@@ -80,9 +80,7 @@ def test_mapped_and_header() raises:
     for record in s.header().records():
         assert_equal(repr(record), header)
         for field in record:
-            assert_equal(
-                repr(field), String(t"{field.name()}:{field.value()}")
-            )
+            assert_equal(repr(field), String(t"{field.name()}:{field.value()}"))
     var row = s.next_view().value()
     assert_equal(String(row), line)
     var decoded = DecodedAlignment(row)

@@ -269,19 +269,21 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         """Report clean exhaustion without a terminal empty BGZF member."""
         return not self._failed and self._buffer.source.missing_eof_marker()
 
-    def batches[
-        decoded: Bool = False
-    ](var self, *, max_records: Int = 4096) raises -> _Batches[Self.R, decoded]:
-        """Consume this reader for ordered, retainable batches.
+    def batches(
+        var self, *, max_records: Int = 4096
+    ) raises -> _Batches[Self.R, False]:
+        """Consume this reader for ordered, retainable native BAM windows.
 
-        Use reader^.batches() for encoded views or
-        reader^.batches[decoded=True]() for fully decoded rows.
-        max_records is a positive upper bound. Batches may be shorter.
-        N workers includes the caller and N-1 pool threads. Parallel
-        BGZF input uses one additional feeder thread.
-        Retain whole batches by moving them. Each row borrows its batch.
+        max_records is an upper bound. Rows borrow their batch. Holding
+        batches keeps their windows alive outside the idle window cache.
         """
-        return _Batches[Self.R, decoded](self^, max_records)
+        return _Batches[Self.R, False](self^, max_records)
+
+    def decoded_batches(
+        var self, *, max_records: Int = 4096
+    ) raises -> _Batches[Self.R, True]:
+        """Decode ordered field pools with the reader's worker budget."""
+        return _Batches[Self.R, True](self^, max_records)
 
     def device_batches(
         var self,

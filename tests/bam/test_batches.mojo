@@ -3,11 +3,11 @@
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 from blazeseq import (
     Alignment,
-    AlignmentBatch,
+    BamBatch,
     BamReader,
     BgzfBackend,
     DecodedAlignment,
-    DecodedBatch,
+    DecodedAlignmentBatch,
     MemoryReader,
 )
 from test_boundaries import body, frame, header, member, put
@@ -29,7 +29,7 @@ def _input(n: Int) -> List[Byte]:
     return data^
 
 
-def _saved() raises -> AlignmentBatch:
+def _saved() raises -> BamBatch:
     var r = BamReader(decoded=MemoryReader(_input(5)))
     var s = r^.batches(max_records=2)
     var pending = s.next_batch()
@@ -69,8 +69,8 @@ def _check[A: Alignment](ref row: A, i: Int) raises:
     assert_equal(String(row.sequence()), "A")
 
 
-def _decoded() raises -> DecodedBatch:
-    var s = BamReader(decoded=MemoryReader(_input(6))).batches[decoded=True](
+def _decoded() raises -> DecodedAlignmentBatch:
+    var s = BamReader(decoded=MemoryReader(_input(6))).decoded_batches(
         max_records=3
     )
     var pending = s.next_batch()
@@ -107,7 +107,7 @@ def test_decoded_row_boundaries() raises:
     put(last, 16)  # 1M
     last.extend([32, 30, 78, 77, 67, 1])  # C, Phred 30, NM:i:1
     data.extend(frame(last))
-    var stream = BamReader(decoded=MemoryReader(data^)).batches[decoded=True]()
+    var stream = BamReader(decoded=MemoryReader(data^)).decoded_batches()
     var pending = stream.next_batch()
     var batch = pending.take()
     assert_equal(len(batch), 3)
@@ -145,7 +145,7 @@ def test_error_order() raises:
     var bad = body()
     bad.append(65)
     data.extend(frame(bad))
-    var s = BamReader(decoded=MemoryReader(data.copy())).batches[decoded=True]()
+    var s = BamReader(decoded=MemoryReader(data.copy())).decoded_batches()
     assert_equal(len(s.next_batch().value()), 2)
     with assert_raises():
         _ = s.next_batch()
@@ -164,7 +164,7 @@ def test_error_order() raises:
 def test_consuming_reader() raises:
     var r = BamReader(ROOT + "reads.bam")
     _ = r.next_view()
-    var s = r^.batches[decoded=True](max_records=1)
+    var s = r^.decoded_batches(max_records=1)
     assert_equal(s.header().reference_count(), 2)
     assert_equal(String(s.next_batch().value()[0].qname()), "missing")
     assert_equal(String(s.next_batch().value()[0].qname()), "placed")
@@ -173,7 +173,7 @@ def test_consuming_reader() raises:
     with assert_raises():
         _ = BamReader(ROOT + "reads.bam").batches(max_records=0)
     var count = 0
-    for b in BamReader(ROOT + "long.bam", capacity=1).batches[decoded=True]():
+    for b in BamReader(ROOT + "long.bam", capacity=1).decoded_batches():
         for row in b:
             assert_equal(len(row.cigar()), 65536)
             assert_true(not row.tag("CG"))
@@ -184,7 +184,7 @@ def test_consuming_reader() raises:
 def test_extracted_pair() raises:
     from test_decoded import check_pair
 
-    var s = BamReader(ROOT + "reads.bam").batches[decoded=True]()
+    var s = BamReader(ROOT + "reads.bam").decoded_batches()
     var saved = s.next_batch()
     var record = DecodedAlignment(saved.value()[0])
     _ = s.next_batch()
@@ -211,9 +211,9 @@ def test_parallel_order_and_retention() raises:
         for backend in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
             var s = BamReader(
                 MemoryReader(_members(200)), backend=backend, workers=workers
-            ).batches[decoded=True](max_records=13)
+            ).decoded_batches(max_records=13)
             var seen = 0
-            var saved = List[DecodedBatch]()
+            var saved = List[DecodedAlignmentBatch]()
             while case .some(var batch) = s.next_batch():
                 assert_true(0 < len(batch) <= 13)
                 var j = 0
@@ -237,9 +237,9 @@ def test_parallel_splits_and_empty_members() raises:
         for i in range(0, len(raw), width):
             data.extend(member(List(Span(raw)[i : min(len(raw), i + width)])))
             data.extend(member(List[Byte]()))
-        var s = BamReader(MemoryReader(data^), workers=3, capacity=2).batches[
-            decoded=True
-        ]()
+        var s = BamReader(
+            MemoryReader(data^), workers=3, capacity=2
+        ).decoded_batches()
         var n = 0
         while case .some(var b) = s.next_batch():
             for row in b:
@@ -253,7 +253,7 @@ def test_parallel_failure_order() raises:
     for bad in [-1, 0, 45, 98]:
         var s = BamReader(
             MemoryReader(_members(100, True, bad)), workers=4
-        ).batches[decoded=True]()
+        ).decoded_batches()
         var n = 0
         var failed = False
         try:
@@ -272,9 +272,9 @@ def test_parallel_failure_order() raises:
 def test_cancel_after_break() raises:
     var data = _members(100, True)
     for _ in range(16):
-        var s = BamReader(MemoryReader(data.copy()), workers=4).batches[
-            decoded=True
-        ](max_records=1)
+        var s = BamReader(MemoryReader(data.copy()), workers=4).decoded_batches(
+            max_records=1
+        )
         for batch in s:
             assert_equal(String(batch[0].qname()), "A")
             break
@@ -289,7 +289,7 @@ def test_cancel_after_break() raises:
 def test_parallel_raw() raises:
     var s = BamReader(
         decoded=MemoryReader(_input(23)), workers=4, capacity=1
-    ).batches[decoded=True](max_records=2)
+    ).decoded_batches(max_records=2)
     var n = 0
     while case .some(var b) = s.next_batch():
         assert_true(0 < len(b) <= 2)
@@ -310,7 +310,7 @@ def test_large_initial_buffer_and_truncation() raises:
     raw.append(42)
     var s = BamReader(
         decoded=MemoryReader(raw^), capacity=512 * 1024, workers=4
-    ).batches[decoded=True]()
+    ).decoded_batches()
     var count = 0
     var failed = False
     try:
@@ -375,7 +375,7 @@ def test_grouped_compressed_boundary_and_decoded_handoff() raises:
         _ = r.next_view()
         var pos = r.tell()
         r.seek(pos)
-        var s = r^.batches[decoded=True](max_records=73)
+        var s = r^.decoded_batches(max_records=73)
         var seen = 1
         while case .some(var batch) = s.next_batch():
             assert_true(0 < len(batch) <= 73)
@@ -408,26 +408,24 @@ def test_pipe_returns_decoded_batch_before_eof() raises:
             # Leave the writer open. Refuse speculative reads before
             # invoking next_batch so a regression fails without hanging.
             if compressed:
-                var s = BamReader(source^, workers=4).batches[decoded=True]()
+                var s = BamReader(source^, workers=4).decoded_batches()
                 assert_true(not s._prefetch)
                 assert_equal(len(s.next_batch().value()), 1)
             else:
-                var s = BamReader(decoded=source^, workers=4).batches[
-                    decoded=True
-                ]()
+                var s = BamReader(decoded=source^, workers=4).decoded_batches()
                 assert_true(not s._prefetch)
                 assert_equal(len(s.next_batch().value()), 1)
             _ = external_call["close", Int32](fds[1])
 
 
-def _held() raises -> List[AlignmentBatch]:
+def _held() raises -> List[BamBatch]:
     var data = member(header())
     for i in range(500):
         var bytes = _input(10)
         bytes[12 + 4 + 32] = Byte(65 + i % 26)
         data.extend(member(List(Span(bytes)[12:])))
     var s = BamReader(MemoryReader(data^), workers=4).batches(max_records=3)
-    var kept = List[AlignmentBatch]()
+    var kept = List[BamBatch]()
     var count = 0
     while case .some(var b) = s.next_batch():
         if count % 4 == 0 or count % 4 == 3:
@@ -468,7 +466,7 @@ def test_error_offsets_after_split() raises:
                 )
             var s = BamReader(
                 MemoryReader(data^), workers=4, capacity=2
-            ).batches[decoded=True](max_records=2)
+            ).decoded_batches(max_records=2)
             var seen = 0
             var failed = False
             try:
@@ -505,10 +503,12 @@ def test_recycled_capacity_and_retention() raises:
         var s = BamReader(
             MemoryReader(_members(600)), workers=workers, capacity=12
         ).batches()
-        var held = List[AlignmentBatch]()
+        var held = List[BamBatch]()
         for _ in range(128):
             var item = s.next_batch()
             held.append(item.take())
+        for i in range(len(held)):
+            assert_equal(String(held[i][0].qname()), String(chr(65 + i % 26)))
         # No reader lock or memory credit must depend on these releases.
         held.clear()
         assert_equal(len(s._cache[]._p[].items), _CACHE_SLOTS)
@@ -520,6 +520,39 @@ def test_recycled_capacity_and_retention() raises:
         assert_equal(seen, 600)
         assert_equal(len(s._cache[]._p[].items), 0)
         assert_true(s._cache[]._p[].closed)
+
+
+def test_slices_and_decoded_ownership() raises:
+    var parent = _saved()
+    var saved = parent.slice(0, 2).slice(1, 1)
+    assert_equal(
+        Int(saved[0]._data.unsafe_ptr()), Int(parent[1]._data.unsafe_ptr())
+    )
+    assert_equal(len(saved.slice(1, 0)), 0)
+    with assert_raises():
+        _ = saved.slice(-1, 1)
+    with assert_raises():
+        _ = saved.slice(0, -1)
+    with assert_raises():
+        _ = saved.slice(1, 1)
+    var decoded = saved.decode()
+    var copy = DecodedAlignmentBatch()
+    copy.append(decoded[0])
+    var record = decoded[0].to_record()
+    decoded.clear()
+    assert_equal(len(decoded), 0)
+    for _ in decoded:
+        raise Error("Unexpected row after clear")
+    copy.append(record)
+    record.set_sequence("AA")
+    with assert_raises():
+        copy.append(record)
+    assert_equal(len(copy), 2)
+    _check(copy[0], 1)
+    _check(copy[1], 1)
+    parent.decode_into(copy)
+    _check(copy[0], 0)
+    _check(copy[1], 1)
 
 
 def main() raises:

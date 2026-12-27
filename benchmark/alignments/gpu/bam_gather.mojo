@@ -7,7 +7,7 @@ from blazeseq import (
     DeviceBamBatch,
     DeviceBamGather,
     StagedBamBatch,
-    AlignmentBatch,
+    BamBatch,
 )
 
 
@@ -96,7 +96,7 @@ def file_cpu(
                 raise Error("Missing CPU records")
             ref batch = pending.value()
             var n = min(len(batch), c.src.num_records - row)
-            var part = AlignmentBatch(
+            var part = BamBatch(
                 batch._window.copy(), batch._start, batch._start + n
             )
             if task == 0:

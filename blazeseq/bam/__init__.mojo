@@ -1,6 +1,6 @@
 """Sequential and indexed BAM input over BGZF members."""
 
-from .batch import AlignmentBatch, DecodedBatch
+from .batch import BamBatch
 from .encoded import BamBatchView
 from .device import DeviceBamBatch, StagedBamBatch
 from .gather import DeviceBamGather

@@ -1,7 +1,7 @@
 """Synchronized transport for native BAM records and their byte offsets."""
 
 from max.gpu.host import DeviceBuffer, DeviceContext, HostBuffer
-from .batch import AlignmentBatch
+from .batch import BamBatch
 from .encoded import BamBatchView
 
 
@@ -74,7 +74,7 @@ struct StagedBamBatch(Movable):
     var data: HostBuffer[.uint8]
     var offsets: HostBuffer[.int64]
 
-    def __init__(out self, batch: AlignmentBatch, ctx: DeviceContext) raises:
+    def __init__(out self, batch: BamBatch, ctx: DeviceContext) raises:
         """Stage a batch without decoding it or completing deferred checks."""
         var data = ctx.enqueue_create_host_buffer[.uint8](batch.encoded_size())
         var offsets = ctx.enqueue_create_host_buffer[.int64](len(batch) + 1)

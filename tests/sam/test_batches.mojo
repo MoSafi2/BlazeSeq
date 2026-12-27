@@ -8,8 +8,8 @@ from blazeseq import (
     Region,
     SamBatch,
     MemoryReader,
-    DecodedBatch,
-    AlignmentBatch,
+    DecodedAlignmentBatch,
+    BamBatch,
 )
 from std.testing import TestSuite, assert_equal, assert_true, assert_raises
 
@@ -48,11 +48,11 @@ def test_lines() raises:
 
 
 def test_decoded() raises:
-    var src = SamReader(MemoryReader(String(A + "\n" + B + "\n" + A))).batches[
-        decoded=True
-    ]()
+    var src = SamReader(
+        MemoryReader(String(A + "\n" + B + "\n" + A))
+    ).decoded_batches()
     var pending = src.next_batch()
-    var batch: DecodedBatch = pending.take()
+    var batch: DecodedAlignmentBatch = pending.take()
     assert_equal(len(batch), 3)
     assert_equal(String(batch[0].sequence()), "ACG")
     assert_equal(Int(batch[0].quality()[2]), 40)
@@ -77,7 +77,7 @@ def test_error_order() raises:
     assert_equal(len(b.value()), 2)
     with assert_raises():
         b.value()[1].validate()
-    var checked = SamReader(MemoryReader(broken^)).batches[decoded=True]()
+    var checked = SamReader(MemoryReader(broken^)).decoded_batches()
     assert_equal(len(checked.next_batch().value()), 1)
     with assert_raises():
         _ = checked.next_batch()
@@ -100,7 +100,7 @@ def test_indexed_sam() raises:
     assert_equal(String(first.value()[0].qname()), "one")
     assert_equal(String(first.value()[1].qname()), "two")
     assert_equal(String(second.value()[0].qname()), "other")
-    var decoded = r.query_many(idx, regions).batches[decoded=True]()
+    var decoded = r.query_many(idx, regions).decoded_batches()
     var b = decoded.next_batch()
     assert_equal(len(b.value()), 3)
     assert_equal(String(b.value()[2].reference_name()), "chr2")
@@ -121,11 +121,11 @@ def test_indexed_bam() raises:
     var first = hits.next_batch()
     var second = hits.next_batch()
     assert_true(not hits.next_batch())
-    var b: AlignmentBatch = first.take()
+    var b: BamBatch = first.take()
     assert_equal(len(b), 2)
     assert_equal(String(b[1].qname()), "two")
     assert_equal(String(second.value()[0].qname()), "other")
-    var decoded = r.query_many(idx, regions).batches[decoded=True]()
+    var decoded = r.query_many(idx, regions).decoded_batches()
     var result = decoded.next_batch()
     assert_equal(len(result.value()), 3)
     assert_equal(String(result.value()[2].reference_name()), "chr2")
@@ -151,6 +151,53 @@ def test_query_window_reuse() raises:
     assert_true(not stream.next_batch())
     var empty = r.query(idx, Region("chr1", 0, 0)).batches()
     assert_true(not empty.next_batch())
+
+
+def test_refill_and_decode() raises:
+    var stream = SamReader(MemoryReader(String(A + "\n" + B))).batches(
+        max_records=1
+    )
+    var batch = SamBatch()
+    assert_true(stream.read_into(batch))
+    var ptr = Int(batch._data.unsafe_ptr())
+    var decoded = batch.decode()
+    var saved = decoded[0].to_record()
+    assert_true(stream.read_into(batch))
+    assert_equal(Int(batch._data.unsafe_ptr()), ptr)
+    assert_true(not stream.read_into(batch))
+    assert_equal(String(batch[0].qname()), "B")
+    batch.decode_into(decoded)
+    batch.clear()
+    assert_equal(len(batch), 0)
+    assert_equal(String(decoded[0].qname()), "B")
+    assert_equal(saved.tag("NM").value().as_int(), 2)
+    var errors = SamReader(MemoryReader(String(A + "\nbad"))).batches()
+    assert_true(errors.read_into(batch))
+    with assert_raises():
+        _ = errors.read_into(batch)
+    assert_equal(String(batch[0].qname()), "A")
+    assert_true(not errors.read_into(batch))
+    var invalid = SamReader(
+        MemoryReader(String(B + "\n" + A + "\tXX:i:x"))
+    ).batches()
+    assert_true(invalid.read_into(batch))
+    with assert_raises():
+        batch.decode_into(decoded)
+    assert_equal(len(decoded), 1)
+    assert_equal(String(decoded[0].qname()), "B")
+
+
+def test_headerless_decoded_names() raises:
+    var text = String("pair\t1\tleft\t1\t60\t1M\tright\t2\t0\tA\t!")
+    var batches = SamReader(MemoryReader(text^)).decoded_batches()
+    var batch = batches.next_batch()
+    var saved = batch.value()[0].to_record()
+    var copy = DecodedAlignmentBatch()
+    copy.append(saved)
+    copy.append(batch.value()[0])
+    for row in copy:
+        assert_equal(String(row.reference_name()), "left")
+        assert_equal(String(row.mate_reference_name()), "right")
 
 
 def main() raises:

@@ -104,14 +104,19 @@ struct _Query[
         self._started = False
         self._failed = False
 
-    def batches[
-        decoded: Bool = False
-    ](var self, *, max_records: Int = 4096) raises -> _RowBatches[
-        Self, decoded
-    ]:
-        """Consume the remaining query hits in plan order."""
+    def batches(
+        var self, *, max_records: Int = 4096
+    ) raises -> _RowBatches[Self, False]:
+        """Consume the remaining rows in order as native batches."""
         var h = self._src[].header().copy()
-        return _RowBatches[Self, decoded](self^, h^, max_records)
+        return _RowBatches[Self, False](self^, h^, max_records)
+
+    def decoded_batches(
+        var self, *, max_records: Int = 4096
+    ) raises -> _RowBatches[Self, True]:
+        """Consume the remaining rows in order as decoded batches."""
+        var h = self._src[].header().copy()
+        return _RowBatches[Self, True](self^, h^, max_records)
 
     # Operators
     def __iter__(var self) -> Self:

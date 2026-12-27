@@ -655,10 +655,16 @@ Use `enumerate(reader.views(), start=1)` for numbered borrowed rows. Use `enumer
 
 ## Read alignment batches
 
-Use `batches()` for retainable native rows or `batches[decoded=True]()` for
-a fully checked `DecodedBatch`. Encoded SAM yields `SamBatch` and encoded
-BAM yields `AlignmentBatch`. Each batch owns its records. Indexing and
-iteration borrow rows from the batch. Keep the batch alive while using them.
+Use `batches()` for retainable native rows or `decoded_batches()` for
+a fully checked `DecodedAlignmentBatch`. Both methods also work on indexed
+queries. Indexing and iteration borrow rows. Call `batch[i].to_record()` to
+keep one independent row after the batch is released or refilled.
+
+| Batch | Borrowed row | Independent row | Storage |
+|---|---|---|---|
+| `SamBatch` | `SamView` | `SamRecord` | Text, offsets and parsed field ranges |
+| `BamBatch` | `BamView` | `BamRecord` | Retained range of a decompressed BAM window |
+| `DecodedAlignmentBatch` | `DecodedAlignmentView` | `DecodedAlignment` | Groups of pooled names, bases, scores, CIGARs and tags |
 
 ```mojo
 from blazeseq import SamReader, SamWriter
@@ -681,8 +687,47 @@ before a later parse error is reported on the next call.
 `batch.encoded_size()` bytes and `len(batch) + 1` Int64 offsets. Each
 half-open interval includes exactly one trailing LF, including for CRLF
 input and a final line without a newline. Headers stay separate. Raw SAM
-batch output validates the fields in order. To convert formats or write
-decoded batches, iterate the rows and call `writer.write(row)`.
+batch output validates the fields in order. Use `writer.write(batch)` with
+any of the three host batches to serialize logical records in order, including
+SAM to BAM and BAM to SAM conversion. A failure leaves earlier writes intact.
+
+### Reuse SAM and decoded storage
+
+```mojo
+from blazeseq import SamReader, SamBatch, DecodedAlignmentBatch
+
+def read_sam(src: String) raises:
+    var stream = SamReader(src).batches()
+    var batch = SamBatch()
+    var decoded = DecodedAlignmentBatch()
+    while stream.read_into(batch):
+        batch.decode_into(decoded)
+        for row in decoded:
+            print(row.qname())
+```
+
+`read_into(batch)` on a native SAM traversal replaces the contents using the
+existing allocations. EOF returns false. EOF and an error before the first
+row preserve the destination. After a successful partial batch, the next
+read reports any pending error. Use `batch.clear()` to discard SAM rows.
+
+Both native batch types offer `decode()` for a new independent batch and
+`decode_into(dst)` for reuse. If validation fails, `dst` contains the valid
+prefix. If all rows need decoding, prefer `decoded_batches()` directly so
+the BAM reader can schedule decoding on its workers.
+
+`DecodedAlignmentBatch.append(row)` copies a decoded view or an edited
+`DecodedAlignment` after validating the edit. `clear()` retains the first
+field pool for reuse and releases additional groups.
+
+### Keep a BAM range
+
+`batch.slice(start, count)` retains a zero-based range without copying
+record bytes. For example, `batch.slice(0, min(10, len(batch)))` keeps up
+to ten rows. A slice can outlive the reader and its parent batch. Even one
+row keeps the entire backing window alive. The cache holds only idle windows.
+Reading continues by allocating new storage when all windows are retained.
+Limit outstanding batches or use `to_record()` for sparse long-lived results.
 
 ## Reuse a record
 
@@ -870,7 +915,7 @@ def count_hits(path: String) raises -> Int:
     var reader = BamReader(path)
     var idx = Index.discover(path)
     var hits = reader.query(idx, Region("chr1", 0, 1000))
-    var batches = hits^.batches[decoded=True](max_records=256)
+    var batches = hits^.decoded_batches(max_records=256)
     var count = 0
     while case .some(var batch) = batches.next_batch():
         count += len(batch)
@@ -919,12 +964,12 @@ BGZF writing requires libdeflate. The default level is 6, with levels 0 through 
 
 ### Move encoded BAM batches
 
-Use `writer.write_raw(batch)` to pass an `AlignmentBatch` straight through. To supply your own memory, allocate `batch.encoded_size()` bytes and `len(batch) + 1` Int64 offsets, then call `batch.copy_encoded_into(Span(data), Span(offsets))`. The first offset is zero. Each interval contains one complete BAM record including its length word. Pass only the used spans to `BamBatchView`.
+Use `writer.write_raw(batch)` to pass a `BamBatch` straight through. To supply your own memory, allocate `batch.encoded_size()` bytes and `len(batch) + 1` Int64 offsets, then call `batch.copy_encoded_into(Span(data), Span(offsets))`. The first offset is zero. Each interval contains one complete BAM record including its length word. Pass only the used spans to `BamBatchView`.
 
 For a GPU application the same buffers can live in pinned memory. This example shows a synchronized round trip. It retains the header on the host.
 
 ```mojo
-from blazeseq import BamReader, BamWriter, StagedBamBatch
+from blazeseq import BamReader, BamWriter
 from max.gpu.host import DeviceContext
 
 def copy_bam(src: String, dst: String) raises:
@@ -932,14 +977,13 @@ def copy_bam(src: String, dst: String) raises:
     with DeviceContext() as ctx:
         with BamWriter(dst, stream.header()) as writer:
             while case .some(var batch) = stream.next_batch():
-                var staged = StagedBamBatch(batch, ctx)
-                var device = staged.to_device(ctx)
+                var device = batch.to_device(ctx)
                 # Application kernels can use device.data and device.offsets.
                 var result = device.copy_to_host(ctx)
                 writer.write_raw(result.view())
 ```
 
-Staging preserves deferred validation. A host view checks framing and borrows its buffers. Keep the storage unchanged until the view expires. Call `view.row(i, header)` for a borrowed record or `view.encoded_record(i)` for its framed bytes. The writer validates each row in the supplied order. Previously accepted rows remain written if a later record fails.
+Use `StagedBamBatch(batch, ctx)` to manage pinned storage explicitly. Staging preserves deferred validation. A host view checks framing and borrows its buffers. Keep the storage unchanged until the view expires. Call `view.row(i, header)` for a borrowed record or `view.encoded_record(i)` for its framed bytes. The writer validates each row in the supplied order. Previously accepted rows remain written if a later record fails.
 
 ### Stream BAM to the GPU
 

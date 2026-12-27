@@ -123,7 +123,7 @@ def test_input_matrix() raises:
             bw.write_raw(bo)
             with assert_raises(contains="raw BAM"):
                 sw.write_raw(v)
-            for batch in BamReader(ROOT + "reads.bam").batches[decoded=True]():
+            for batch in BamReader(ROOT + "reads.bam").decoded_batches():
                 sw.write(batch[0])
                 bw.write(batch[0])
                 break
@@ -260,6 +260,27 @@ def test_bad_bam_tag() raises:
     var reopened = BamReader(MemoryReader(data^))
     assert_true(Bool(reopened.next_view()))
     assert_true(not reopened.next_view())
+
+
+def test_logical_batch_output() raises:
+    var text = String(HD) + "a\t0\tr\t1\t60\t2M\t*\t0\t0\tAC\t!I\tNM:i:1\n"
+    var stream = SamReader(MemoryReader(text.copy())).batches()
+    var first = stream.next_batch()
+    var data = List[Byte]()
+    with BamWriter(data, stream.header()) as writer:
+        writer.write(first.value())
+    var binary = BamReader(MemoryReader(data^)).batches()
+    var src = binary.next_batch()
+    var result = List[Byte]()
+    with SamWriter(result, binary.header()) as writer:
+        writer.write(src.value())
+        writer.write(src.value().decode())
+    var check = SamReader(MemoryReader(result^))
+    for _ in range(2):
+        var next = check.next_record()
+        assert_equal(String(next.value().qname()), "a")
+        assert_equal(next.value().tag("NM").value().as_int(), 1)
+    assert_true(not check.next_record())
 
 
 def main() raises:
