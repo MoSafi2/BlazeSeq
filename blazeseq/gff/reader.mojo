@@ -1,3 +1,4 @@
+from std.collections import Set
 from blazeseq.errors import ParseContext, ParseError, _report_diagnostic
 from blazeseq.io.fields import field_error, unsigned
 from blazeseq.io.delimited import DelimitedReader, LineAction, LinePolicy
@@ -14,10 +15,12 @@ from blazeseq.features.attributes import decode
 struct Gff3LinePolicy[strict: Bool](LinePolicy, Movable):
     var regions: List[Region]
     var seen_version: Bool
+    var region_ids: Set[String]
 
     def __init__(out self):
         self.regions = List[Region]()
         self.seen_version = False
+        self.region_ids = Set[String]()
 
     def classify(
         mut self, line: Span[Byte, _], ctx: ParseContext
@@ -62,9 +65,15 @@ struct Gff3LinePolicy[strict: Bool](LinePolicy, Movable):
             var hi = unsigned(parts[3].as_bytes(), ctx)
             if lo == 0 or lo > hi:
                 raise Error("Invalid GFF3 sequence-region bounds")
+            var seqid = decode[False](parts[1].as_bytes(), ctx)
+            comptime if Self.strict:
+                var key = seqid.to_string()
+                if key in self.region_ids:
+                    raise Error("Duplicate GFF3 sequence-region")
+                self.region_ids.add(key^)
             self.regions.append(
                 Region(
-                    decode[False](parts[1].as_bytes(), ctx),
+                    seqid^,
                     Interval(lo - 1, _validated_end=hi),
                 )
             )

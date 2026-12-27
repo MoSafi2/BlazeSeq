@@ -52,5 +52,15 @@ def test_validation_vector_boundaries() raises:
             data[i] = 65
 
 
+def test_validation_alphabet() raises:
+    for n in [1, 32, 33]:
+        var data = List[Byte](fill=Byte(65), length=n)
+        for i in range(256):
+            data[n - 1] = Byte(i)
+            var canonical = i == 65 or i == 67 or i == 71 or i == 84
+            assert_equal(_valid_dna[Encoding.dna2](data), canonical)
+            assert_equal(_valid_dna[Encoding.dna2n](data), canonical or i == 78)
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

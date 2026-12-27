@@ -67,7 +67,7 @@ struct GtfReader[R: Reader = GzipReader[FileReader], strict: Bool = False](
                 self._rows.failed = True
                 raise field_error(row.ctx, "Expected exactly nine fields")
             return GtfView[type_of(self._rows.lines.buffer.view()).origin](
-                row.copy(), Self.strict or self._mandatory
+                row.copy(), Self.strict or self._mandatory, Self.strict
             )
         return None
 
