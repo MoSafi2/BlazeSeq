@@ -177,15 +177,18 @@ struct AlignmentFieldError(Writable):
                 )
             case .invalid_score:
                 writer.write(
-                    t"Invalid BAM quality score {self.observed} at index {self.index}"
+                    t"Invalid BAM quality score {self.observed} at index"
+                    t" {self.index}"
                 )
             case .invalid_opcode:
                 writer.write(
-                    t"Invalid BAM CIGAR opcode {self.observed} at index {self.index}"
+                    t"Invalid BAM CIGAR opcode {self.observed} at index"
+                    t" {self.index}"
                 )
             case .query_length:
                 writer.write(
-                    t"CIGAR and SEQ lengths differ ({self.observed} vs {self.expected})"
+                    t"CIGAR and SEQ lengths differ ({self.observed} vs"
+                    t" {self.expected})"
                 )
 
 
@@ -282,18 +285,22 @@ struct AlignmentQuality[o: ImmOrigin, phred33: Bool](
 
     def decode_into(self, mut dst: List[Byte]):
         """Copy numeric scores or remove the SAM offset in full vectors."""
+        dst.clear()
+        self._append_into(dst)
+
+    def _append_into(self, mut dst: List[Byte]):
         comptime if not Self.phred33:
-            dst.clear()
             dst.extend(self._bytes)
             return
-        dst.resize(len(self), 0)
+        var start = len(dst)
+        dst.resize(start + len(self), 0)
         var i = 0
         while i + simd_width <= len(self):
             var v = self._bytes.unsafe_ptr().unsafe_load[width=simd_width](i)
-            dst.unsafe_ptr().unsafe_store(i, v - Self._offset)
+            dst.unsafe_ptr().unsafe_store(start + i, v - Self._offset)
             i += simd_width
         while i < len(self):
-            dst[i] = self._byte_at(i)
+            dst[start + i] = self._byte_at(i)
             i += 1
 
     def write_repr_to(self, mut writer: Some[Writer]):

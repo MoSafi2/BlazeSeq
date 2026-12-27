@@ -3,7 +3,7 @@
 from blazeseq.errors import ParseError, _report_diagnostic
 from blazeseq.io import VirtualOffset
 
-from .decoded import DecodedAlignment
+from .decoded import DecodedAlignment, _DecodedPool
 from .header import AlignmentHeader
 from .pileup import Pileup
 from .record import Alignment, _Core, _Layout
@@ -127,6 +127,16 @@ trait _AlignmentReader(Deinitable, Movable):
 
 trait _ReaderRow(Alignment, Deinitable, ImplicitlyCopyable):
     comptime Record: _EncodedRecord
+
+    comptime _Native: Movable
+
+    def _append_encoded(self, mut batch: Self._Native) raises ParseError -> Int:
+        ...
+
+    def _append_decoded(
+        self, mut pool: _DecodedPool, layout: _Layout
+    ) raises ParseError -> Int:
+        ...
 
     def to_record(self) -> Self.Record:
         ...

@@ -1,5 +1,7 @@
 # SAM and BAM GPU experiments
 
+[GPU portability and SAM staging](portability.md) covers AMD cross-builds, the Intel toolchain gap and SAM text versus sequence-only transfers.
+
 [Automatic asynchronous BAM transfers](async.md) measures the default reader and writer against a per-batch wait.
 
 [Double-buffered BAM output](staging.md) compares overlapped downloads and CPU writing with synchronous GPU output.

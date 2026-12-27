@@ -565,9 +565,9 @@ struct _DecodedPool(Movable, Sized):
     def __len__(self) -> Int:
         return len(self.index) - 1
 
-    def fits(
-        self, layout: _Layout, names: Span[Byte, _], data: Span[Byte, _]
-    ) -> Bool:
+    def fits[
+        e: Int = BAM
+    ](self, layout: _Layout, names: Span[Byte, _], data: Span[Byte, _]) -> Bool:
         # A reference name can repeat many times in a small BAM window.
         # Bound cumulative offsets even when the caller lifts the row cap.
         var n = (
@@ -580,7 +580,7 @@ struct _DecodedPool(Movable, Sized):
         return (
             max(
                 n,
-                len(self.fields.bases) + layout.sequence_length[BAM](),
+                len(self.fields.bases) + layout.sequence_length[e](),
                 len(self.fields.scores) + len(layout.scores.get(data)),
                 len(self.fields.ops) + layout.stats.count,
                 len(self.fields.tags.entries)
@@ -589,8 +589,10 @@ struct _DecodedPool(Movable, Sized):
             <= 0xFFFFFFFF
         )
 
-    def append(mut self, data: Span[Byte, _], names: Span[Byte, _], l: _Layout):
-        var name, reference, mate = self.fields.append[BAM](data, names, l)
+    def append[
+        e: Int = BAM
+    ](mut self, data: Span[Byte, _], names: Span[Byte, _], l: _Layout):
+        var name, reference, mate = self.fields.append[e](data, names, l)
         self.index.append(
             _RowEnds(
                 l.core,
@@ -651,11 +653,9 @@ struct _DecodedFields(Movable):
         var mate = reference if layout._same_reference() else _save(
             self.names, layout.mate.text(references)
         )
-        # SAM is only materialized into a single owner. BAM can also append
-        # directly to a batch without clearing any preceding row.
         comptime if e == SAM:
-            layout.sequence_view[e](data).decode_into(self.bases)
-            layout.quality_view[e](data).decode_into(self.scores)
+            self.bases.extend(layout.bases.get(data))
+            layout.quality_view[e](data)._append_into(self.scores)
         else:
             layout.sequence_view[e](data)._write_packed(
                 self.bases, len(self.bases)

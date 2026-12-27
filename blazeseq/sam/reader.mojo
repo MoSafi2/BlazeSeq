@@ -24,6 +24,7 @@ from blazeseq.io import (
 )
 from blazeseq.io.bgzf import _BgzfSource, _indexed, _positioned
 
+from blazeseq.alignment.batches import _RowBatches
 from .record import SamRecord, SamView
 from .scan import add_header_line, scan
 
@@ -72,7 +73,8 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         max_header_bytes: Int = MAX_CAPACITY,
         require_dictionary: Bool = False,
     ) raises:
-        """Read plain SAM from a byte source. Require named references to resolve with require_dictionary=True."""
+        """Read plain SAM from a byte source. Require named references to resolve with require_dictionary=True.
+        """
         if capacity <= 0 or max_capacity < capacity or max_header_bytes < 0:
             raise Error("Invalid SAM capacity")
         self._lines = LineIterator(reader^, capacity, True, max_capacity)
@@ -118,7 +120,8 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         max_header_bytes: Int = MAX_CAPACITY,
         require_dictionary: Bool = False,
     ) raises:
-        """Open plain or gzip SAM by path. Named references must match a supplied dictionary."""
+        """Open plain or gzip SAM by path. Named references must match a supplied dictionary.
+        """
         self = type_of(self)(
             GzipReader[FileReader](path, threads=threads),
             capacity=capacity,
@@ -219,3 +222,24 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
     def has_more(self) -> Bool:
         """Check for possible input. Use next_view() to confirm clean EOF."""
         return not self._failed and self._lines.has_more()
+
+    def batches[
+        decoded: Bool = False
+    ](var self, *, max_records: Int = 4096) raises -> _RowBatches[
+        Self, decoded
+    ]:
+        """Consume this SAM reader into retainable encoded or decoded batches.
+        """
+        var h = self.header().copy()
+        return _RowBatches[Self, decoded](self^, h^, max_records)
+
+    def backend(self) -> BgzfBackend where conforms_to(Self.R, _BgzfSource):
+        return self._lines.buffer.source.backend()
+
+    def workers(self) -> Int where conforms_to(Self.R, _BgzfSource):
+        return self._lines.buffer.source.workers()
+
+    def missing_eof_marker(self) -> Bool where conforms_to(Self.R, _BgzfSource):
+        return (
+            not self._failed and self._lines.buffer.source.missing_eof_marker()
+        )

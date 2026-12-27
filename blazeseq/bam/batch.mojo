@@ -112,6 +112,28 @@ struct AlignmentBatch(Movable, Sized):
             var end = Int(storage.rows[self._end - 1].end)
             data[copied:size].copy_from(Span(storage.data)[begin:end])
 
+    def _append[
+        o: ImmOrigin, h: ImmOrigin
+    ](mut self, row: BamView[o, h]) raises ParseError:
+        # Indexed hits can be discontiguous. Materialize a packed window.
+        ref storage = self._window[].storage
+        var data = row._data
+        var start = len(storage.data)
+        if start + 4 + len(data) > 2147483647:
+            raise ParseError("BAM batch exceeds offset range")
+        for shift in range(0, 32, 8):
+            storage.data.append(Byte(len(data) >> shift))
+        storage.data.extend(data)
+        storage.rows.append(
+            _Body(
+                Int64(start),
+                Int32(start + 4),
+                Int32(len(storage.data)),
+                row._layout,
+            )
+        )
+        self._end += 1
+
     def _at(self, i: Int) -> type_of(self._window[].row(0)):
         return self._window[].row(self._start + i)
 

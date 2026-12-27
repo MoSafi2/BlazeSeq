@@ -1,6 +1,7 @@
 """Borrowed and owned SAM records."""
 
-from blazeseq.alignment.decoded import DecodedAlignment
+from blazeseq.errors import ParseError
+from blazeseq.alignment.decoded import DecodedAlignment, _DecodedPool
 from blazeseq.alignment.fields import (
     AlignmentCigar,
     AlignmentQuality,
@@ -11,6 +12,7 @@ from blazeseq.alignment.fields import (
 from blazeseq.alignment.reader import _EncodedRecord, _ReaderRow
 from blazeseq.alignment.record import _ParsedScalars, _Core, _Layout
 from blazeseq.alignment.tags import AlignmentTags
+from .batch import SamBatch
 from blazeseq.io import ByteRange
 
 
@@ -93,6 +95,21 @@ struct SamView[o: ImmOrigin](_ParsedScalars, _ReaderRow):
 
     def _store(self, mut record: Self.Record):
         record.replace(self)
+
+    comptime _Native = SamBatch
+
+    def _append_encoded(self, mut batch: Self._Native) raises ParseError -> Int:
+        batch._append(self)
+        return len(self._data)
+
+    def _append_decoded(
+        self, mut pool: _DecodedPool, layout: _Layout
+    ) raises ParseError -> Int:
+        if not pool.fits[SAM](layout, self._data, self._data):
+            raise ParseError("Decoded row exceeds field pool capacity")
+        pool.append[SAM](self._data, self._data, layout)
+        pool.end += 1
+        return len(self._data)
 
     def _decode_into(self, mut record: DecodedAlignment, layout: _Layout):
         record._replace[SAM](self._data, self._data, layout)

@@ -14,6 +14,7 @@ from blazeseq.io.writers import (
     _Memory,
     _BorrowedFile,
 )
+from blazeseq.sam.batch import SamBatch
 from blazeseq.sam.record import SamView, SamRecord
 from blazeseq.bam.record import BamView, BamRecord
 from blazeseq.bam.batch import AlignmentBatch
@@ -313,6 +314,9 @@ struct AlignmentWriterHandle[S: WriterBackend](Movable):
         else:
             self._text.data.clear()
             sam(self._text, row, self._header[], id, mate)
+            ref index = self._out._state[].backend.value().index
+            if index:
+                index.value().record(row, id, len(self._text.data))
             self._out.write_bytes(self._text.data)
 
     def device_batches(
@@ -343,6 +347,14 @@ struct AlignmentWriterHandle[S: WriterBackend](Movable):
             raise err^
         self._out._state[].backend.value().pending = slot^
 
+    def write_raw(mut self, batch: SamBatch) raises:
+        """Check each SAM row and write its original fields with one LF."""
+        self._drain()
+        if self._bam:
+            raise Error("Cannot write raw SAM to BAM")
+        for row in batch:
+            self.write_raw(row)
+
     def write_raw(mut self, batch: AlignmentBatch) raises:
         """Write native BAM rows in input order with the usual row checks."""
         for row in batch:
@@ -372,7 +384,10 @@ struct AlignmentWriterHandle[S: WriterBackend](Movable):
         self._drain()
         if self._bam or not len(row._data):
             raise Error("Expected an encoded SAM row for SAM output")
-        _ = check(row, self._header[])
+        var id, _ = check(row, self._header[])
+        ref index = self._out._state[].backend.value().index
+        if index:
+            index.value().record(row, id, len(row._data) + 1)
         self._out.write_bytes(row._data)
         self._out.write_bytes(StringSpan("\n").as_bytes())
 
@@ -479,8 +494,8 @@ def _path(
         raise Error("Invalid alignment compression options")
     var sidecar = Optional[_Sidecar](None)
     if index:
-        if not binary:
-            raise Error("Integrated indexing requires BAM output")
+        if not bgzf:
+            raise Error("Integrated indexing requires BGZF output")
         sidecar = _Sidecar(header, path, fmt)
     return AlignmentWriter(
         FileWriter(path), header, binary, bgzf, workers, level, sidecar^
@@ -501,7 +516,13 @@ def BamWriter(
 
 
 def SamWriter(
-    path: String, header: AlignmentHeader, *, workers: Int = 1, level: Int = 6
+    path: String,
+    header: AlignmentHeader,
+    *,
+    workers: Int = 1,
+    level: Int = 6,
+    index: Bool = False,
+    index_format: IndexFormat = .auto,
 ) raises -> AlignmentWriter[FileWriter]:
     """Open SAM with BGZF compression for .gz and .bgz filenames."""
     return _path(
@@ -511,8 +532,8 @@ def SamWriter(
         path.endswith(".gz") or path.endswith(".bgz"),
         workers,
         level,
-        False,
-        .auto,
+        index,
+        index_format,
     )
 
 
@@ -560,9 +581,22 @@ def BamWriter(
 
 
 def SamWriter(
-    path: Path, header: AlignmentHeader, *, workers: Int = 1, level: Int = 6
+    path: Path,
+    header: AlignmentHeader,
+    *,
+    workers: Int = 1,
+    level: Int = 6,
+    index: Bool = False,
+    index_format: IndexFormat = .auto,
 ) raises -> AlignmentWriter[FileWriter]:
-    return SamWriter(String(path), header, workers=workers, level=level)
+    return SamWriter(
+        String(path),
+        header,
+        workers=workers,
+        level=level,
+        index=index,
+        index_format=index_format,
+    )
 
 
 def SamWriter(

@@ -1,6 +1,7 @@
 """Borrowed and owned BAM records."""
 
-from blazeseq.alignment.decoded import DecodedAlignment
+from blazeseq.errors import ParseError
+from blazeseq.alignment.decoded import DecodedAlignment, _DecodedPool
 from blazeseq.alignment.fields import (
     AlignmentSequence,
     BAM,
@@ -16,6 +17,7 @@ from blazeseq.alignment.record import (
 from blazeseq.alignment.tags import AlignmentTags
 from blazeseq.bam.decode import _BamBounds, _check_id, _check_position
 from blazeseq.bam.fields import _BamCigar, _BamQuality
+from .batch import AlignmentBatch
 from blazeseq.io import ByteRange
 
 
@@ -180,6 +182,21 @@ struct BamView[
 
     def _store(self, mut record: Self.Record):
         record.replace(self)
+
+    comptime _Native = AlignmentBatch
+
+    def _append_encoded(self, mut batch: Self._Native) raises ParseError -> Int:
+        batch._append(self)
+        return len(self._data)
+
+    def _append_decoded(
+        self, mut pool: _DecodedPool, layout: _Layout
+    ) raises ParseError -> Int:
+        if not pool.fits[BAM](layout, self._references, self._data):
+            raise ParseError("Decoded row exceeds field pool capacity")
+        pool.append[BAM](self._data, self._references, layout)
+        pool.end += 1
+        return len(self._data)
 
     def _decode_into(self, mut record: DecodedAlignment, layout: _Layout):
         record._replace[BAM](self._data, self._references, layout)

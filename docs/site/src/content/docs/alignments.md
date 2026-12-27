@@ -640,7 +640,7 @@ Full validation checks auxiliary field boundaries and rejects duplicate tags. SA
 
 Drive `next_view()` or `next_record()` to clean EOF to check framing. Call `validate()` on every row to include fields you skip. `has_more()` is a hint and can return false after failure. Ordinary loops report errors to standard error and stop.
 
-After a clean BAM scan, `reader.missing_eof_marker()` reports whether the final empty BGZF member was absent. A missing marker can indicate a file cut between complete blocks. A truncated block or record raises an error during the scan.
+After a clean scan with `BamReader` or `SamReader.open_bgzf`, `reader.missing_eof_marker()` reports whether the final empty BGZF member was absent. A missing marker can indicate a file cut between complete blocks. A truncated block or record raises an error during the scan.
 
 ## Choose a record lifetime
 
@@ -652,6 +652,37 @@ After a clean BAM scan, `reader.missing_eof_marker()` reports whether the final 
 | Reuse either owner | `reader.read_into(record)` | Use a `while` loop |
 
 Use `enumerate(reader.views(), start=1)` for numbered borrowed rows. Use `enumerate(reader.records())` for numbered owned records. Both loops stop after reporting a parse error.
+
+## Read alignment batches
+
+Use `batches()` for retainable native rows or `batches[decoded=True]()` for
+a fully checked `DecodedBatch`. Encoded SAM yields `SamBatch` and encoded
+BAM yields `AlignmentBatch`. Each batch owns its records. Indexing and
+iteration borrow rows from the batch. Keep the batch alive while using them.
+
+```mojo
+from blazeseq import SamReader, SamWriter
+
+def rewrite_sam(src: String, dst: String) raises:
+    var stream = SamReader(src).batches(max_records=4096)
+    with SamWriter(dst, stream.header()) as writer:
+        while case .some(var batch) = stream.next_batch():
+            writer.write_raw(batch)
+```
+
+A named reader moves into the stream with `reader^.batches()`. The positive
+`max_records` limit defaults to 4,096. A batch can be shorter. Sequential
+SAM and indexed cursors also stop after about 8 MiB of source record
+data, keeping the final row intact. Decoded fields can occupy more memory.
+Use `next_batch()` for checked traversal. A valid prefix can be delivered
+before a later parse error is reported on the next call.
+
+`SamBatch.copy_encoded_into(data, offsets)` takes writable spans sized for
+`batch.encoded_size()` bytes and `len(batch) + 1` Int64 offsets. Each
+half-open interval includes exactly one trailing LF, including for CRLF
+input and a final line without a newline. Headers stay separate. Raw SAM
+batch output validates the fields in order. To convert formats or write
+decoded batches, iterate the rows and call `writer.write(row)`.
 
 ## Reuse a record
 
@@ -823,6 +854,33 @@ Use `reader.query_unmapped(index)` for the unplaced tail (samtools region `*`). 
 For reusable unmapped queries, pass `index.plan_unmapped()` or
 `index.plan_unmapped(include_placed=True)` to `execute()` via a named plan.
 Use `index.write(path)` to save a standalone BAI or CSI sidecar.
+
+### Batch indexed results
+
+Move a query into `batches()` after planning. This works for a single
+region, a union of intervals, an unmapped query or a reusable plan.
+The batch stream keeps the query's reader and plan borrows. Returned
+batches can outlive that stream. Query results keep file order and the
+same overlap and duplicate rules as record-by-record traversal.
+
+```mojo
+from blazeseq import BamReader, Index, Region
+
+def count_hits(path: String) raises -> Int:
+    var reader = BamReader(path)
+    var idx = Index.discover(path)
+    var hits = reader.query(idx, Region("chr1", 0, 1000))
+    var batches = hits^.batches[decoded=True](max_records=256)
+    var count = 0
+    while case .some(var batch) = batches.next_batch():
+        count += len(batch)
+    return count
+```
+
+For indexed SAM, open the reader with `SamReader.open_bgzf(path)`.
+Use `backend()` and `workers()` on that reader to inspect the decoder.
+Indexed batching collects hits from the existing record cursor. It does
+not parallelize the query.
 
 ## Write alignments
 
@@ -1093,6 +1151,6 @@ def main() raises:
     index.write("sorted.bam.csi")
 ```
 
-Path-based BAM output supports `index=True`. The default is disabled. Choose `index_format=.auto`, `.bai` or `.csi`. Automatic selection uses CSI when a declared reference exceeds 2²⁹ bases. Forced BAI rejects such a header. Indexing requires `SO:coordinate`, ordered positions within each reference and all unplaced rows at the end. An out-of-order row is rejected before output. A standalone index uses its resolved format regardless of the path you supply to `Index.write`.
+Path-based BAM and BGZF SAM output support `index=True`. For example, use `SamWriter("sorted.sam.bgz", header, index=True, index_format=.csi)`. Both `.sam.gz` and `.sam.bgz` select BGZF through `open_writer`. Plain SAM rejects indexing before opening the destination. The default is disabled. Choose `index_format=.auto`, `.bai` or `.csi`. Automatic selection uses CSI when a declared reference exceeds 2²⁹ bases. Forced BAI rejects such a header. Indexing requires `SO:coordinate`, ordered positions within each reference and all unplaced rows at the end. An out-of-order row is rejected before output. A standalone index uses its resolved format regardless of the path you supply to `Index.write`.
 
 **Manage old indexes when replacing files.** Only the requested sidecar is written. An older adjacent CSI takes precedence over a new BAI in `Index.discover()`. If finalization fails, verify both files before using them.
