@@ -3,6 +3,8 @@ title: Read and write SAM and BAM
 description: Stream alignments with checked reads and choose how long to keep a record.
 ---
 
+See the [SAM and BAM support matrix](../alignment-support/) for feature coverage and gaps.
+
 Use `SamReader` for text or gzip-compressed SAM and `BamReader` for BGZF-compressed BAM. Both expose the header before the first alignment. BAM readers deliver verified BGZF members in file order.
 
 ```mojo
@@ -820,8 +822,7 @@ Use `reader.query_unmapped(index)` for the unplaced tail (samtools region `*`). 
 
 For reusable unmapped queries, pass `index.plan_unmapped()` or
 `index.plan_unmapped(include_placed=True)` to `execute()` via a named plan.
-BlazeSeq builds indexes in memory. To write a sidecar, use an external tool
-such as `samtools index -c sample.bam`.
+Use `index.write(path)` to save a standalone BAI or CSI sidecar.
 
 ## Write alignments
 
