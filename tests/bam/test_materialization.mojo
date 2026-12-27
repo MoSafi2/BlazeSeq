@@ -100,7 +100,7 @@ def test_retained_reference_slices() raises:
     assert_equal(String(retained.reference_name()), "r")
     assert_equal(String(retained.mate_reference_name()), "r")
     decoded.replace(retained)
-    assert_equal(len(decoded._names), 1)
+    assert_equal(len(decoded._fields.names), 1)
     assert_equal(String(decoded.mate_reference_name()), "r")
 
 
@@ -134,7 +134,7 @@ def test_unaligned_arrays_and_scalar_bits() raises:
         assert_equal(len(dst), 257)
     var neg_zero = decoded.tag("FD").value().as_float()
     assert_equal(bitcast[DType.uint64](neg_zero), UInt64(1) << 63)
-    assert_equal(len(decoded._tags.text), 0)
+    assert_equal(len(decoded._fields.tags.text), 0)
 
 
 def test_nonfinite_float_array_bits() raises:

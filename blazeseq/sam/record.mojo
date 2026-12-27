@@ -151,12 +151,22 @@ struct SamRecord(_EncodedRecord, _ParsedScalars):
     def __init__(out self):
         """Create an unmapped record with missing fields."""
         self._data = List[Byte]()
-        self._layout = _empty_sam()
+        var empty = ByteRange(0, 0)
+        self._layout = _Layout(
+            empty,
+            empty,
+            empty,
+            _CigarStats(0, 0, 0),
+            empty,
+            empty,
+            empty,
+            0,
+            _Core.missing(),
+        )
 
     def __init__[o: ImmOrigin](out self, row: SamView[o]):
-        self._data = List[Byte]()
-        self._layout = row._layout
-        self._data.extend(row._data)
+        self = Self()
+        self.replace(row)
 
     # Trait implementations
     def _core(self) -> _Core:
@@ -215,18 +225,3 @@ struct SamRecord(_EncodedRecord, _ParsedScalars):
     def raw_tags(self) -> Span[Byte, origin_of(self._data[0])]:
         """Native auxiliary bytes. This intentionally skips deferred checks."""
         return Span(self._data)[self._layout.tags_start :]
-
-
-def _empty_sam() -> _Layout:
-    var empty = ByteRange(0, 0)
-    return _Layout(
-        empty,
-        empty,
-        empty,
-        _CigarStats(0, 0, 0),
-        empty,
-        empty,
-        empty,
-        0,
-        _Core.missing(),
-    )

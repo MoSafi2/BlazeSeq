@@ -16,6 +16,17 @@ def test_resume() raises:
         assert_equal(second.record_end, 17)
 
 
+def test_large_batch_retention() raises:
+    var row = String("@a\nAC\n+\nII\n")
+    var reader = FastqReader(MemoryReader(row * 8193), batch_size=8192)
+    var first = reader.next_batch()
+    var last = reader.next_batch(Int.max)
+    assert_equal(len(first.value()), 8192)
+    assert_equal(len(last.value()), 1)
+    assert_equal(String(first.value().get_ref(8191).sequence()), String("AC"))
+    assert_equal(Bool(reader.next_batch()), False)
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()
 

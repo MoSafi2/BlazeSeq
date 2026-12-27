@@ -97,6 +97,34 @@ def test_pooled_offsets_and_extraction() raises:
         _ = saved[3]
 
 
+def test_decoded_row_boundaries() raises:
+    # A missing row between nonempty rows must borrow no bytes from either.
+    var data = _input(1)
+    data.extend(frame(body()))
+    var last = body()
+    last[12] = 1
+    last[16] = 1
+    put(last, 16)  # 1M
+    last.extend([32, 30, 78, 77, 67, 1])  # C, Phred 30, NM:i:1
+    data.extend(frame(last))
+    var stream = BamReader(decoded=MemoryReader(data^)).batches[decoded=True]()
+    var pending = stream.next_batch()
+    var batch = pending.take()
+    assert_equal(len(batch), 3)
+    var missing = batch[1]
+    assert_equal(String(missing.qname()), "")
+    assert_equal(len(missing.sequence()), 0)
+    assert_equal(len(missing.quality()), 0)
+    assert_equal(len(missing.cigar()), 0)
+    assert_equal(len(missing.tags()), 0)
+    assert_equal(String(batch[2].sequence()), "C")
+    assert_equal(String(batch[2].cigar()), "1M")
+    assert_equal(batch[2].tag("NM").value().as_int(), 1)
+    _check(batch[0], 0)
+    with assert_raises():
+        _ = batch[-1]
+
+
 def test_short_windows() raises:
     for size in [1, 3, 4, 43, 64, 127, 256, 4096]:
         var data = _input(10)

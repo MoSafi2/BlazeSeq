@@ -39,5 +39,18 @@ def test_words() raises:
     assert_equal(_valid_dna[2]("n".as_bytes()), False)
 
 
+def test_validation_vector_boundaries() raises:
+    for n in [0, 1, 31, 32, 33, 63, 64, 65, 151]:
+        var data = List[Byte](fill=Byte(65), length=n)
+        assert_equal(_valid_dna[Encoding.dna2](data), True)
+        for i in range(n):
+            data[i] = 78
+            assert_equal(_valid_dna[Encoding.dna2](data), False)
+            assert_equal(_valid_dna[Encoding.dna2n](data), True)
+            data[i] = 255
+            assert_equal(_valid_dna[Encoding.dna2n](data), False)
+            data[i] = 65
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

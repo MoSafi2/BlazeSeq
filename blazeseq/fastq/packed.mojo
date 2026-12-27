@@ -75,6 +75,20 @@ struct PackedDnaView[e: Int, o: ImmOrigin](Sized, TrivialRegisterPassable):
 
 
 def _valid_dna[e: Int](data: Span[Byte, _]) -> Bool:
+    comptime V = SIMD[.uint8, 32]
+    if len(data) >= 32:
+        # Overlap the last vector to cover the tail without reading past it.
+        var pos = 0
+        while True:
+            var x = data.unsafe_ptr().unsafe_load[width=32](pos)
+            var ok = x.eq(V(65)) | x.eq(V(67)) | x.eq(V(71)) | x.eq(V(84))
+            comptime if e == Encoding.dna2n:
+                ok |= x.eq(V(78))
+            if UInt32(pack_bits(ok)) != UInt32.max:
+                return False
+            if pos == len(data) - 32:
+                return True
+            pos = min(pos + 32, len(data) - 32)
     for c in data:
         if c != 65 and c != 67 and c != 71 and c != 84:
             if e != Encoding.dna2n or c != 78:

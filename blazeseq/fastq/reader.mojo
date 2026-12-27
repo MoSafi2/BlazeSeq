@@ -183,9 +183,11 @@ struct FastqReader[
     ) raises ParseError -> Optional[FastqBatch]:
         var batch: FastqBatch
         try:
-            # Keep large requests geometric and avoid reserving 4096 rows for tiny batches.
+            # Start small for short inputs. Use observed row count as a hint,
+            # capped at 25 MiB with the default column widths.
             var limit = max_records.or_else(self._batch_size)
-            batch = FastqBatch(capacity=min(DEFAULT_BATCH_SIZE, max(0, limit)))
+            var hint = min(65536, max(DEFAULT_BATCH_SIZE, self.src.number))
+            batch = FastqBatch(capacity=min(hint, max(0, limit)))
         except e:
             raise self.src.error(String(e))
         if self.read_into(batch, max_records):

@@ -1,9 +1,6 @@
 """Single-source coordinate-sorted pileup with borrowed columns."""
 
-from blazeseq.bam.decode import _cigar_stats
-from blazeseq.io import ByteRange
-
-from .fields import AlignmentCigar, BAM, CigarKind, CigarOp, _CigarStats
+from .fields import BAM, CigarOperations, CigarKind, CigarOp
 from .projection import _Run
 from .reader import _AlignmentReader
 from blazeseq.bam.record import BamRecord
@@ -70,8 +67,7 @@ struct PileupEntry[o: ImmOrigin, e: Int](ImplicitlyCopyable):
         return self._position + 1 == self._slot[].end
 
     def indel(self) -> Int:
-        """Length immediately after this base, positive for I, negative for D.
-        """
+        """Length immediately after this base, positive for I, negative for D."""
         return self._slot[].indel(self._position)
 
     def insertion_start(self) -> Optional[Int]:
@@ -114,8 +110,7 @@ struct PileupColumn[o: ImmOrigin, a: ImmOrigin, e: Int](
 
 
 struct Pileup[R: _AlignmentReader](Movable):
-    """Stream covered reference columns with one lookahead and reusable slots.
-    """
+    """Stream covered reference columns with one lookahead and reusable slots."""
 
     # Compile-time members
     comptime e = Self.R.encoding
@@ -130,8 +125,7 @@ struct Pileup[R: _AlignmentReader](Movable):
     var _pending_id: Int
     var _pending_start: Int
     var _pending_end: Int
-    var _cigar: ByteRange
-    var _stats: _CigarStats
+    var _pending_ops: List[CigarOp]
     var _reference_id: Int
     var _next_position: Int
     var _window: Int
@@ -146,8 +140,7 @@ struct Pileup[R: _AlignmentReader](Movable):
         self._pending = _Owner[Self.e]()
         self._pending_id = -1
         self._pending_start = -1
-        self._cigar = ByteRange(0, 0)
-        self._stats = _CigarStats(0, 0, 0)
+        self._pending_ops = List[CigarOp]()
         self._pending_end = 0  # No lookahead yet. EOF is -1.
         self._reference_id = -1
         self._next_position = 0
@@ -164,8 +157,7 @@ struct Pileup[R: _AlignmentReader](Movable):
             Self.e,
         ]
     ]:
-        """Borrow a column. EOF returns None. Read and sorting errors propagate.
-        """
+        """Borrow a column. EOF returns None. Read and sorting errors propagate."""
         if self._failed:
             raise Error("Cannot resume pileup after an input error")
         self._failed = True
@@ -186,13 +178,13 @@ struct Pileup[R: _AlignmentReader](Movable):
             self._free.append(len(self._slots))
             self._slots.append(_Active[Self.e]())
         var i = self._free.pop()
-        self._slots[i].reset(
-            self._pending,
-            self._pending_start,
-            self._pending_end,
-            self._cigar,
-            self._stats,
-        )
+        ref slot = self._slots[i]
+        swap(slot.row, self._pending)
+        swap(slot.ops, self._pending_ops)
+        slot.quality_length = len(slot.row.quality().checked())
+        slot.run = _Run(0, self._pending_start, CigarOp(0, CigarKind.MATCH))
+        slot.index = 0
+        slot.end = self._pending_end
         self._active.append(i)
 
     def _advance_slots(mut self, position: Int):
@@ -226,20 +218,11 @@ struct Pileup[R: _AlignmentReader](Movable):
                 raise Error("Pileup input is not coordinate sorted")
             self._pending_id = tid
             self._pending_start = pos
-            # Keep offsets rather than a borrow into the movable pending row.
-            # A clipped row may never need an operation buffer.
-            comptime if Self.e == BAM:
-                var data = self._pending.view()._data
-                var bounds = self._pending._layout
-                self._cigar = bounds.logical_cigar[False](data)
-                self._stats = _cigar_stats(
-                    self._cigar.get(data), bounds.sequence_length()
-                )
-            else:
-                self._cigar = self._pending._layout.cigar
-                self._stats = self._pending._layout.stats
-            self._pending_end = pos + self._stats.span
+            var cigar = self._pending.cigar().checked()
+            comptime assert conforms_to(type_of(cigar), CigarOperations)
+            self._pending_end = pos + cigar.reference_span()
             if self._pending_end > pos:
+                cigar.decode_into(self._pending_ops)
                 return
         self._pending_end = -1
 
@@ -290,29 +273,6 @@ struct _Active[e: Int](Movable):
         self.index = 0
         self.end = 0
         self.quality_length = 0
-
-    def reset(
-        mut self,
-        mut incoming: _Owner[Self.e],
-        start: Int,
-        end: Int,
-        cigar: ByteRange,
-        stats: _CigarStats,
-    ) raises:
-        swap(self.row, incoming)
-        # The validated range is relative to the retained body, including CG.
-        comptime if Self.e == BAM:
-            var data = cigar.get(Span(self.row._data))
-            AlignmentCigar[type_of(data).origin, True](
-                data, stats
-            ).decode_into(self.ops)
-        else:
-            self.row.cigar().decode_into(self.ops)
-        # Validate once per active row, never once per pileup column.
-        self.quality_length = len(self.row.quality().checked())
-        self.run = _Run(0, start, CigarOp(0, CigarKind.MATCH))
-        self.index = 0
-        self.end = end
 
     def seek(mut self, position: Int):
         # Only called inside [start, end). Jump over whole operations when

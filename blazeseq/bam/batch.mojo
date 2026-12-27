@@ -92,7 +92,7 @@ struct DecodedBatch(Movable, Sized):
     def _row(
         self, group: Int, i: Int
     ) -> DecodedAlignmentView[origin_of(self._groups[0])]:
-        return DecodedAlignmentView(Pointer(to=self._groups[group]), i)
+        return DecodedAlignmentView(Pointer(to=self._groups[group]), i + 1)
 
 
 @fieldwise_init
@@ -291,7 +291,7 @@ struct _DecodedRows[o: ImmOrigin](Movable):
             raise StopIteration()
         var row = self.batch[]._row(self.group, self.i)
         self.i += 1
-        if self.i == len(self.batch[]._groups[self.group].index):
+        if self.i == len(self.batch[]._groups[self.group]):
             self.group += 1
             self.i = 0
         return row
@@ -594,7 +594,7 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
             if len(batch):
                 if len(batch) == self._limit or not _ready(self._executor(), k):
                     break
-                if len(self._jobs[self._head].output.index) > self._limit - len(
+                if len(self._jobs[self._head].output) > self._limit - len(
                     batch
                 ):
                     break
@@ -604,10 +604,10 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
             self._head = (self._head + 1) % len(self._jobs)
             self._queued -= 1
             self._charged -= job.charge
-            if len(job.output.index):
+            if len(job.output):
                 var fields = _DecodedPool()
                 swap(fields, job.output)
-                fields.end = len(batch) + len(fields.index)
+                fields.end = len(batch) + len(fields)
                 batch._groups.append(fields^)
             if job.error:
                 self._pending = job.error.take()

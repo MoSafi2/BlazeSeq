@@ -28,11 +28,12 @@ trait _BamScalars(Alignment):
     def _ref_range(self, mate: Bool) -> ByteRange:
         ...
 
-    def _id(self, mate: Bool) raises -> Int:
+    def _checked_reference(self, mate: Bool) raises -> Tuple[Int, ByteRange]:
         var core = self._core()
         var id = core.mate_id if mate else core.ref_id
-        _check_id(id, self._ref_range(mate))
-        return id
+        var name = self._ref_range(mate)
+        _check_id(id, name)
+        return id, name
 
     def flags(self) -> AlignmentFlags:
         return self._core().flags
@@ -44,10 +45,12 @@ trait _BamScalars(Alignment):
         return Int(self._core().tlen)
 
     def reference_id(self) raises -> Optional[Int]:
-        return _position(self._id(False))
+        var id, _ = self._checked_reference(False)
+        return _position(id)
 
     def mate_reference_id(self) raises -> Optional[Int]:
-        return _position(self._id(True))
+        var id, _ = self._checked_reference(True)
+        return _position(id)
 
     def start(self) raises -> Optional[Int]:
         var pos = Int(self._core().pos)
@@ -140,15 +143,15 @@ struct BamView[
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
         """Borrow the reference name, empty when absent."""
-        _ = self.reference_id()
-        return self._reference.text(self._references)
+        var _, name = self._checked_reference(False)
+        return name.text(self._references)
 
     def mate_reference_name[
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
         """Borrow the mate reference name, resolving SAM equals notation."""
-        _ = self.mate_reference_id()
-        return self._mate.text(self._references)
+        var _, name = self._checked_reference(True)
+        return name.text(self._references)
 
     def sequence[borrow: ImmOrigin](ref[borrow] self) -> Self.Sequence[borrow]:
         """Borrow bases in stored orientation, indexed as ASCII bytes."""
@@ -238,7 +241,17 @@ struct BamRecord(_BamScalars, _EncodedRecord):
     # Lifecycle methods
     def __init__(out self):
         """Create an unmapped record with missing fields."""
-        self._data, self._layout, self._reference = _empty_bam()
+        var data = List[Byte](length=34, fill=0)
+        for j in range(8):
+            data[j] = 255
+            data[20 + j] = 255
+        data[8] = 2
+        data[9] = 255
+        data[14] = 4
+        data[32] = 42
+        self._data = data^
+        self._layout = _BamBounds(34, 34, 34, 34)
+        self._reference = ByteRange(34, 34)
 
     def __init__[o: ImmOrigin, h: ImmOrigin](out self, row: BamView[o, h]):
         self._data = List[Byte]()
@@ -264,15 +277,15 @@ struct BamRecord(_BamScalars, _EncodedRecord):
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
         """Borrow the reference name, empty when absent."""
-        _ = self.reference_id()
-        return self._reference.text(Span(self._data))
+        var _, name = self._checked_reference(False)
+        return name.text(Span(self._data))
 
     def mate_reference_name[
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
         """Borrow the mate reference name, resolving SAM equals notation."""
-        _ = self.mate_reference_id()
-        return self._ref_range(True).text(Span(self._data))
+        var _, name = self._checked_reference(True)
+        return name.text(Span(self._data))
 
     def sequence[borrow: ImmOrigin](ref[borrow] self) -> Self.Sequence[borrow]:
         """Borrow bases in stored orientation, indexed as ASCII bytes."""
@@ -350,16 +363,3 @@ def _copy_bam[
     if len(mate):
         dst.extend(mate)
     return ByteRange(end, split)
-
-
-def _empty_bam() -> Tuple[List[Byte], _BamBounds, ByteRange]:
-    """Minimal unmapped BAM body with absent name, sequence and qualities."""
-    var data = List[Byte](length=34, fill=0)
-    for j in range(8):
-        data[j] = 255
-        data[20 + j] = 255
-    data[8] = 2
-    data[9] = 255
-    data[14] = 4
-    data[32] = 42
-    return data^, _BamBounds(34, 34, 34, 34), ByteRange(34, 34)
