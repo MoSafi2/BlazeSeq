@@ -1,5 +1,5 @@
 ---
-title: Read SAM and BAM
+title: Read and write SAM and BAM
 description: Stream alignments with checked reads and choose how long to keep a record.
 ---
 
@@ -822,3 +822,90 @@ For reusable unmapped queries, pass `index.plan_unmapped()` or
 `index.plan_unmapped(include_placed=True)` to `execute()` via a named plan.
 BlazeSeq builds indexes in memory. To write a sidecar, use an external tool
 such as `samtools index -c sample.bam`.
+
+## Write alignments
+
+Pass the output header when opening a writer. This example converts BAM to SAM and keeps mapped rows.
+
+```mojo
+from blazeseq import BamReader, open_writer
+
+def main() raises:
+    var reader = BamReader("reads.bam")
+    with open_writer("mapped.sam", reader.header()) as writer:
+        while case .some(row) = reader.next_view():
+            if not row.flags().is_unmapped():
+                writer.write(row)
+```
+
+The scope owns a snapshot of the header. It emits the header once, even for an empty stream. Opening a path truncates it. Check for success after scope exit, when the final bytes and any index have been written.
+
+| Destination | Encoder |
+| --- | --- |
+| `.sam` | Plain SAM |
+| `.sam.gz`, `.sam.bgz` | BGZF SAM |
+| `.bam` | BGZF BAM |
+
+With a header, `open_writer` rejects other suffixes before opening the file. Use `SamWriter(destination, header)` or `BamWriter(destination, header)` for other filenames, borrowed file handles and mutable `List[Byte]` buffers. The writer leaves borrowed handles open and appends to memory. Explicit SAM paths ending in `.gz` or `.bgz` select BGZF. Pass `bgzf=True` to compress SAM on a borrowed handle or list. Existing headerless FASTQ output still uses gzip for `.gz`.
+
+BGZF writing requires libdeflate. The default level is 6, with levels 0 through 12 supported. The default `workers=1` runs serially. Values up to 64 include the caller in the budget. Parallel compression keeps a bounded set of blocks in flight and emits them in order. `flush()` drains the buffers. Successful close adds the BGZF EOF block.
+
+### Choose a record path
+
+- `write(row)` serializes any SAM or BAM view, encoded owner, decoded alignment or decoded batch view. It checks deferred fields and destination limits. For example, BAM stores a 4-bit alphabet and normalizes lowercase bases. A SAM base with no BAM code raises an error.
+- `write_raw(row)` accepts an encoded view or owner of the matching format. It completes deferred validation and preserves SAM field bytes or the BAM record body. It emits one LF for SAM and rebuilds BAM block framing. Header serialization and BGZF block boundaries are independent of this choice.
+- Validation and encoding errors emit no part of the offending record. Catch the error inside the scope to skip that record. I/O and compression failures stop further output. An exception in the loop can still leave a readable file containing the accepted prefix.
+
+**Keep dictionaries compatible.** SAM names resolve against the output header. BAM and decoded rows with numeric IDs retain them, including mate IDs. The writer checks bounds. Reordering the dictionary can silently change which reference a valid ID denotes. Update the record IDs yourself before writing.
+
+### Construct and edit records
+
+```mojo
+from blazeseq import AlignmentHeader, DecodedAlignment, Position, SamWriter
+
+def main() raises:
+    var h = AlignmentHeader.parse("@HD\tVN:1.6\n")
+    h.add_reference("r", 100)
+    h.add_read_group("group1", sample="sample1")
+    h.add_program("filter", version="1")
+    h.add_comment("Example output")
+    var row = DecodedAlignment()
+    row.set_qname("read1")
+    row.set_flags(0)
+    row.set_reference(h, "r")
+    row.set_position(Position(1))
+    row.set_mapping_quality(60)
+    row.set_sequence("ACGT")
+    row.set_quality([30, 31, 32, 33])
+    row.set_cigar("4M")
+    row.set_tag("RG", "group1")
+    row.set_tag_field("AB:B:i,-1,7")
+    row.validate()
+    with SamWriter("reads.sam", h) as writer:
+        writer.write(row)
+```
+
+Start with `AlignmentHeader()`, parse SAM text, or call `reader.header().copy()`. Use `set_version`, `set_reference_field(name, key, value)` and `remove_reference(name)`. Use `set_field(line_index, key, value)` for arbitrary fields, including read groups and programs. Empty values remove a field. `add_line`, `replace_line` and `remove_line` handle complete records. Line indexes start at zero. Each edit rebuilds and checks the dictionary before replacing the old header. For large headers, prefer parsing the text once. Output groups HD, SQ, RG, PG and CO records in that order and includes binary-only references as SQ lines.
+
+Construct `DecodedAlignment(view)` to edit an existing row. Reference and mate setters accept a header and either a name or a zero-based ID. Use `clear_reference()` or `clear_mate_reference()` for missing references and `set_position(None)` for a missing position. Setters check individual values immediately. You can change the sequence before its scores and CIGAR. Both `validate()` and `write()` check lengths. Update or remove derived tags such as NM and MD yourself. `set_tag` accepts integers, Float32, strings and typed lists. `remove_tag` removes one key.
+
+### Write BAI and CSI indexes
+
+```mojo
+from blazeseq import BamReader, BamWriter, Index
+
+def main() raises:
+    var reader = BamReader("sorted.bam")
+    with BamWriter(
+        "copy.bam", reader.header(), workers=4, index=True, index_format=.csi
+    ) as writer:
+        while case .some(row) = reader.next_view():
+            writer.write_raw(row)
+
+    var index = Index.build("sorted.bam", format=.csi)
+    index.write("sorted.bam.csi")
+```
+
+Path-based BAM output supports `index=True`. The default is disabled. Choose `index_format=.auto`, `.bai` or `.csi`. Automatic selection uses CSI when a declared reference exceeds 2²⁹ bases. Forced BAI rejects such a header. Indexing requires `SO:coordinate`, ordered positions within each reference and all unplaced rows at the end. An out-of-order row is rejected before output. A standalone index uses its resolved format regardless of the path you supply to `Index.write`.
+
+**Manage old indexes when replacing files.** Only the requested sidecar is written. An older adjacent CSI takes precedence over a new BAI in `Index.discover()`. If finalization fails, verify both files before using them.

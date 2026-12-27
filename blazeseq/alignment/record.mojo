@@ -75,7 +75,8 @@ trait Alignment(Writable):
         ...
 
     def tags[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Tags[borrow]:
-        """Validate any deferred auxiliary data and borrow the whole collection."""
+        """Validate any deferred auxiliary data and borrow the whole collection.
+        """
         ...
 
     def sequence[borrow: ImmOrigin](ref[borrow] self) -> Self.Sequence[borrow]:
@@ -125,8 +126,20 @@ trait Alignment(Writable):
         return len(self.sequence())
 
     # Default implementations
+    def validate(self) raises:
+        """Finish deferred validation."""
+        ...
+
+    def _append_native_tags(self, mut dst: List[Byte], binary: Bool) -> Bool:
+        """Reuse matching auxiliary encodings only after full validation."""
+        return False
+
+    def _expanded_cigar(self) -> Bool:
+        return False
+
     def _display_row(self, mut writer: Some[Writer]):
-        """Display a SAM-style row without a newline, checking deferred fields."""
+        """Display a SAM-style row without a newline, checking deferred fields.
+        """
         try:
             var name = self.qname()
             var ref_name = self.reference_name()
@@ -237,11 +250,13 @@ trait Alignment(Writable):
         )
 
     def project_reference(self, position: Int) raises -> Optional[AlignedPair]:
-        """Resolve a reference base, preserving deletions and reference skips."""
+        """Resolve a reference base, preserving deletions and reference skips.
+        """
         return self.aligned_blocks().project(position, from_query=False)
 
     def project_query(self, position: Int) raises -> Optional[AlignedPair]:
-        """Resolve a stored query offset, preserving insertions and soft clips."""
+        """Resolve a stored query offset, preserving insertions and soft clips.
+        """
         return self.aligned_blocks().project(position, from_query=True)
 
     def aligned_pairs[

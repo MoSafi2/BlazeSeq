@@ -230,24 +230,30 @@ struct AlignmentArray[d: DType, o: ImmOrigin](
 
 
 def _write_tag[T: TagValue](tag: T, kind: StringSpan, mut writer: Some[Writer]):
-    writer.write(t"{tag.name()}:")
     try:
-        if kind == "Z":
-            writer.write(t"Z:{tag.as_string()}")
-        elif kind == "H":
-            writer.write(t"H:{tag.as_hex()}")
-        elif kind == "A":
-            writer.write(t"A:{chr(Int(tag.as_char()))}")
-        elif kind == "f":
-            writer.write(t"f:{Float32(tag.as_float())}")
-        elif kind == "d":
-            writer.write(t"d:{tag.as_float()}")
-        elif kind == "B":
-            tag._write_array(writer)
-        else:
-            writer.write(t"i:{tag.as_int()}")
+        _serialize_tag(tag, kind, writer)
     except e:
         writer.write(t"<invalid tag: {e}>")
+
+
+def _serialize_tag[
+    T: TagValue
+](tag: T, kind: StringSpan, mut writer: Some[Writer]) raises:
+    writer.write(t"{tag.name()}:")
+    if kind == "Z":
+        writer.write(t"Z:{tag.as_string()}")
+    elif kind == "H":
+        writer.write(t"H:{tag.as_hex()}")
+    elif kind == "A":
+        writer.write(t"A:{chr(Int(tag.as_char()))}")
+    elif kind == "f":
+        writer.write(t"f:{Float32(tag.as_float())}")
+    elif kind == "d":
+        writer.write(t"d:{tag.as_float()}")
+    elif kind == "B":
+        tag._write_array(writer)
+    else:
+        writer.write(t"i:{tag.as_int()}")
 
 
 @fieldwise_init

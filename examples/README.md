@@ -29,6 +29,15 @@ the reader. For columnar processing, reuse one batch with `read_into`.
 The example reserves room for 256 records initially and reads up to
 4,096 at a time. The last batch can be smaller.
 
+## Write SAM and BAM
+
+[example_alignment_writer.mojo](example_alignment_writer.mojo) builds a SAM record in memory without arguments. Give it a BAM path and a new destination to keep mapped reads.
+
+```bash
+pixi run mojo run -I . examples/example_alignment_writer.mojo
+pixi run mojo run -I . examples/example_alignment_writer.mojo tests/test_data/alignment/reads.bam mapped.sam.bgz
+```
+
 ## Count primary mapped alignments
 
 [checked_alignments.mojo](checked_alignments.mojo) uses the same filter for

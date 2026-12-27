@@ -32,3 +32,11 @@ See [reader semantics](../../docs/alignment-parity.md) for normalization
 rules. The [research branch](https://github.com/MoSafi2/BlazeSeq/tree/research/sam-bam/benchmark/alignments)
 preserves the performance tools, inputs manifest and measurements with
 the reader revision used for the experiments.
+
+## Writer checks
+
+After building the suite and generating the rich synthetic data, run
+`pixi run python tests/alignments/writer_interop.py` to verify BGZF, BAM
+payloads, headers and indexed queries against samtools. The
+[writer benchmark](../../benchmark/alignments/README.md) includes the
+HTSlib and noodles comparison drivers and results.

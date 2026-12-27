@@ -78,12 +78,18 @@ FASTQ input buffers start at 256 KiB and double as needed up to 256 MiB per read
 
 Use `reader.device_batches(ctx)` for complete records or `reader.device_batches[Seq[Encoding.dna2n]](ctx)` to upload packed sequences and endpoints. The adapter owns two bounded pinned slots. Your application owns kernel execution and device reuse. See the [GPU lifecycle guide](docs/site/src/content/docs/device-batches.md) and [runnable example](examples/device_batches.mojo).
 
-## Read SAM and BAM
+## Read and write SAM and BAM
 
 Use `SamReader` for plain or gzip-compressed SAM and `BamReader` for BGZF-compressed BAM. Both support sequential reads in Mojo. Coordinate-sorted BAM also supports BAI and CSI queries. See the [alignment guide](docs/site/src/content/docs/alignments.md) for checked reads and record lifetimes.
 
 ```bash
 pixi run mojo run -I . examples/checked_alignments.mojo bam tests/test_data/alignment/reads.bam
+```
+
+Use `with open_writer(path, reader.header()) as writer` for SAM and BAM output, or select `SamWriter` or `BamWriter` explicitly. The [writer example](examples/example_alignment_writer.mojo) constructs a record in memory and filters BAM to a new file. See the [writer guide](docs/site/src/content/docs/alignments.md#write-alignments) and [writer benchmarks](benchmark/alignments/README.md).
+
+```bash
+pixi run mojo run -I . examples/example_alignment_writer.mojo tests/test_data/alignment/reads.bam mapped.sam
 ```
 
 ## Migrating to Mojo 1.3
@@ -109,7 +115,7 @@ Throughput (file-based and in-memory) and comparison with needletail, seq_io, an
 
 - [User guide](https://mosafi2.github.io/BlazeSeq/) and [API reference](https://mosafi2.github.io/BlazeSeq/api/blazeseq/)
 - The site is generated with [Modo](https://mlange-42.github.io/modo/) (plain markdown from `mojo doc` output) and [Astro Starlight](https://starlight.astro.build/).
-- [Runnable examples](examples/README.md) cover FASTQ reading, writing, SAM/BAM input and GPU alignment.
+- [Runnable examples](examples/README.md) cover FASTQ reading, writing, SAM/BAM input and output and GPU alignment.
 
 ## Limitations
 

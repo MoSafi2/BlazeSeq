@@ -15,7 +15,9 @@ from .fields import (
     _CigarIter,
     _CigarStats,
 )
-from .record import _Core, _ParsedScalars, _Layout
+from blazeseq.features import Position
+from .header import AlignmentHeader
+from .record import AlignmentFlags, _Core, _ParsedScalars, _Layout
 from .tags import AlignmentTags
 
 
@@ -206,6 +208,176 @@ struct DecodedAlignment(Movable, _ParsedScalars):
         """Borrow ordered logical auxiliary fields."""
         return DecodedTags(Pointer(to=self._fields.tags))
 
+    def validate(self) raises:
+        """Check relationships deferred during field-by-field editing."""
+        var n = len(self._fields.bases)
+        if len(self._fields.scores) and len(self._fields.scores) != n:
+            raise Error("SEQ and QUAL lengths differ")
+        if n and self._stats.count and n != self._stats.query:
+            raise Error("CIGAR and SEQ lengths differ")
+
+    def _names(mut self, slot: Int, value: StringSpan):
+        var names = List[Byte]()
+        var name = _save(names, value) if slot == 0 else _save(
+            names, self.qname()
+        )
+        var primary = _save(names, value) if slot == 1 else _save(
+            names, self.reference_name()
+        )
+        var mate = _save(names, value) if slot == 2 else _save(
+            names, self.mate_reference_name()
+        )
+        self._name = name
+        self._reference = primary
+        self._mate = mate
+        self._fields.names = names^
+
+    def set_qname(mut self, value: StringSpan) raises:
+        if value.byte_length() > 254 or value == "*":
+            raise Error("Invalid query name, use empty for missing")
+        for c in value.as_bytes():
+            if c < 33 or c > 126 or c == 64:
+                raise Error("Invalid query name")
+        self._names(0, value)
+
+    def set_reference(mut self, header: AlignmentHeader, id: Int) raises:
+        if case .some(r) = header.reference(id):
+            self._names(1, r.name)
+            self._scalars.ref_id = id
+        else:
+            raise Error("Unknown reference")
+
+    def set_reference(
+        mut self, header: AlignmentHeader, name: StringSpan
+    ) raises:
+        self.set_reference(header, header.reference_id(name).or_else(-1))
+
+    def set_mate_reference(mut self, header: AlignmentHeader, id: Int) raises:
+        if case .some(r) = header.reference(id):
+            self._names(2, r.name)
+            self._scalars.mate_id = id
+        else:
+            raise Error("Unknown mate reference")
+
+    def set_mate_reference(
+        mut self, header: AlignmentHeader, name: StringSpan
+    ) raises:
+        self.set_mate_reference(header, header.reference_id(name).or_else(-1))
+
+    def clear_reference(mut self):
+        self._names(1, "")
+        self._scalars.ref_id = -1
+
+    def clear_mate_reference(mut self):
+        self._names(2, "")
+        self._scalars.mate_id = -1
+
+    def set_flags(mut self, bits: UInt16):
+        self._scalars.flags = AlignmentFlags(bits)
+
+    def set_flags(mut self, flags: AlignmentFlags):
+        self._scalars.flags = flags
+
+    def set_template_length(mut self, value: Int32):
+        self._scalars.tlen = value
+
+    def set_mapping_quality(mut self, value: Byte):
+        self._scalars.mapq = value
+
+    def set_position(mut self, value: Optional[Position]) raises:
+        self._scalars.pos = _checked_position(value)
+
+    def set_mate_position(mut self, value: Optional[Position]) raises:
+        self._scalars.mate_pos = _checked_position(value)
+
+    def set_sequence(mut self, bases: StringSpan) raises:
+        from .fields import _valid_sequence
+
+        if not _valid_sequence(bases.as_bytes()):
+            raise Error("Invalid sequence")
+        self._fields.bases.clear()
+        self._fields.bases.extend(bases.as_bytes())
+
+    def set_quality(mut self, scores: List[Byte]) raises:
+        for score in scores:
+            if score > 93:
+                raise Error("Invalid Phred score")
+        self._fields.scores.clear()
+        self._fields.scores.extend(Span(scores))
+
+    def set_cigar(mut self, text: StringSpan) raises:
+        from blazeseq.sam.scan import _check_cigar
+
+        var data = text.as_bytes()
+        self._stats = _check_cigar(data, 0)
+        self._fields.ops.clear()
+        for op in _CigarIter[origin_of(data[0]), False](data, 0):
+            self._fields.ops.append(op)
+
+    def set_tag(mut self, key: StringSpan, value: Int) raises:
+        from .tags import _tag_key
+
+        _ = _tag_key(key)
+        self.set_tag_field(String(t"{key}:i:{value}"))
+
+    def set_tag(mut self, key: StringSpan, value: StringSpan) raises:
+        from .tags import _tag_key
+
+        _ = _tag_key(key)
+        self.set_tag_field(String(t"{key}:Z:{value}"))
+
+    def set_tag(mut self, key: StringSpan, value: Float32) raises:
+        from .tags import _tag_key
+
+        _ = _tag_key(key)
+        self.set_tag_field(String(t"{key}:f:{value}"))
+
+    def set_tag[
+        d: DType
+    ](mut self, key: StringSpan, values: List[Scalar[d]]) raises:
+        """Set a typed SAM B array. The element dtype determines its subtype."""
+        from .tags import _tag_key, _subtype
+
+        _ = _tag_key(key)
+        var field = String(t"{key}:B:{chr(Int(_subtype[d]()))}")
+        for value in values:
+            field.write(",", value)
+        self.set_tag_field(field)
+
+    def set_tag_field(mut self, field: StringSpan) raises:
+        """Insert or replace a single SAM field, including H, A and B types."""
+        for c in field.as_bytes():
+            if c == 9 or c == 10 or c == 13:
+                raise Error("Expected one auxiliary field")
+        var tags = AlignmentTags(field.as_bytes(), False)
+        for tag in tags:
+            self._edit_tag(tag.name(), field)
+
+    def remove_tag(mut self, key: StringSpan) raises:
+        from .tags import _tag_key
+
+        _ = _tag_key(key)
+        self._edit_tag(key, "")
+
+    def _edit_tag(mut self, key: StringSpan, field: StringSpan):
+        var dst = _TagStore()
+        var found = False
+        for tag in self.tags():
+            if tag.name() == key:
+                found = True
+                for replacement in AlignmentTags(
+                    _checked=field.as_bytes(), packed=False
+                ):
+                    dst.append(replacement)
+            else:
+                dst._copy_from(self._fields.tags, tag._index)
+        if not found:
+            for replacement in AlignmentTags(
+                _checked=field.as_bytes(), packed=False
+            ):
+                dst.append(replacement)
+        self._fields.tags = dst^
+
     # Public methods
     def replace[o: ImmOrigin](mut self, row: DecodedAlignmentView[o]):
         """Retain a decoded row without re-parsing BAM."""
@@ -279,6 +451,10 @@ struct DecodedAlignmentView[o: ImmOrigin](ImplicitlyCopyable, _ParsedScalars):
 
     def write_repr_to(self, mut writer: Some[Writer]):
         self.write_to(writer)
+
+    def validate(self) raises:
+        """Batch decoding has already checked every field."""
+        pass
 
     def _core(self) -> _Core:
         return self._pool[].index[self._index].core
@@ -499,3 +675,11 @@ struct _DecodedFields(Movable):
                 continue
             self.tags.append(field)
         return name, reference, mate
+
+
+def _checked_position(value: Optional[Position]) raises -> Int32:
+    if case .some(pos) = value:
+        if pos.get() > 2147483647:
+            raise Error("Position exceeds SAM range")
+        return Int32(pos.get() - 1)
+    return -1

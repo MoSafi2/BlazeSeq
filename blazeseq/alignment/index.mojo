@@ -184,6 +184,61 @@ struct Index(Movable, Sized):
         return len(self._refs)
 
     # Public methods
+    def write(self, path: String) raises:
+        """Write a raw BAI or BGZF-compressed CSI in the resolved format."""
+        from .binary import put, size32
+        from blazeseq.io.bgzf_writer import BgzfEncoder
+        from blazeseq.io.writers import FileWriter, _complete
+
+        var data = List[Byte]()
+        if self._csi:
+            put[4](data, 0x01495343)
+            put[4](data, self._shift)
+            put[4](data, self._depth)
+            put[4](data, 0)
+        else:
+            put[4](data, 0x01494142)
+        size32(data, len(self._refs))
+        for ref_idx in range(len(self._refs)):
+            ref entry = self._refs[ref_idx]
+            size32(data, len(entry.bins) + Int(Bool(entry.metadata)))
+            for i in range(len(entry.bins)):
+                var b = entry.bins[i]
+                put[4](data, b.number)
+                if self._csi:
+                    # Zero is a conservative lower bound for newly built bins.
+                    put[8](
+                        data, Int(entry.offsets[i]) if len(entry.offsets) else 0
+                    )
+                size32(data, b.limit - b.first)
+                for j in range(b.first, b.limit):
+                    put[8](data, Int(entry.chunks[j].start))
+                    put[8](data, Int(entry.chunks[j].end))
+            if case .some(meta) = entry.metadata:
+                put[4](data, ((1 << (3 * (self._depth + 1))) - 1) // 7 + 1)
+                if self._csi:
+                    put[8](data, 0)
+                put[4](data, 2)
+                put[8](data, Int(meta.start.packed))
+                put[8](data, Int(meta.end.packed))
+                put[8](data, Int(meta.mapped))
+                put[8](data, Int(meta.unmapped))
+            if not self._csi:
+                size32(data, len(entry.offsets))
+                for offset in entry.offsets:
+                    put[8](data, Int(offset))
+        if case .some(count) = self._unplaced:
+            put[8](data, Int(count))
+        var sent = 0
+        if self._csi:
+            var dst = BgzfEncoder(FileWriter(path))
+            _complete(dst, Span(data), sent)
+            dst.close()
+        else:
+            var dst = FileWriter(path)
+            _complete(dst, Span(data), sent)
+            dst.close()
+
     def format(self) -> IndexFormat:
         """Return the resolved format, always .bai or .csi."""
         return IndexFormat.csi if self._csi else IndexFormat.bai

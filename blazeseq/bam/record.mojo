@@ -158,12 +158,16 @@ struct BamView[
         return self._layout.sequence(self._data)
 
     def quality[borrow: ImmOrigin](ref[borrow] self) -> Self.Quality[borrow]:
-        """Borrow scores. BAM checks individual scores on indexing and all on iteration."""
+        """Borrow scores. BAM checks individual scores on indexing and all on iteration.
+        """
         return self._layout.quality(self._data)
 
     def cigar[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Cigar[borrow]:
         """Resolve CG if necessary. BAM operations are checked on use."""
         return self._layout.cigar_view(self._data)
+
+    def _expanded_cigar(self) -> Bool:
+        return self._layout._placeholder(self._data)
 
     def tags[
         borrow: ImmOrigin
@@ -188,6 +192,12 @@ struct BamView[
     def validate(self) raises:
         """Finish all deferred checks without copying or decoding the row."""
         _ = self._checked_layout()
+
+    def _append_native_tags(self, mut dst: List[Byte], binary: Bool) -> Bool:
+        if not binary or self._expanded_cigar():
+            return False
+        dst.extend(self.raw_tags())
+        return True
 
     def raw_tags(self) -> Span[Byte, Self.o]:
         """Native auxiliary bytes. This intentionally skips deferred checks."""
@@ -299,6 +309,9 @@ struct BamRecord(_BamScalars, _EncodedRecord):
         """Borrow the logical CIGAR for typed iteration and formatting."""
         return self._layout.cigar_view(self._body())
 
+    def _expanded_cigar(self) -> Bool:
+        return self._layout._placeholder(self._body())
+
     def tags[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Tags[borrow]:
         """Borrow checked tags. Reuse this collection for multiple lookups."""
         return self._layout.tags(self._body())
@@ -327,6 +340,12 @@ struct BamRecord(_BamScalars, _EncodedRecord):
         _ = self._layout.checked(
             self._body(), self._core(), self._reference, self._ref_range(True)
         )
+
+    def _append_native_tags(self, mut dst: List[Byte], binary: Bool) -> Bool:
+        if not binary or self._expanded_cigar():
+            return False
+        dst.extend(self.raw_tags())
+        return True
 
     def raw_tags(self) -> Span[Byte, origin_of(self._data[0])]:
         """Native auxiliary bytes. This intentionally skips deferred checks."""

@@ -257,5 +257,42 @@ def test_gzip_terminal_failure() raises:
     assert_equal(t.closes, 0)
 
 
+def test_bgzf_parallel_sink_failure() raises:
+    from blazeseq.io.bgzf_writer import BgzfEncoder
+
+    var data = List[Byte](length=650000, fill=42)
+    var t = Trace()
+    with assert_raises(contains="unknown progress"):
+        var encoder = BgzfEncoder(Fragmented(Pointer(to=t), 1, 4), workers=4)
+        with BufferedWriter(encoder^, capacity=32) as w:
+            with assert_raises(contains="unknown progress"):
+                w.write_bytes(data)
+            with assert_raises(contains="unknown progress"):
+                w.flush()
+    # Outstanding workers must be joined without replay or EOF.
+    assert_equal(t.writes, 2)
+    assert_equal(t.closes, 0)
+    var good = Trace()
+    var dst = BgzfEncoder(Fragmented(Pointer(to=good), 7, 0), workers=4)
+    with BufferedWriter(dst^, capacity=32) as w:
+        w.write_bytes(data)
+    assert_equal(good.closes, 1)
+    _decode(good.data, data[:])
+
+
+def test_abandon_bgzf_with_pending_jobs() raises:
+    from blazeseq.io.bgzf_writer import BgzfEncoder, BLOCK
+
+    var t = Trace()
+    var data = List[Byte](length=BLOCK, fill=42)
+    for _ in range(8):
+        var encoder = BgzfEncoder(Fragmented(Pointer(to=t), 1, 0), workers=4)
+        for _ in range(5):
+            assert_equal(encoder.write_once(data[:]), BLOCK)
+        # Drop a partial ring without flushing. No sink calls are allowed.
+    assert_equal(t.writes, 0)
+    assert_equal(t.closes, 0)
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

@@ -203,6 +203,190 @@ struct AlignmentHeader(Movable, Writable):
         self.write_to(writer)
 
     # Public methods
+    @staticmethod
+    def parse(text: StringSpan) raises -> Self:
+        """Parse SAM header text, rejecting alignment rows."""
+        return Self._parse_bytes(text.as_bytes())
+
+    @staticmethod
+    def _parse_bytes(data: Span[Byte, _]) raises -> Self:
+        from blazeseq.sam.scan import add_header_line
+
+        var result = Self()
+        result._bytes.extend(data)
+        result._text_end = len(data)
+        var start = 0
+        while start < len(data):
+            var end = start
+            while end < len(data) and data[end] != 10:
+                if data[end] == 13 and (
+                    end + 1 == len(data) or data[end + 1] != 10
+                ):
+                    raise Error("Unexpected CR in SAM header")
+                if data[end] == 0:
+                    raise Error("NUL in SAM header")
+                end += 1
+            var stop = end
+            if stop > start and data[stop - 1] == 13:
+                stop -= 1
+            add_header_line(result, data[start:stop], start)
+            start = end + 1
+        return result^
+
+    def sam_bytes(self) raises -> List[Byte]:
+        """Emit ordered header records, including binary-only references."""
+        var data = List[Byte]()
+        if self.info():
+            data.extend(self.line(0))
+            data.append(10)
+        for reference in self.references():
+            if case .some(row) = self.sequence(reference.id):
+                data.extend(row._line)
+            else:
+                data.extend(String(reference).as_bytes())
+            data.append(10)
+        comptime for j in range(3):
+            comptime kind: StaticString = ("@RG", "@PG", "@CO")[j]
+            for row in self.records(kind):
+                data.extend(row._line)
+                if len(row._line) == 3:
+                    data.append(9)
+                data.append(10)
+        return data^
+
+    def copy(self) raises -> Self:
+        """Create an independent editable header with normalized text."""
+        var data = self.sam_bytes()
+        return Self._parse_bytes(Span(data))
+
+    def _edit(mut self, index: Int, line: StringSpan, insert: Bool) raises:
+        # Rebuild offsets and validate before replacing the old dictionary.
+        if (
+            index < 0
+            or index > self.line_count()
+            or (not insert and index == self.line_count())
+        ):
+            raise Error("Invalid header line index")
+        for c in line.as_bytes():
+            if c == 10 or c == 13 or c == 0:
+                raise Error("Invalid header line")
+        var data = List[Byte]()
+        for i in range(self.line_count() + 1):
+            if i == index:
+                if line:
+                    data.extend(line.as_bytes())
+                    data.append(10)
+                if not insert:
+                    continue
+            if i < self.line_count():
+                data.extend(self.line(i))
+                data.append(10)
+        if not len(self._sequences):
+            for reference in self.references():
+                data.extend(String(reference).as_bytes())
+                data.append(10)
+        self = Self._parse_bytes(Span(data))
+
+    def replace_line(mut self, index: Int, line: StringSpan) raises:
+        """Replace one complete record by zero-based line index."""
+        if not line:
+            raise Error("Empty header record")
+        self._edit(index, line, False)
+
+    def remove_line(mut self, index: Int) raises:
+        """Remove a record and rebuild the ordered dictionary."""
+        self._edit(index, "", False)
+
+    def add_line(mut self, line: StringSpan) raises:
+        """Append a checked record, including optional and custom fields."""
+        if not line:
+            raise Error("Empty header record")
+        self._edit(self.line_count(), line, True)
+
+    def set_field(
+        mut self, index: Int, key: StringSpan, value: StringSpan
+    ) raises:
+        """Set a field, or remove it with an empty value."""
+        _header_value(key)
+        _header_value(value)
+        if key.byte_length() != 2 or not _valid_tag_name(
+            key.as_bytes()[0], key.as_bytes()[1]
+        ):
+            raise Error("Invalid header key")
+        var row = AlignmentHeaderRecord(self.line(index))
+        if row.kind() == "@CO":
+            raise Error("Replace the entire comment")
+        var text = String(row.kind())
+        for field in row:
+            if field.name() != key:
+                text.write("\t", field.name(), ":", field.value())
+        if value:
+            text.write("\t", key, ":", value)
+        self.replace_line(index, text)
+
+    def set_reference_field(
+        mut self, name: StringSpan, key: StringSpan, value: StringSpan
+    ) raises:
+        """Edit an @SQ field by reference name, including SN and LN."""
+        guard case .some(id) = self.reference_id(name) else:
+            raise Error("Unknown reference")
+        if not len(self._sequences):
+            var normalized = self.copy()
+            normalized.set_field(normalized._sequences[id], key, value)
+            self = normalized^
+        else:
+            self.set_field(self._sequences[id], key, value)
+
+    def remove_reference(mut self, name: StringSpan) raises:
+        """Remove an @SQ entry. The caller must update affected record IDs."""
+        guard case .some(id) = self.reference_id(name) else:
+            raise Error("Unknown reference")
+        if not len(self._sequences):
+            var normalized = self.copy()
+            normalized.remove_line(normalized._sequences[id])
+            self = normalized^
+        else:
+            self.remove_line(self._sequences[id])
+
+    def set_version(mut self, major: Int, minor: Int) raises:
+        var version = String(t"{major}.{minor}")
+        if self.info():
+            self.set_field(0, "VN", version)
+        else:
+            self._edit(0, String(t"@HD\tVN:{version}"), True)
+
+    def add_reference(mut self, name: StringSpan, length: Int) raises:
+        _header_value(name)
+        if self.reference_count() and not len(self._sequences):
+            var normalized = self.copy()
+            normalized.add_line(String(t"@SQ\tSN:{name}\tLN:{length}"))
+            self = normalized^
+            return
+        self.add_line(String(t"@SQ\tSN:{name}\tLN:{length}"))
+
+    def add_read_group(
+        mut self, id: StringSpan, *, sample: StringSpan = ""
+    ) raises:
+        _header_value(id)
+        _header_value(sample)
+        var line = String(t"@RG\tID:{id}")
+        if sample:
+            line.write("\tSM:", sample)
+        self.add_line(line)
+
+    def add_program(
+        mut self, id: StringSpan, *, version: StringSpan = ""
+    ) raises:
+        _header_value(id)
+        _header_value(version)
+        var line = String(t"@PG\tID:{id}")
+        if version:
+            line.write("\tVN:", version)
+        self.add_line(line)
+
+    def add_comment(mut self, text: StringSpan) raises:
+        self.add_line(String(t"@CO\t{text}"))
+
     def raw_text(self) -> Span[Byte, type_of(Span(self._bytes)).origin]:
         """Borrow original SAM header bytes or the exact BAM l_text payload.
 
@@ -507,3 +691,9 @@ struct _References[o: ImmOrigin, l: ImmOrigin, n: ImmOrigin](Movable):
         return AlignmentReference(
             i, self.locations[i].text(self.text), self.lengths[i]
         )
+
+
+def _header_value(value: StringSpan) raises:
+    for c in value.as_bytes():
+        if c == 9 or c == 10 or c == 13 or c == 0:
+            raise Error("Invalid header value")

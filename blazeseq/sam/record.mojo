@@ -106,6 +106,15 @@ struct SamView[o: ImmOrigin](_ParsedScalars, _ReaderRow):
         """Finish all deferred checks without copying or decoding the row."""
         _ = self.tags()
 
+    def _append_native_tags(self, mut dst: List[Byte], binary: Bool) -> Bool:
+        if binary:
+            return False
+        var tags = self.raw_tags()
+        if len(tags):
+            dst.append(9)
+            dst.extend(tags)
+        return True
+
     def raw_tags(self) -> Span[Byte, Self.o]:
         """Native auxiliary bytes. This intentionally skips deferred checks."""
         return self._data[self._layout.tags_start :]
@@ -221,6 +230,15 @@ struct SamRecord(_EncodedRecord, _ParsedScalars):
     def validate(self) raises:
         """Finish any deferred checks on the retained encoded bytes."""
         _ = self.tags()
+
+    def _append_native_tags(self, mut dst: List[Byte], binary: Bool) -> Bool:
+        if binary:
+            return False
+        var tags = self.raw_tags()
+        if len(tags):
+            dst.append(9)
+            dst.extend(tags)
+        return True
 
     def raw_tags(self) -> Span[Byte, origin_of(self._data[0])]:
         """Native auxiliary bytes. This intentionally skips deferred checks."""
