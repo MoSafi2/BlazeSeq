@@ -1,6 +1,6 @@
 # SAM and BAM writer benchmark
 
-See [SAM and BAM GPU experiments](gpu/README.md) for transfer, decoding and per-record measurements.
+See [BAM GPU benchmarks](gpu/README.md) for framing, field access, gathering, aggregation and rewrite measurements.
 
 The [raw results](results.csv) contain 198 measurements. Each dataset has 100,000 records. The synthetic set uses 150-base reads, seed 67 and the alignment suite's rich scalar and array tags. The real set is the first 100,000 records of a local chromosome 11 BAM sample, exported through samtools 1.25 to SAM and re-encoded to BAM. The real input is not distributed. Its benchmark BAM SHA-256 is `e9b2255c24ac966ea758e8bc4a9623ffacc69936e362780446636828004c2ce9`.
 

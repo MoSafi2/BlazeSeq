@@ -65,7 +65,7 @@ requires a full scan.
 
 ## Performance
 
-The [framing and upload benchmark](../../benchmark/alignments/gpu/pipeline.md) compares `--gpu-framing` on and off at 1, 2, 4, 8, 16 and 24 workers. Both paths use the same GPU aggregation kernels. The older CPU versus GPU measurements below used CPU framing.
+The [framing and upload benchmark](../../benchmark/alignments/gpu/README.md) compares `--gpu-framing` on and off at 1, 2, 4, 8, 16 and 24 workers. Both paths use the same GPU aggregation kernels. The older CPU versus GPU measurements below used CPU framing.
 
 On an RTX 4070 and i7-13700K, **pileup was 1.97× faster on GPU including
 process startup** for a dense five-million-record synthetic test. On a
@@ -117,7 +117,7 @@ The [benchmark](../../benchmark/alignments/gpu/bam_pileup.mojo) sweeps
 powers of two up to the detected CPU count, including the final count.
 Pileup with one GPU thread per read took 15.34 ms resident and 48.89 ms
 from file. The 32-thread version won both on the million-record input.
-[Raw measurements](../../benchmark/alignments/gpu/results/pileup/) include
+[Raw measurements](https://github.com/MoSafi2/BlazeSeq/tree/8ab0d74b6b214e632801738507a6ecc5dfe248c3/benchmark/alignments/gpu/results/pileup/) include
 each worker count, both GPU layouts and the separate CLI controls.
 
 ### Reproduce

@@ -1,140 +1,106 @@
-# SAM and BAM GPU experiments
+# BAM GPU benchmarks
 
-[Coverage and pileup with GPU framing](pipeline.md) measures end-to-end effects of direct BGZF decompression and overlapping uploads.
+These drivers exercise the public reader, field accessors, gather and writer.
+The [coverage and pileup example](../../../examples/bam_gpu_pileup/README.md)
+walks through the kernels. The [I/O notes](../../../docs/bam-io-primitives.md)
+explain ownership, validation and transfer order.
 
-[Public BAM device framing](device-framing.md) compares both runtime settings across worker counts.
+## Results
 
-[Localized BAM recovery](recovery.md) compares repairing failed segments with retrying a whole window.
+Intel Core i7-13700K, RTX 4070, Mojo 1.3.0. Times below are medians in
+milliseconds after warmup, with the device context already open. Each column
+uses the fastest median in its own worker sweep. File timings include reading,
+BGZF decompression and transfers required by the workload. Rewrites include
+CPU BGZF close. They exclude process startup and output verification. Results
+depend on the input, worker count, host bandwidth and GPU.
 
-[Exact BAM framing](exact.md) measures the cost of following length words without speculative record starts.
+### File to result
 
-[BGZF block starts as anchors](anchors.md) tests whether the benefit survives changing the writer layout.
+Five trials on 100,000 synthetic 150 bp records with auxiliary tags, using
+1, 4, 8 and 16 workers. The last two rows use one million records and the
+1, 2, 4, 8, 16 and 24 worker sweep. GPU aggregation uses CPU framing here.
 
-[Portable Mojo BAM framing](framing.md) compares device-side boundary discovery with the current public adapter.
+| Task | CPU ms | GPU ms | CPU / GPU |
+|---|---:|---:|---:|
+| Flag and MAPQ filter | 2.84 | 4.30 | 0.66× |
+| GC count | 11.88 | 4.44 | 2.67× |
+| Quality scan | 7.04 | 4.54 | 1.55× |
+| NM tag | 9.69 | 4.39 | 2.21× |
+| Gather in reverse order | 4.03 | 6.34 | 0.64× |
+| Rewrite all rows | 19.56 | 21.72 | 0.90× |
+| Filter by GC and write | 19.23 | 16.27 | 1.18× |
+| Coverage | 25.20 | 36.04 | 0.70× |
+| Nucleotide pileup | 214.04 | 41.34 | 5.18× |
 
-[Coverage and nucleotide pileup](../../../examples/bam_gpu_pileup/README.md) compares resident aggregation, file-to-array times and fresh processes.
+Reverse gather took 4.51 ms on resident CPU data and 0.39 ms on resident
+GPU data. The file result includes upload and returning the selected records
+to the host. A GPU pipeline benefits most when later operations can use
+those records directly. The rewrite harness checked paired BAM files byte
+for byte. The independent verifier counted 100,000 input rows and 53,359
+passing the GC filter.
 
-[GPU portability and SAM staging](portability.md) covers AMD cross-builds, the Intel toolchain gap and SAM text versus sequence-only transfers.
+### CPU versus GPU framing
 
-[Automatic asynchronous BAM transfers](async.md) measures the default reader and writer against a per-batch wait.
+Both columns use the GPU for the downstream work. The reader-only comparison
+checks every uploaded record against the CPU reader outside the timed section.
+The pipeline comparison checks every output counter against CPU aggregation.
+The two drivers run separate sweeps. Both use the same six worker counts as
+the million-row aggregation above.
 
-[Double-buffered BAM output](staging.md) compares overlapped downloads and CPU writing with synchronous GPU output.
+| Task | CPU framing ms (workers) | GPU framing ms (workers) |
+|---|---:|---:|
+| Upload one million short reads | 32.84 (8) | 24.80 (16) |
+| Upload 26,297 PacBio HiFi reads | 59.17 (16) | 64.49 (16) |
+| Short-read coverage | 35.75 (8) | 28.58 (16) |
+| Short-read pileup | 38.99 (8) | 34.34 (16) |
 
-[End-to-end BAM writing](rewrite.md) measures full rewrites and GC filtering through CPU BGZF close.
-
-[Native record gathering](gather.md) compares full, sparse and reversed batches on CPU and GPU.
-
-[Device-native BAM fields](fields.md) compares five workloads on resident batches and from file to host results.
-
-[Bounded asynchronous BAM uploads](upload.md) compares the public device reader against synchronized staging and CPU-only framing.
-
-See the [I/O primitive design](../../../docs/bam-io-primitives.md) for the library boundary. Sorting and workload policies live in these experiments.
-
-[GPU-resident BAM assembly](resident.md) keeps sorted record bytes on device through BGZF compression.
-
-[GPU BGZF compression](encode.md) compares nvCOMP with the current CPU writer for raw BGZF and indexed BAM output.
-
-[GPU coordinate sorting against Parabricks](sort.md) measures fresh processes through indexed BAM output. It includes a CPU sort control with the same comparator.
-
-[BAM to FASTQ](fastq.md) measures full uncompressed output through file close using the hybrid pipeline.
-
-[Hybrid CPU inflation and streamed GPU parsing](hybrid.md) covers direct pinned output, overlapped transfer and bounded BAM framing.
-
-[GPU-native BAM parsing](bam.md) compares direct 8 MiB uploads with BamReader at 1, 4, 8 and 16 workers.
-
-[Direct BAM uploads](direct.md) compare CPU and GPU preparation at matched batch boundaries.
-
-The [GPU decompression experiment](inflate.md) now measures the next stage after compressed BGZF delivery. A million-record GC calculation was 21.88× faster on the GPU once staged, but the complete read-to-result path improved by only 1.02×. The decoded byte stream alone took about as long as that pipeline. Cheap per-record predicates have little room to help here.
-
-These are isolated experiments on a GeForce RTX 4070, Intel Core i7-13700K, Linux, Mojo 1.3.0. The benchmark implementations are separate from the public batch API. Unless otherwise specified, timings are warm-cache medians with one warmup, five measured trials per case (three for transfer), fixed ordering and reused GPU allocations. Small differences around parity are inconclusive. [Raw measurements](results/) include all measured trials.
-
-## 1. Host memory and submission
-
-[transfer.mojo](transfer.mojo) reports completed payload GB/s including host submission and final synchronization. Setup and the verifying round trip are outside timing. The staged path waits for safe reuse and copies from ordinary memory into a single pinned slot each iteration. The last column waits after every payload from an already populated pinned slot.
-
-| Payload | Pageable | Pinned | Stage then upload | Pinned with wait |
-|---|---:|---:|---:|---:|
-| 4 KiB | 4.48 | 3.01 | 1.03 | 1.01 |
-| 64 KiB | 12.99 | 17.02 | 4.70 | 10.12 |
-| 1 MiB | 22.53 | 23.36 | 10.22 | 21.99 |
-| 8 × 128 KiB | 19.88 | 20.06 | 9.51 | 19.04 |
-| 16 MiB | 22.81 | 23.97 | 9.83 | 23.93 |
-| 64 MiB | 17.11 | 24.03 | 8.44 | 23.96 |
-
-Prefer filling reusable pinned buffers directly. A contiguous 1 MiB upload nearly saturated this link. If the bytes already live in ordinary memory, test direct pageable submission before adding a host copy. Driver staging and cache behavior can vary.
-
-## 2. File to GPU
-
-[stream.mojo](stream.mojo) reads the entire local BAM into pinned chunks. Zero slots means host read only. One or two slots add H2D with event-controlled reuse on one stream. The device destination is reused in order. Warmup checks every uploaded chunk by copying it back. The two inputs represent different amounts of work.
-
-| Data delivered | Chunk | Host only ms | One slot ms | Two slots ms |
-|---|---:|---:|---:|---:|
-| Compressed, 108.43 MB | 64 KiB | 6.75 | 24.52 | 14.12 |
-| Compressed | 1 MiB | 6.20 | 13.65 | 11.18 |
-| Compressed | 16 MiB | 7.47 | 13.16 | 9.83 |
-| CPU BGZF decoded, 363.32 MB | 64 KiB | 88.96 | 89.15 | 88.15 |
-| CPU BGZF decoded | 1 MiB | 90.93 | 87.31 | 90.27 |
-| CPU BGZF decoded | 16 MiB | 90.85 | 99.06 | 89.59 |
-
-The compressed route ends before decompression, validation or record framing. Its timing cannot establish a GPU decode speedup. Four CPU BGZF workers run in the decoded cases. Cached reads give no estimate of cold storage bandwidth.
-
-## 3. Records to CPU-visible results
-
-[pipeline.mojo](pipeline.mojo) times reader opening, parsing, optional staging, execution and return of one UInt32 per row. It checks every result in order against the direct CPU reader outside timing. Writing output files is excluded. CPU processing uses a single consumer with four BAM reader workers or one SAM reader. The GPU uses one thread per record. Two slots allow the host to prepare the next batch during device work on one stream.
-
-| Input and task | Direct CPU ms | Projected GPU ms | Full row GPU ms | Projected overall | Projected compute |
-|---|---:|---:|---:|---:|---:|
-| Real BAM, filter | 87.07 | 87.59 | 89.04 | 0.99× | 0.52× |
-| Real BAM, GC | 90.53 | 88.92 | 87.95 | 1.02× | 21.88× |
-| Real BAM, aligned bases | 89.18 | 90.11 | 88.35 | 0.99× | 4.00× |
-| Same records in SAM, GC | 257.18 | 232.30 | 238.87 | 1.11× | 18.87× |
-| Synthetic BAM, GC | 11.68 | 4.97 | 5.54 | 2.35× | 24.33× |
-| Synthetic SAM, GC | 38.41 | 34.64 | 34.85 | 1.11× | 14.80× |
-| Long-read BAM, GC | 31.35 | 29.17 | 29.73 | 1.07× | 2.08× |
-
-**Overall** divides the direct CPU wall time by double-buffer GPU wall time. **Compute** divides the single CPU loop time on the same staged layout by synchronized GPU execution time including launch and wait. The latter uses separate serialized profile runs. These are host clocks, not device event durations. Timings from separate or overlapping runs cannot be added to reconstruct wall time.
-
-For real BAM GC, projection reduced uploads from 367.3 MB to 58 MB. Median projected H2D, execution and D2H took 2.72, 1.64 and 0.40 ms respectively. The equivalent staged CPU loop took 35.87 ms. The host can overlap that work with BGZF decoding. The synthetic BAM compresses to only 5.4 MB for 100,000 reads, so its larger speedup does not generalize.
-
-On the first 100,000 real records, changing from 1,024 to 16,384 rows reduced projected GC dispatch and execution from 0.83 to 0.06 ms, while wall time stayed near 11 ms. With one BAM worker and 16,384 rows, GC fell from 34.18 to 29.06 ms. Increasing CPU reader parallelism helped more.
-
-### CSV conventions
-
-- Task 0 selects mapped primary, non-supplementary records with known MAPQ ≥ 30. Task 1 counts C and G in packed BAM. Task 2 sums M, = and X lengths after host CIGAR checking and long-CIGAR resolution. Task 3 counts ASCII C and G in SAM, case insensitive.
-- Projected input contains flags and MAPQ (3 bytes), packed bases, logical CIGAR or ASCII sequence. Full input contains encoded record bodies with host-computed offsets. Variable fields include offsets and lengths. There is a 16 MiB slot limit and a 65,536-row limit. A full slot can flush early with unused space in the offset table. Oversized records raise an error.
-- cpu uses public row accessors. The suffixes _cpu, _single, _double and _profile select staged CPU, serialized GPU, overlapped GPU and instrumented serialized GPU. Only _cpu and _profile populate kernel_ns. Only _profile separates transfer times. Zeroes elsewhere mean unmeasured or inapplicable.
+Five trials for synthetic input and three for the 550,087,763-byte encoded
+HiFi sample. The long-read sample is external. CPU framing remains the
+default. Set `gpu_framing=True` to test the alternative on your own files.
 
 ## Reproduce
 
-From the repository root with a working GPU and the project environment, generate the synthetic pair or reuse an existing pair. The runner writes under .pixi and does not replace the checked-in samples.
+From the repository root in a Pixi shell with samtools 1.25 available,
+generate the small synthetic input and run the paired drivers. The scripts
+also accept a second BAM dataset as their single optional argument.
 
 ```bash
-pixi run alignment-data --records 100000 --rich
-pixi run bash benchmark/alignments/gpu/run.sh
-# Optional local inputs in order, with the SAM exported from the short BAM
-samtools view -h short.bam -o short.sam
-pixi run bash benchmark/alignments/gpu/run.sh short.bam long.bam short.sam
-# Summarize the included results
-python benchmark/alignments/gpu/report.py
+b=benchmark/alignments/gpu
+python tests/alignments/datasets.py --records 100000 --length 150 --seed 67 --rich
+bash "$b/run_fields.sh"
+bash "$b/run_gather.sh"
+bash "$b/run_rewrite.sh"
 ```
 
-Set OUT to a fresh directory per run. DATA selects the synthetic pair directory and TRIALS controls pipeline and stream repeats. Without a local BAM the stream test uses the synthetic BAM. Local real inputs are excluded from the repository.
+Generate the million-row file and run the framing and aggregation sweeps.
+The resident benchmarks retain whole datasets. Use a sample that fits RAM
+and VRAM. The streaming example processes bounded batches.
 
-| CSV stem | Input | Rows | Batch |
-|---|---|---:|---:|
-| hg, hg_sam | Short real BAM and SAM export | 1,000,000 | 16,384 |
-| large, small, one | Same BAM prefix, four workers except one | 100,000 | 16,384 except small at 1,024 |
-| synthetic, synthetic_sam | Rich tags, 150 bases, seed 67 | 100,000 | 16,384 |
-| ont | Variable long-read BAM prefix | 10,000 | 512 |
+```bash
+d=$(mktemp -d)
+PYTHONPATH=tests/alignments python -c "from pathlib import Path; from datasets import generate; generate(Path('$d/reads.sam'), 1000000, 67, 150, True)"
+samtools view -b --no-PG -o "$d/reads.bam" "$d/reads.sam"
+for name in device_framing pipeline pileup; do
+    mojo build -I . --Werror "$b/bam_$name.mojo" -o "$d/$name"
+done
+"$d/device_framing" "$d/reads.bam" 5 > "$d/reader.csv"
+"$d/pipeline" "$d/reads.bam" ref 1 1000150 5 > "$d/pipeline.csv"
+"$d/pileup" "$d/reads.bam" ref 1 1000150 5 > "$d/pileup.csv"
+```
 
-Input SHA-256 values for the recorded runs
+Group CSV rows by workload, path or framing mode, worker count and lane
+count where present. Take the median of `ns` divided by one million. For
+the file comparison exclude resident rows and use 32 lanes for GPU pileup.
+To repeat the long-read comparison, pass your HiFi BAM to `device_framing`
+with three trials.
 
-- Short BAM and stream source `04dc4b2788b4b3f1861bb54e953912049637cf9db3a9b39f9492f19d69c1b9a6`
-- Long BAM `b1a414b94ce5b71bec920f533e8bc5ff0ab82333ff6ee51187dc0ef566b72ba0`
-- Synthetic BAM `557fe1d1d84ecf3de10fc51f8c7c28b178b8332c40938946eeeb1f8c6edf1b52`
+## Portability and historical experiments
 
-## Next experiments
+Run `bash benchmark/alignments/gpu/check_portability.sh gfx942 gfx1100` to
+cross-compile the BAM device tests. Both AMD targets compiled. Runtime
+checks used NVIDIA hardware only. No CUDA-specific codec library is required.
 
-1. Compare CPU decoding followed by a pinned upload against GPU decoding with the same downstream consumer and CPU budget.
-2. Compare fused GPU reductions with a parallel CPU consumer at matched worker budgets.
-3. For long reads compare cooperative threads per read with one thread per row. For SAM isolate delimiter scanning and numeric parsing. Measure a filter through output compression before proposing writer integration.
+The [research archive](https://github.com/MoSafi2/BlazeSeq/tree/8ab0d74b6b214e632801738507a6ecc5dfe248c3/benchmark/alignments/gpu)
+contains the original raw sweeps, candidate framing algorithms, nvCOMP
+experiments, sorting and conversion prototypes. The measurements there
+predate the current refill behavior.

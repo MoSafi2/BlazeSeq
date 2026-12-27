@@ -50,7 +50,7 @@ if __name__ == "__main__":
     root = (
         Path(sys.argv[1])
         if len(sys.argv) > 1
-        else Path(__file__).parent / "results/fields"
+        else Path(".pixi/alignment-gpu/field-run")
     )
     for path in sorted(root.glob("*.csv")):
         report(path)

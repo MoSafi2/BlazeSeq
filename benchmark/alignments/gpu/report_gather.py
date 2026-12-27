@@ -48,7 +48,7 @@ if __name__ == "__main__":
     root = (
         Path(sys.argv[1])
         if len(sys.argv) > 1
-        else Path(__file__).parent / "results/gather"
+        else Path(".pixi/alignment-gpu/gather-run")
     )
     for path in sorted(root.glob("*.csv")):
         report(path)
