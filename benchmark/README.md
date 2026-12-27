@@ -15,6 +15,12 @@ This document describes all benchmarking options for BlazeSeq. Benchmark numbers
 | **Parser comparison** (gzip, 1 thread) | `pixi run -e benchmark benchmark-gzip-single` | Fair single-threaded comparison |
 | **Plot results** | `pixi run -e benchmark benchmark-plot` | Generate PNGs from JSON in `assets/` |
 
+## FASTQ alignment scoring
+
+The [Needleman–Wunsch benchmark](nw_gpu/README.md) compares a multicore
+CPU and GPU on a 40-base reference. It reports overall and alignment-only
+speedups using the same two workloads as the minimizer benchmark.
+
 ## FASTQ minimizer extraction
 
 The [minimizer benchmark](minimizers/README.md) measures file-to-sketch and

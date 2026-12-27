@@ -27,6 +27,23 @@ def nw_kernel(
         start=start,
     )
     var bases = Span(unsafe_ptr=reference, length=Int(ref_len))
+    # Specialize the common 40-base reference so the compiler can
+    # keep the DP row in registers. Preserve the general reference path.
+    if len(bases) == 40:
+        var cells = Array[Int32, 41](fill=0)
+        comptime for k in range(41):
+            cells[k] = -Int32(k)
+        for t in range(len(query)):
+            var q = query[t]
+            var prev = cells[0]
+            cells[0] = -Int32(t + 1)
+            comptime for k in range(1, 41):
+                var old = cells[k]
+                var diag = prev + (Int32(1) if bases[k - 1] == q else Int32(-1))
+                cells[k] = max(diag, max(old, cells[k - 1]) - 1)
+                prev = old
+        scores[unsafe_offset=tid] = cells[40]
+        return
     # Keep one row. Save the diagonal before overwriting each cell.
     var row = Array[Int32, MAX_REF_LEN + 1](fill=0)
     for i in range(len(bases) + 1):

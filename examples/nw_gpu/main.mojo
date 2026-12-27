@@ -18,15 +18,14 @@ def main() raises:
             var reader = FastqReader(MemoryReader(data.copy()))
             var check = FastqReader(MemoryReader(data^))
             print(
-                check_alignments(ctx, reader, check, reference),
-                "scores verified",
-            )
-        elif len(args) == 2:
-            var reader = FastqReader(String(args[1]))
-            var check = FastqReader(String(args[1]))
-            print(
-                check_alignments(ctx, reader, check, reference),
+                check_alignments(ctx, reader, check^, reference),
                 "scores verified",
             )
         else:
-            raise Error("Expected at most one FASTQ path")
+            for i in range(1, len(args)):
+                var reader = FastqReader(String(args[i]))
+                var check = FastqReader(String(args[i]))
+                print(
+                    check_alignments(ctx, reader, check^, reference),
+                    "scores verified",
+                )

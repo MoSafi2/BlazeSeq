@@ -29,7 +29,7 @@ def assert_alignment(
         var reader = FastqReader(MemoryReader(data.copy()))
         var check = FastqReader(MemoryReader(data^))
         assert_equal(
-            check_alignments(ctx, reader, check, reference, batch_size=2),
+            check_alignments(ctx, reader, check^, reference, batch_size=2),
             len(expected),
         )
 
@@ -43,6 +43,21 @@ def test_packed_boundaries_and_partial_batch() raises:
 def test_matches_mismatches_and_gaps() raises:
     assert_alignment(
         "ACGT", ["ACGT", "ACGA", "ACG", "ACGTT", "TTTT"], [4, 2, 2, 3, -2]
+    )
+
+
+def test_fast_path_reuse() raises:
+    var reference = String("ACGT") * 10
+    assert_alignment(
+        reference,
+        [
+            reference.copy(),
+            String("N") * 40,
+            reference + "A",
+            "A",
+            reference + reference,
+        ],
+        [40, -40, 39, -38, 0],
     )
 
 
