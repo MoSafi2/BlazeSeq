@@ -15,6 +15,12 @@ This document describes all benchmarking options for BlazeSeq. Benchmark numbers
 | **Parser comparison** (gzip, 1 thread) | `pixi run -e benchmark benchmark-gzip-single` | Fair single-threaded comparison |
 | **Plot results** | `pixi run -e benchmark benchmark-plot` | Generate PNGs from JSON in `assets/` |
 
+## FASTQ minimizer extraction
+
+The [minimizer benchmark](minimizers/README.md) measures file-to-sketch and
+compute-only performance for two CPU and two GPU implementations. It includes
+synthetic 150 bp and variable-length 5–40 kb workloads.
+
 ## FASTQ device ingestion
 
 Run the standalone benchmark from the repository root with a supported GPU.

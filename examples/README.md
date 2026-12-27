@@ -92,4 +92,8 @@ in a GPU kernel and checks every score against the original FASTQ.
 pixi run mojo run -I . examples/nw_gpu/main.mojo tests/test_data/fastq_parser/example.fastq
 ```
 
-Use `pixi run check-gpu` to cross-compile the GPU examples without a GPU.
+The [minimizer example](minimizers_gpu/README.md) extracts compact sketches
+from synthetic short and variable-length reads. Its [benchmark](../benchmark/minimizers/README.md)
+compares two GPU strategies with single-thread and multicore CPU extraction.
+
+Use `pixi run check-gpu` to cross-compile the GPU examples, benchmark and tests without a GPU.
