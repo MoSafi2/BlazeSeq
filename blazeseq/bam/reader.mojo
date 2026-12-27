@@ -289,17 +289,21 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         *,
         pinned_bytes: Int = 32 * 1024 * 1024,
         max_records: Int = 65536,
-    ) raises -> BamDeviceBatches[Self.R]:
+        gpu_framing: Bool = False,
+    ) raises -> BamDeviceBatches[Self.R, ctx.target]:
         """Consume this reader for stream-ordered uploads of native BAM records.
 
-        Two staging slots share pinned_bytes, including offsets. Retained
+        CPU framing is the default. Set gpu_framing=True to discover record
+        offsets on the device after host decompression. Two staging slots
+        share pinned_bytes, including host metadata. Retained
         device batches are caller-owned. Field validation stays deferred.
         """
-        return BamDeviceBatches[Self.R](
+        return BamDeviceBatches[Self.R, ctx.target](
             self^.batches(max_records=max_records),
             ctx,
             pinned_bytes,
             max_records,
+            gpu_framing,
         )
 
     # Private helpers

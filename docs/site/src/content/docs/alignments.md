@@ -943,16 +943,19 @@ Staging preserves deferred validation. A host view checks framing and borrows it
 
 ### Stream BAM to the GPU
 
-Use `device_batches(ctx)` for sequential uploads. It consumes the BAM reader like `batches()`. Use `reader^.device_batches(ctx)` for a named reader. The reader decodes BGZF and frames records on the CPU, keeping the existing deferred field checks. Complete records from several input windows can share one upload.
+Use `device_batches(ctx)` for sequential uploads. It consumes the BAM reader like `batches()`. Use `reader^.device_batches(ctx)` for a named reader. The runtime argument `gpu_framing` defaults to `False`. Both modes decompress BGZF on the CPU and defer field content checks. Complete records from several input windows can share one upload.
+
+Set `gpu_framing=True` to build record offsets on the GPU. For seekable BAM files with libdeflate and at least 1 MiB of free input space, the reader can inflate complete BGZF members directly into pinned memory. It drains any header read-ahead, reuses the worker pool and uploads verified ranges in order while later members decompress. Other sources, zlib and small windows retain buffered input. The device checks proposed boundaries against the chain of BAM record lengths and repairs failed segments locally. The reader waits for the record count and complete byte extent before returning each batch. This synchronizes earlier work on the same stream. A record split across windows may be uploaded again. Batch boundaries can differ between modes.
 
 ```mojo
 from blazeseq import BamReader
 from max.gpu.host import DeviceContext
 
-def upload(path: String) raises -> Int:
+def upload(path: String, gpu_framing: Bool = False) raises -> Int:
     with DeviceContext() as ctx:
         var stream = BamReader(path, workers=8).device_batches(
-            ctx, pinned_bytes=32 * 1024 * 1024, max_records=65536
+            ctx, pinned_bytes=32 * 1024 * 1024, max_records=65536,
+            gpu_framing=gpu_framing,
         )
         var pending = stream.next_batch()
         var count = 0
@@ -969,8 +972,8 @@ def upload(path: String) raises -> Int:
 
 - `next_batch()` returns an independent `DeviceBamBatch` with exact lengths, or `None` at EOF. Retained batches consume caller-owned device memory.
 - `read_into(dst)` reuses or grows device buffers. Use the first `dst.num_bytes` bytes and `dst.num_records + 1` offsets. The rest of each allocation may contain stale values. A false result leaves the destination unchanged.
-- Enqueue consumers on the same context stream. Coordinate any other stream explicitly before using or overwriting its buffers. The reader waits on a slot's upload event before refilling it. Synchronize at the end to observe asynchronous errors.
-- The total pinned budget covers two slots including offsets. CPU decode buffers, a pending reader batch and device allocations are separate. If one record cannot fit, call `stream.increase_pinned_limit(larger_total)` and retry on the same stream. A slot needs the record's encoded length plus 16 bytes for two offsets. Reader record-size limits still apply.
+- Enqueue consumers on the same context stream. Coordinate any other stream explicitly before using or overwriting its buffers. With CPU framing the reader waits on a slot's upload event before refilling it. Synchronize at the end to observe asynchronous errors.
+- The total pinned budget covers two slots and host metadata. CPU decode buffers, a pending reader batch and device allocations are separate. If one record cannot fit, call `stream.increase_pinned_limit(larger_total)` and retry on the same stream. CPU framing needs the encoded length plus 16 bytes per slot. GPU framing reserves 24 bytes total for status and divides the remainder between the two data slots. Each slot must fit a complete record. Reader record-size limits still apply.
 - Use `stream.header()` for the dictionary. After successful exhaustion, `stream.missing_eof_marker()` reports missing BGZF termination. Use explicit reads for error handling. Iteration reports an error to stderr and stops.
 
 ### Read BAM fields inside a kernel

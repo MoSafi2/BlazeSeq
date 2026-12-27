@@ -50,6 +50,7 @@ Index construction requires coordinate order and a matching reference dictionary
 | --- | --- | --- |
 | Native host batch representation | LF-terminated text and N + 1 Int64 offsets | Length-prefixed records and N + 1 Int64 offsets |
 | Automatic asynchronous, double-buffered upload | Experiment only | `reader.device_batches(ctx)` with owned or reusable batches |
+| GPU record framing | No | Optional `reader.device_batches(ctx, gpu_framing=True)` with local recovery |
 | Device-native fields | Experimental SEQ scan only | Core fields, names, packed sequence, scores, CIGAR and auxiliary lookup |
 | Typed device tag conversion | No | Integer scalars. Other payloads available as bytes |
 | Gather by device row ID, including repeats | No | DeviceBamGather |
@@ -58,7 +59,7 @@ Index construction requires coordinate order and a matching reference dictionary
 | GPU BGZF decompression and compression | No public codec | nvCOMP experiments only, deferred |
 | GPU-only parsing from compressed input | No public reader | Experiment only |
 
-The public BAM pipeline uses CPU BGZF codecs and CPU record framing. Same-stream device reuse is safe after submission. Flush before unordered reuse and check writer close for delayed errors. GPU measurements on this branch used NVIDIA hardware. All four BAM GPU test programs cross-compiled for AMD gfx942 and gfx1100. AMD runtime behavior remains unverified. The installed Mojo 1.3 compiler has no Intel GPU target. See [GPU input](../alignments/#stream-bam-to-the-gpu), [gather](../alignments/#gather-records-on-the-gpu) and [GPU output](../alignments/#write-a-device-batch-to-bam).
+BGZF codecs run on the CPU. Record framing defaults to the CPU. GPU framing waits for the record count and complete byte extent before returning each batch. Same-stream device reuse is safe after submission. Flush before unordered reuse and check writer close for delayed errors. GPU measurements on this branch used NVIDIA hardware. The GPU framing and aggregation benchmarks cross-compiled for AMD gfx942. AMD runtime behavior remains unverified. The installed Mojo 1.3 compiler has no Intel GPU target. See [GPU input](../alignments/#stream-bam-to-the-gpu), [gather](../alignments/#gather-records-on-the-gpu) and [GPU output](../alignments/#write-a-device-batch-to-bam).
 
 ## Remaining work
 

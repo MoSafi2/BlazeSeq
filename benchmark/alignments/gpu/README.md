@@ -1,5 +1,19 @@
 # SAM and BAM GPU experiments
 
+[Coverage and pileup with GPU framing](pipeline.md) measures end-to-end effects of direct BGZF decompression and overlapping uploads.
+
+[Public BAM device framing](device-framing.md) compares both runtime settings across worker counts.
+
+[Localized BAM recovery](recovery.md) compares repairing failed segments with retrying a whole window.
+
+[Exact BAM framing](exact.md) measures the cost of following length words without speculative record starts.
+
+[BGZF block starts as anchors](anchors.md) tests whether the benefit survives changing the writer layout.
+
+[Portable Mojo BAM framing](framing.md) compares device-side boundary discovery with the current public adapter.
+
+[Coverage and nucleotide pileup](../../../examples/bam_gpu_pileup/README.md) compares resident aggregation, file-to-array times and fresh processes.
+
 [GPU portability and SAM staging](portability.md) covers AMD cross-builds, the Intel toolchain gap and SAM text versus sequence-only transfers.
 
 [Automatic asynchronous BAM transfers](async.md) measures the default reader and writer against a per-batch wait.
