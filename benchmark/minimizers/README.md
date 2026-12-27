@@ -1,23 +1,36 @@
 # FASTQ to compact minimizer sketches
 
-On an RTX 4070 and Core i7-13700K, **count–scan–write was 3.10× faster
-than the 16-worker CPU baseline on 150 bp reads and 4.51× faster on
+On an RTX 4070 and Core i7-13700K, **count–scan–write was 3.00× faster
+than the 16-worker CPU baseline on 150 bp reads and 4.58× faster on
 variable-length reads**. These measurements cover uncompressed synthetic
 files on tmpfs, from opening each file through the last host-visible sketch.
 Storage, data distribution and hardware can change the result.
 
 ## Reproduce
 
-Run from the repository root. Allow about 1.3 GB for generated data.
-Use a fresh directory on tmpfs to reproduce the storage conditions.
+Run from the repository root. Each full workload targets **3 billion
+bases**. The short file contains 20 million reads. The variable-length
+file ends after the first complete read that reaches the target.
+The [small example](../../examples/minimizers_gpu/README.md) still uses
+3 million bases per dataset.
+
+Allow 6.5 GB for one input at a time, or 13 GB to keep both. Use a fresh
+directory on tmpfs to reproduce the storage conditions. On Linux, the
+commands below keep the executable outside `/dev/shm` so they also work
+when that filesystem is mounted with `noexec`.
 
 ```bash
-data=$(mktemp -d)
-python3 examples/minimizers_gpu/generate.py "$data" --full
-pixi run mojo build --Werror -O3 -I . benchmark/minimizers/main.mojo -o "$data/bench"
-"$data/bench" "$data/short.fastq" > "$data/short.txt"
-"$data/bench" "$data/long.fastq" > "$data/long.txt"
-python3 benchmark/minimizers/report.py "$data/short.txt" "$data/long.txt"
+set -eu
+data=$(mktemp -d /dev/shm/minimizers.XXXXXXXX)
+work=$(mktemp -d)
+pixi run mojo build --Werror -O3 -I . benchmark/minimizers/main.mojo -o "$work/bench"
+for name in short long; do
+    python3 examples/minimizers_gpu/generate.py "$data" --full --dataset "$name"
+    "$work/bench" "$data/$name.fastq" > "$work/$name.txt"
+    rm "$data/$name.fastq"
+done
+rmdir "$data"
+python3 benchmark/minimizers/report.py "$work/short.txt" "$work/long.txt"
 ```
 
 To inspect the recorded runs without a GPU, run
@@ -32,21 +45,66 @@ Ranges are the smallest and largest wall times. Throughput uses input bases.
 
 | Reads | Path | Wall ms | Range ms | Compute ms | M bases/s | Peak device buffers MiB |
 |---|---|---:|---:|---:|---:|---:|
-| 150 bp | CPU single | 3373.05 | 3356.91–3407.45 | 3309.66 | 88.9 | — |
-| | CPU 16 workers | 558.63 | 548.97–565.40 | 453.01 | 537.0 | — |
-| | GPU count–scan–write | 180.41 | 179.57–181.78 | 21.85 | 1662.9 | 31.3 |
-| | GPU extract–scan–gather | 183.30 | 180.26–183.66 | 24.88 | 1636.7 | 61.3 |
-| 5–40 kb | CPU single | 3640.92 | 3629.89–3644.84 | 3592.30 | 82.4 | — |
-| | CPU 16 workers | 602.82 | 585.36–749.08 | 534.15 | 497.7 | — |
-| | GPU count–scan–write | 133.53 | 131.45–135.65 | 25.41 | 2246.7 | 61.0 |
-| | GPU extract–scan–gather | 135.53 | 132.23–137.58 | 26.07 | 2213.6 | 119.0 |
+| 150 bp | CPU single | 33668.51 | 33645.01–33672.39 | 33048.66 | 89.1 | — |
+| | CPU 16 workers | 5312.10 | 5251.36–5824.33 | 4412.97 | 564.7 | — |
+| | GPU count–scan–write | 1767.98 | 1738.12–1773.01 | 235.08 | 1696.9 | 31.3 |
+| | GPU extract–scan–gather | 1767.64 | 1760.68–1777.29 | 231.96 | 1697.2 | 61.3 |
+| 5–40 kb | CPU single | 36445.39 | 36373.04–36461.32 | 35846.62 | 82.3 | — |
+| | CPU 16 workers | 6213.43 | 6094.30–6574.96 | 5373.37 | 482.8 | — |
+| | GPU count–scan–write | 1356.56 | 1344.64–1370.21 | 241.47 | 2211.5 | 61.0 |
+| | GPU extract–scan–gather | 1335.67 | 1330.92–1365.46 | 237.56 | 2246.1 | 119.0 |
 
-The geometric mean speedup over multicore was 3.739× for count–scan–write
-and 3.682× for extract–scan–gather. Their ranges overlap. The
+The geometric mean speedup over multicore was 3.710× for count–scan–write
+and 3.739× for extract–scan–gather. Their ranges overlap. The
 [example](../../examples/minimizers_gpu/README.md) uses count–scan–write
 for both workloads because it also avoids 30.0 and 57.9 MiB of temporary
 storage. It recomputes minimizers after the scan. Gather stores candidates
 in per-chunk regions and copies them into compact arrays after the same scan.
+
+Compute alone sped up by 18.8× on short reads and 22.3× on long reads
+against the multicore CPU. The CPU spent most of its time extracting
+sketches. The GPU pipeline spent most of its time preparing the input.
+
+## Where the GPU path spends time
+
+This separate diagnostic build times count–scan–write with extra barriers
+between transfers. Values are means of five warm runs so the rows add up
+before rounding. Percentages use the diagnostic total for each workload.
+Use the uninstrumented wall medians above for speedups.
+
+| Phase | 150 bp ms | Share | 5–40 kb ms | Share |
+|---|---:|---:|---:|---:|
+| File reads | 495.25 | 27.3% | 472.30 | 34.9% |
+| FASTQ scan, validation and staging¹ | 666.33 | 36.7% | 201.03 | 14.9% |
+| DNA2N packing | 122.71 | 6.8% | 124.25 | 9.2% |
+| Upload bases and endpoints | 63.04 | 3.5% | 64.74 | 4.8% |
+| Count minima | 94.23 | 5.2% | 92.14 | 6.8% |
+| Exclusive scan | 40.67 | 2.2% | 27.35 | 2.0% |
+| Write sketches | 94.41 | 5.2% | 107.54 | 8.0% |
+| Download offsets | 7.79 | 0.4% | 6.24 | 0.5% |
+| Allocate host outputs | 0.55 | <0.1% | 0.33 | <0.1% |
+| Download hashes | 150.17 | 8.3% | 168.19 | 12.4% |
+| Download positions | 77.30 | 4.3% | 85.67 | 6.3% |
+| Other setup and synchronization² | 3.16 | 0.2% | 1.93 | 0.1% |
+| Total | 1,815.62 | 100.0% | 1,351.71 | 100.0% |
+
+The two inputs contain nearly the same number of bases. Short reads
+require processing 20 million records instead of 186,511. The scan,
+validation and staging group took 465 ms longer on short reads. The
+packing and upload times changed by less than 2 ms each.
+
+¹ Host fill time minus file reads and packing. This includes scanning,
+validation, buffer management and copying bases into staging scratch.
+Timing every record separately would perturb the short-read run.
+
+² The remainder includes opening the reader, device buffer preparation,
+other synchronization and the batch loop. File time measures reads from
+tmpfs. Upload and download times include host submission and waiting.
+
+[Diagnostic samples](results/detail.csv) are in nanoseconds. The probe
+timed `FileReader.read_into`, each `_pack` call and `DeviceBatches._fill`.
+It synchronized after slot upload, each kernel phase, host output allocation
+and each download. The extra probes were confined to a temporary build.
 
 ## Inputs and verification
 
@@ -57,8 +115,8 @@ last read. This models HiFi-inspired length variation only.
 
 | File | Reads | Bases | Verified entries |
 |---|---:|---:|---:|
-| [Short run](results/short.txt) | 2,000,000 | 300,000,000 | 47,832,279 |
-| [Long run](results/long.txt) | 18,636 | 300,004,765 | 54,498,994 |
+| [Short run](results/short.txt) | 20,000,000 | 3,000,000,000 | 478,295,330 |
+| [Long run](results/long.txt) | 186,511 | 3,000,003,929 | 544,973,171 |
 
 Before timing, compare both GPU paths and the multicore shards with the
 single-thread algorithm, including positions, hashes and per-read counts.
@@ -83,7 +141,7 @@ exercise both strategies, buffer reuse and partial final batches.
 - Separate profiles time CPU extraction on staged data and GPU passes on
   resident packed inputs. GPU phase times include launch and synchronization
   overhead. Staging combines input, packing and upload. It accounted for
-  136 ms on short reads and 83 ms on long reads for count–scan–write.
+  1,325 ms on short reads and 877 ms on long reads for count–scan–write.
   Independent phase medians need not sum to the wall median.
 - Profiling motivated a grouped scan for short reads and parallel chunks
   within long reads. Both strategies use the same chunk boundaries and

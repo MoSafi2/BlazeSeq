@@ -29,12 +29,18 @@ def generate(path: Path, target: int, long_reads: bool) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--full", action="store_true", help="300M bases per file")
+    parser.add_argument("--full", action="store_true", help="3 billion bases per file")
+    parser.add_argument(
+        "--dataset",
+        choices=("short", "long", "both"),
+        default="both",
+        help="Generate one workload at a time to limit temporary storage",
+    )
     args = parser.parse_args()
     args.directory.mkdir(parents=True, exist_ok=True)
-    for name in ("short", "long"):
+    for name in ("short", "long") if args.dataset == "both" else (args.dataset,):
         generate(
             args.directory / f"{name}.fastq",
-            300_000_000 if args.full else 3_000_000,
+            3_000_000_000 if args.full else 3_000_000,
             name == "long",
         )
