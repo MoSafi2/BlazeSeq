@@ -5,7 +5,7 @@ from std.time import perf_counter_ns
 from max.algorithm import parallelize
 from max.gpu.host import DeviceContext
 from blazeseq import FastqReader
-from examples.nw_gpu.execution import run_gpu, Scores, RECORDS
+from benchmark.nw_gpu.execution import run_gpu, Scores, RECORDS
 
 
 def cpu_score(reference: Span[Byte, _], query: Span[Byte, _]) -> Int32:

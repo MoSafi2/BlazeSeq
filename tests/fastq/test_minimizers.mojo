@@ -1,7 +1,7 @@
 """Check the rolling minimizer deque against direct enumeration."""
 
 from std.testing import assert_equal, TestSuite
-from examples.minimizers_gpu.cpu import K, W, WIDTH, mix, Sketch
+from benchmark.minimizers.cpu import K, W, WIDTH, mix, Sketch
 
 
 def sketch_inputs() -> List[String]:

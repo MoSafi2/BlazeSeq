@@ -4,7 +4,7 @@ from std.time import perf_counter_ns
 from blazeseq import FastqReader, Seq, Encoding
 from blazeseq.io import Reader
 from max.gpu.host import DeviceContext
-from examples.nw_gpu.kernels import MAX_REF_LEN, needleman_wunsch_cpu, nw_kernel
+from benchmark.nw_gpu.kernels import MAX_REF_LEN, needleman_wunsch_cpu, nw_kernel
 
 comptime RECORDS = 65536
 comptime PINNED = 128 * 1024 * 1024
@@ -28,7 +28,7 @@ def run_gpu[
     expected: Span[Int32, _],
     batch_size: Int = RECORDS,
 ) raises -> Scores:
-    """Check against raw views in the example or precomputed scores in the benchmark.
+    """Check against raw views in tests or precomputed scores in the benchmark.
     """
     var n = reference.byte_length()
     if n < 1 or n > MAX_REF_LEN:

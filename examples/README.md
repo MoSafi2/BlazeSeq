@@ -97,17 +97,13 @@ pixi run mojo run -I . examples/device_batches.mojo "$sample"
 pixi run mojo run -I . examples/fastq_columns.mojo "$sample"
 ```
 
-The [alignment example](nw_gpu/README.md) reads packed sequences directly
-in a GPU kernel and checks every score against the original FASTQ.
-Its [benchmark](../benchmark/nw_gpu/README.md) reports overall and
-alignment-only speedups against a multicore CPU.
+Both of these examples print one value per read in input order.
+[Needleman–Wunsch](nw_gpu/README.md) prints a global alignment score.
+[Minimizers](minimizers_gpu/README.md) prints the number of selected positions.
 
 ```bash
-pixi run mojo run -I . examples/nw_gpu/main.mojo tests/test_data/fastq_parser/example.fastq
+pixi run mojo run -I . examples/nw_gpu/main.mojo "$sample"
+pixi run mojo run -I . examples/minimizers_gpu/main.mojo "$sample"
 ```
-
-The [minimizer example](minimizers_gpu/README.md) extracts compact sketches
-from synthetic short and variable-length reads. Its [benchmark](../benchmark/minimizers/README.md)
-compares two GPU strategies with single-thread and multicore CPU extraction.
 
 Use `pixi run check-gpu` to cross-compile the GPU examples, benchmarks and tests without a GPU.

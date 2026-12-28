@@ -1,1 +1,1 @@
-"""Compact minimizer sketches from BlazeSeq FASTQ batches."""
+"""Count minimizer positions in FASTQ reads."""

@@ -5,8 +5,8 @@ from std.time import perf_counter_ns
 from max.algorithm import parallelize
 from max.gpu.host import DeviceContext
 from blazeseq import FastqReader
-from examples.minimizers_gpu.cpu import Sketch
-from examples.minimizers_gpu.execution import Stats, run_gpu, RECORDS
+from benchmark.minimizers.cpu import Sketch
+from benchmark.minimizers.execution import Stats, run_gpu, RECORDS
 
 
 def cpu[

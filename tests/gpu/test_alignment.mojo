@@ -1,11 +1,11 @@
-"""Check the example kernel against known scores and the CPU reference."""
+"""Check the benchmark kernel against known scores and the CPU reference."""
 
 from blazeseq import FastqReader, MemoryReader
 from max.gpu.host import DeviceContext
 from std.sys import has_accelerator
 from std.testing import assert_equal, TestSuite
-from examples.nw_gpu.execution import check_alignments
-from examples.nw_gpu.kernels import needleman_wunsch_cpu
+from benchmark.nw_gpu.execution import check_alignments
+from benchmark.nw_gpu.kernels import needleman_wunsch_cpu
 
 
 def assert_alignment(

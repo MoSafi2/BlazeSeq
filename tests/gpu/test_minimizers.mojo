@@ -4,7 +4,7 @@ from std.sys import has_accelerator
 from std.testing import assert_equal, TestSuite
 from max.gpu.host import DeviceContext
 from blazeseq import FastqReader, MemoryReader
-from examples.minimizers_gpu.execution import run_gpu
+from benchmark.minimizers.execution import run_gpu
 from tests.fastq.test_minimizers import sketch_inputs
 
 
