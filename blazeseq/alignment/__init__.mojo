@@ -3,7 +3,12 @@
 from blazeseq.features import Region
 
 from .binning import IndexMetadata
-from .decoded import DecodedAlignment, DecodedAlignmentView, DecodedCigar
+from .decoded import (
+    DecodedAlignment,
+    DecodedAlignmentBatch,
+    DecodedAlignmentView,
+    DecodedCigar,
+)
 from .decoded_tags import DecodedTag, DecodedTags
 from .fields import (
     AlignmentBases,

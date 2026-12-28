@@ -383,7 +383,7 @@ def test_parallel_query_to_decoded_batches() raises:
     var hits = r.query(idx, "r", 1, 2)
     assert_true(Bool(hits.next_view()))
     var total = 0
-    for batch in r^.batches[decoded=True](max_records=127):
+    for batch in r^.decoded_batches(max_records=127):
         total += len(batch)
     assert_equal(total, 7000)
 

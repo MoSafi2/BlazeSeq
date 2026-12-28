@@ -48,6 +48,18 @@ pixi run mojo run -I . examples/checked_alignments.mojo sam tests/test_data/alig
 pixi run mojo run -I . examples/checked_alignments.mojo bam tests/test_data/alignment/reads.bam
 ```
 
+## Compute coverage and pileup from BAM
+
+The [BAM GPU example](bam_gpu_pileup/README.md) aggregates a reference
+interval across device batches. Start with depth, then add nucleotide,
+strand, deletion and quality counts.
+
+```bash
+bam=tests/test_data/alignment/reads.bam
+pixi run mojo run -I . examples/bam_gpu_pileup/main.mojo "$bam" chr1 1 5 --check
+pixi run mojo run -I . examples/bam_gpu_pileup/main.mojo "$bam" chr1 1 5 --pileup --check
+```
+
 ## Write FASTQ
 
 [example_fastq_writer.mojo](example_fastq_writer.mojo) with no arguments
@@ -80,4 +92,4 @@ in a GPU kernel and checks every score against the original FASTQ.
 pixi run mojo run -I . examples/nw_gpu/main.mojo tests/test_data/fastq_parser/example.fastq
 ```
 
-Use `pixi run check-gpu` to cross-compile both examples without a GPU.
+Use `pixi run check-gpu` to cross-compile the GPU examples without a GPU.

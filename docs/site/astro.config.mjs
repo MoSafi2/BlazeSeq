@@ -21,7 +21,8 @@ export default defineConfig({
           label: 'User Guide',
           items: [
             { label: 'Read FASTQ', link: '/reading/' },
-            { label: 'Read SAM and BAM', link: '/alignments/' },
+            { label: 'Read and write SAM and BAM', link: '/alignments/' },
+            { label: 'SAM and BAM support', link: '/alignment-support/' },
             { label: 'Write records', link: '/writing/' },
             { label: 'Stage FASTQ for a GPU', link: '/device-batches/' },
           ],
