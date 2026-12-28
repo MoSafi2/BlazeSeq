@@ -82,9 +82,16 @@ Stream complete records with `reader.device_batches(ctx)` or choose a layout suc
 
 Start with [15-mer counting](examples/device_batches.mojo), [selective downloads](examples/fastq_columns.mojo) and the [GPU lifecycle guide](docs/site/src/content/docs/device-batches.md).
 
+## Stream BAM to a GPU
+
+Use `reader^.device_batches(ctx)` to stream native BAM records. Each batch owns
+record bytes and offsets. Download a batch with `batch.copy_to_host(ctx)`
+or use `DeviceBamBatchView` in a kernel. Start with [BAM device batches](examples/bam_device_batches.mojo)
+and then try [coverage and pileup](examples/bam_gpu_pileup/README.md).
+
 ## Read and write SAM and BAM
 
-Use `SamReader` for plain or gzip-compressed SAM and `BamReader` for BGZF-compressed BAM. Both support sequential reads in Mojo. Coordinate-sorted BGZF SAM and BAM support BAI and CSI queries. Compare the [SAM and BAM support matrix](docs/site/src/content/docs/alignment-support.md) for batch, GPU and indexing coverage. Try the [GPU coverage and pileup example](examples/bam_gpu_pileup/README.md) for per-position counts from native BAM batches. See the [alignment guide](docs/site/src/content/docs/alignments.md) for checked reads and record lifetimes.
+Use `SamReader` for plain or gzip-compressed SAM and `BamReader` for BGZF-compressed BAM. Both support sequential reads in Mojo. Coordinate-sorted BGZF SAM and BAM support BAI and CSI queries. Compare the [SAM and BAM support matrix](docs/site/src/content/docs/alignment-support.md) for batch, GPU and indexing coverage. See the [alignment guide](docs/site/src/content/docs/alignments.md) for checked reads and record lifetimes.
 
 ```bash
 pixi run mojo run -I . examples/checked_alignments.mojo bam tests/test_data/alignment/reads.bam

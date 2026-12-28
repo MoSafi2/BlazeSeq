@@ -15,6 +15,11 @@ Parser and throughput tasks save generated files under `benchmark/results/`, inc
 | **Parser comparison** (gzip, 1 thread) | `pixi run -e benchmark benchmark-gzip-single` | Fair single-threaded comparison |
 | **Plot results** | `pixi run -e benchmark benchmark-plot` | Generate PNGs from JSON in `benchmark/results/assets/` |
 
+## BAM on the GPU
+
+The [BAM benchmarks](alignments/gpu/README.md) cover record framing, field
+access, gathering, rewriting, coverage and pileup.
+
 ## FASTQ alignment scoring
 
 The [Needleman–Wunsch benchmark](nw_gpu/README.md) compares a multicore

@@ -55,18 +55,6 @@ pixi run mojo run -I . examples/checked_alignments.mojo sam tests/test_data/alig
 pixi run mojo run -I . examples/checked_alignments.mojo bam tests/test_data/alignment/reads.bam
 ```
 
-## Compute coverage and pileup from BAM
-
-The [BAM GPU example](bam_gpu_pileup/README.md) aggregates a reference
-interval across device batches. Start with depth, then add nucleotide,
-strand, deletion and quality counts.
-
-```bash
-bam=tests/test_data/alignment/reads.bam
-pixi run mojo run -I . examples/bam_gpu_pileup/main.mojo "$bam" chr1 1 5 --check
-pixi run mojo run -I . examples/bam_gpu_pileup/main.mojo "$bam" chr1 1 5 --pileup --check
-```
-
 ## Write FASTQ
 
 [example_fastq_writer.mojo](example_fastq_writer.mojo) with no arguments
@@ -84,7 +72,7 @@ This reserializes records with a bare `+` line and LF endings. A read
 failure can leave a valid file containing only the completed records.
 Check the exit status before using the output.
 
-## GPU examples
+## FASTQ on the GPU
 
 Start with [counting 15-mers](device_batches.mojo). The kernel gets one
 packed read with `reads[i]`. Each N restarts the count. The fixture has 33
@@ -105,5 +93,30 @@ Both of these examples print one value per read in input order.
 pixi run mojo run -I . examples/nw_gpu/main.mojo "$sample"
 pixi run mojo run -I . examples/minimizers_gpu/main.mojo "$sample"
 ```
+
+## BAM on the GPU
+
+Start with [BAM device batches](bam_device_batches.mojo). The reader uploads
+native BAM records. The example downloads each batch and prints its size
+and the first read name. The fixture prints `3 records, first read pair1`.
+Keep the stream header to interpret reference IDs.
+
+```bash
+pixi run mojo run -I . examples/bam_device_batches.mojo tests/test_data/alignment/reads.bam
+```
+
+### Compute coverage and pileup from BAM
+
+The [BAM GPU example](bam_gpu_pileup/README.md) aggregates a reference
+interval across device batches. Start with depth, then add nucleotide,
+strand, deletion and quality counts.
+
+```bash
+bam=tests/test_data/alignment/reads.bam
+pixi run mojo run -I . examples/bam_gpu_pileup/main.mojo "$bam" chr1 1 5 --check
+pixi run mojo run -I . examples/bam_gpu_pileup/main.mojo "$bam" chr1 1 5 --pileup --check
+```
+
+## Check the GPU examples
 
 Use `pixi run check-gpu` to cross-compile the GPU examples, benchmarks and tests without a GPU.

@@ -6,6 +6,7 @@ description: Choose FASTQ columns, control pinned memory and manage device batch
 Choose the FASTQ fields your kernel needs. BlazeSeq packs and uploads them
 on the context stream. You choose the kernel, launch geometry and output.
 See `examples/device_batches.mojo` for a complete 15-mer counter.
+For native BAM records, see [Stream BAM to the GPU](../alignments/#stream-bam-to-the-gpu).
 
 ## Access a read in a kernel
 
@@ -26,19 +27,14 @@ def main() raises:
     with DeviceContext() as ctx:
         var reader = FastqReader("reads.fastq.gz")
         var batches = reader.device_batches[Reads](ctx, max_records=4096)
-        var dst = ctx.enqueue_create_buffer[.int64](4096)
-        var host = ctx.enqueue_create_host_buffer[.int64](4096)
         while case .some(batch) = batches.next_batch():
             var n = len(batch)
+            var dst = ctx.enqueue_create_buffer[.int64](n)
             ctx.enqueue_function[lengths](
                 batch.view(), dst, grid_dim=(n + 127) // 128, block_dim=128
             )
-            ctx.enqueue_copy(
-                host.create_sub_buffer[.int64](0, n),
-                dst.create_sub_buffer[.int64](0, n),
-            )
-            ctx.synchronize()
-            print(n, "reads, first length", host[0])
+            with dst.map_to_host() as host:
+                print(n, "reads, first length", host[0])
 ```
 
 `len(batch)` reads host metadata. `batch.view()` borrows the live columns

@@ -1,7 +1,7 @@
 # BAM coverage and nucleotide pileup
 
 Start with coverage to learn how to walk a CIGAR on the GPU. Use pileup
-to see where parallel work on individual bases pays off. Both modes use
+to count nucleotides at each position. Both modes use
 the same streaming BAM reader and keep the counters on device across batches.
 
 ## Run the example
@@ -52,8 +52,7 @@ native records asynchronously and reuses the device batch on one stream.
 
 Coverage assigns one thread per alignment. Each clipped aligned run adds
 one at its start and subtracts one just beyond its end. A host prefix sum
-after download reconstructs depth. This efficient CPU algorithm makes the
-extra GPU transfers hard to justify for coverage alone.
+after download reconstructs depth.
 
 Pileup assigns 32 threads per alignment. Each thread handles every 32nd
 base of a run. Independent relaxed atomic adds are safe because readers
@@ -63,26 +62,4 @@ coverage and 64 for pileup, on each of host and device. Choose an interval
 that fits. The input BAM itself can exceed VRAM. A small interval still
 requires a full scan.
 
-## Run the pileup benchmark
-
-Run in a Pixi shell with samtools 1.25 on PATH and the example built as above.
-The generator below writes into a fresh temporary directory. The large
-CLI test needs additional time and disk space.
-
-```bash
-pixi shell
-b=benchmark/alignments/gpu
-d=$(mktemp -d)
-mojo build -I . "$b/bam_pileup.mojo" -o "$d/bench"
-for n in 100000 1000000; do
-    PYTHONPATH=tests/alignments python -c "from pathlib import Path; from datasets import generate; generate(Path('$d/$n.sam'), $n, 67, 150, True)"
-    samtools view -b --no-PG -o "$d/$n.bam" "$d/$n.sam"
-    samtools index "$d/$n.bam"
-    "$d/bench" "$d/$n.bam" ref 1 "$((n+150))" 5 > "$d/$n.csv"
-done
-python "$b/pileup_cli.py" /tmp/bam-pileup "$d/100000.bam" 100150
-f="$d/1000000.bam"
-samtools merge --no-PG -o "$d/dense.bam" "$f" "$f" "$f" "$f" "$f"
-samtools index "$d/dense.bam"
-python "$b/pileup_cli.py" /tmp/bam-pileup "$d/dense.bam" 1000150 --trials 3
-```
+See [BAM GPU benchmarks](../../benchmark/alignments/gpu/README.md) for larger workloads.
