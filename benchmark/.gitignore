@@ -1,4 +1,8 @@
-bench_results/*
+bench_results/
+results/
+*.tsv
+*.csv
+/readers/results.md
 fastq-parser/kseq_runner/kseq_runner
 fastq-parser/kseq_runner/kseq_gzip_runner
 fastq-parser/run_blazeseq

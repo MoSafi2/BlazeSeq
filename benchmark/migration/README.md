@@ -8,4 +8,4 @@ done
 pixi run -e dev python benchmark/migration/python_counts.py /tmp/blaze-input
 ```
 
-At 7cb7148b with Mojo 1.2.0 (2016d0cd), MAX 26.7.0, i7-13700K CPUs 0–23, default serial settings, build succeeded and CPU tests recorded 548 passes. Both schemas yielded 0 empty and 3 valid records (batch sizes 2 and 1). On a bad header at record 2 direct reads and Python raised, ordinary Mojo records/views stopped after one, and batch iteration lost the partial batch. Truncated quality was accepted by default. Direct reads could raise EOF after a complete final row. Missing paths failed on open. The bulk plain workload counts 100000 rows and prints elapsed nanoseconds for successful loops. This microbenchmark excludes compressed and FASTA timing.
+The plain FASTQ workload counts 100,000 rows and prints elapsed nanoseconds for each successful loop.

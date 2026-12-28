@@ -14,6 +14,7 @@ Format = Literal["plain", "gz"]
 Workload = Literal["parser", "batch_vs_paraseq"]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+RESULTS_DIR = REPO_ROOT / "benchmark/results"
 WORKER_SCRIPT = REPO_ROOT / "benchmark/fastq-parser/run_benchmarks.sh"
 PLOT_SCRIPT = REPO_ROOT / "benchmark/scripts/plot_benchmark_results.py"
 
@@ -260,7 +261,7 @@ def run_benchmark_once(
                 "--repo-root",
                 str(REPO_ROOT),
                 "--assets-dir",
-                str(REPO_ROOT / "assets"),
+                str(RESULTS_DIR / "assets"),
                 "--json",
                 str(tmp_json_path),
                 "--runs",
@@ -294,7 +295,8 @@ def run_benchmark_once(
             effective_format=effective_format,
             gzip_threads=gzip_threads,
         )
-        out_path = REPO_ROOT / f"{stem}.json"
+        RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+        out_path = RESULTS_DIR / f"{stem}.json"
         out_path.write_text(json.dumps(result["hyperfine_json"]), encoding="utf-8")
     return result
 
@@ -333,7 +335,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     run_p.add_argument(
         "--write-artifacts",
         action="store_true",
-        help="Write stable benchmark JSON artifacts (<stem>.json) to repo root.",
+        help="Write stable benchmark JSON artifacts (<stem>.json) to benchmark/results/.",
     )
 
     return p

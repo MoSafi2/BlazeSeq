@@ -21,6 +21,8 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$REPO_ROOT"
+RESULTS_DIR="$REPO_ROOT/benchmark/results"
+mkdir -p "$RESULTS_DIR"
 
 # Ensure common tool install locations are on PATH
 export PATH="${HOME}/.cargo/bin:${HOME}/.local/bin:${PATH}"
@@ -139,8 +141,8 @@ done
 echo "Reference counts: ${ref:- (none; one or more runs failed)}"
 
 # --- Hyperfine (9 combinations) ---
-RESULTS_MD="$REPO_ROOT/throughput_validation_benchmark_results.md"
-RESULTS_JSON="$REPO_ROOT/throughput_validation_benchmark_results.json"
+RESULTS_MD="$RESULTS_DIR/throughput_validation_benchmark_results.md"
+RESULTS_JSON="$RESULTS_DIR/throughput_validation_benchmark_results.json"
 
 echo "Running hyperfine (warmup=${WARMUP_RUNS}, runs=${HYPERFINE_RUNS}) ..."
 hyperfine_cmd \
@@ -159,14 +161,14 @@ hyperfine_cmd \
     -n "views/ascii_quality" "$RUNNER_BIN $BENCH_FILE views ascii_quality"
 
 echo ""
-echo "Results written to throughput_validation_benchmark_results.md and throughput_validation_benchmark_results.json"
+echo "Results written to $RESULTS_DIR"
 
 # --- Plot grouped results ---
 if command -v python >/dev/null 2>&1; then
     RECORDS="${ref%% *}"
     python "$REPO_ROOT/benchmark/scripts/plot_benchmark_results.py" \
         --repo-root "$REPO_ROOT" \
-        --assets-dir "$REPO_ROOT/assets" \
+        --assets-dir "$RESULTS_DIR/assets" \
         --json "$RESULTS_JSON" \
         --runs "${HYPERFINE_RUNS}" \
         --size-gb 3 \

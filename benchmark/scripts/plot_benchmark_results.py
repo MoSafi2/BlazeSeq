@@ -30,8 +30,8 @@ DEFAULT_JSON_PATHS = [
     "benchmark/results/benchmark_results.json",
     "benchmark/results/benchmark_results_gzip.json",
     "benchmark/results/benchmark_results_gzip_single.json",
-    "benchmark/throughput_benchmark_results.json",
-    "benchmark/throughput_memory_benchmark_results.json",
+    "benchmark/results/throughput_benchmark_results.json",
+    "benchmark/results/throughput_memory_benchmark_results.json",
     "benchmark/results/throughput_validation_benchmark_results.json",
 ]
 

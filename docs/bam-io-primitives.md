@@ -45,7 +45,7 @@ The writer retains the source allocation until its download completes. Queue wor
 
 ## Research and scope
 
-The [current benchmarks](../benchmark/alignments/gpu/README.md) cover transfer, framing, field access, gathering and end-to-end output. The [research archive](https://github.com/MoSafi2/BlazeSeq/tree/8ab0d74b6b214e632801738507a6ecc5dfe248c3/benchmark/alignments/gpu) preserves raw measurements and superseded prototypes.
+The [current benchmarks](../benchmark/alignments/gpu/README.md) cover transfer, framing, field access, gathering and end-to-end output.
 
 - **Framing.** A BGZF boundary may land inside a BAM record. The optional GPU path checks speculative boundaries against the record-length chain and retries ambiguous regions locally. CPU framing remains the default.
 - **Compression.** The nvCOMP experiments explored GPU BGZF codecs. The public path uses CPU codecs, preserving the existing integrity checks and support for systems without CUDA.

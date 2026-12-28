@@ -10,6 +10,8 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$REPO_ROOT"
+RESULTS_DIR="$REPO_ROOT/benchmark/results"
+mkdir -p "$RESULTS_DIR"
 
 export PATH="${HOME}/.cargo/bin:${HOME}/.local/bin:${PATH}"
 if [ -n "${CONDA_PREFIX}" ] && [ -d "${CONDA_PREFIX}/bin" ]; then
@@ -36,7 +38,6 @@ if ! pixi run mojo build -I . -o "$RUNNER_BIN" "$SCRIPT_DIR/run_throughput_memor
     exit 1
 fi
 
-RESULTS_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 RESULTS_JSON="$RESULTS_DIR/throughput_memory_benchmark_results.json"
 RESULTS_MD="$RESULTS_DIR/throughput_memory_benchmark_results.md"
 RAW_TIMES=$(mktemp)
@@ -133,7 +134,7 @@ RECORDS="${ref%% *}"
 
 if command -v python3 >/dev/null 2>&1; then
     python3 "$REPO_ROOT/benchmark/scripts/plot_benchmark_results.py" \
-        --repo-root "$REPO_ROOT" --assets-dir "$REPO_ROOT/assets" \
+        --repo-root "$REPO_ROOT" --assets-dir "$RESULTS_DIR/assets" \
         --json "$RESULTS_JSON" \
         --runs "$BENCH_RUNS" --size-gb "$SIZE_GB" --reads "${RECORDS:-0}" 2>/dev/null || true
 fi

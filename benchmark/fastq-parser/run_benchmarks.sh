@@ -30,11 +30,7 @@
 #   print(obj["output_json"])
 #   PY
 #
-# Output files (stable names for plotting / downstream automation):
-#   parser/plain:                 benchmark_results.md + benchmark_results.json
-#   parser/gz + threads==1:      benchmark_results_gzip_single.md + benchmark_results_gzip_single.json
-#   parser/gz + threads!=1:      benchmark_results_gzip.md + benchmark_results_gzip.json
-#   batch_vs_paraseq:            benchmark_results_batch_vs_paraseq.md + benchmark_results_batch_vs_paraseq.json
+# With --write-artifacts, bench.py saves hyperfine JSON in benchmark/results/.
 
 set -euo pipefail
 
