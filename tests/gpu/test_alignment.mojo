@@ -4,7 +4,7 @@ from blazeseq import FastqReader, MemoryReader
 from max.gpu.host import DeviceContext
 from std.sys import has_accelerator
 from std.testing import assert_equal, TestSuite
-from benchmark.nw_gpu.execution import check_alignments
+from benchmark.nw_gpu.execution import run_gpu
 from benchmark.nw_gpu.kernels import needleman_wunsch_cpu
 
 
@@ -26,12 +26,11 @@ def assert_alignment(
             + "\n"
         )
     with DeviceContext() as ctx:
-        var reader = FastqReader(MemoryReader(data.copy()))
-        var check = FastqReader(MemoryReader(data^))
-        assert_equal(
-            check_alignments(ctx, reader, check^, reference, batch_size=2),
-            len(expected),
+        var reader = FastqReader(MemoryReader(data^))
+        var result = run_gpu[True, False](
+            ctx, reader, reference, Span(expected), batch_size=2
         )
+        assert_equal(result.reads, len(expected))
 
 
 def test_packed_boundaries_and_partial_batch() raises:

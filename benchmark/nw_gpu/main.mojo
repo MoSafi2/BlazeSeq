@@ -4,8 +4,16 @@ from std.sys import argv, num_physical_cores
 from std.time import perf_counter_ns
 from max.algorithm import parallelize
 from max.gpu.host import DeviceContext
-from blazeseq import FastqReader
-from benchmark.nw_gpu.execution import run_gpu, Scores, RECORDS
+from blazeseq import FastqBatch, FastqReader
+from benchmark.fastq_batches import CPU_ROWS, sequences
+from benchmark.nw_gpu.execution import run_gpu, Scores
+
+
+# Stable mode IDs consumed by report.py.
+comptime CPU_PARALLEL = 0
+comptime GPU_WALL = 1
+comptime GPU_PROFILE = 2
+comptime NUM_MODES = GPU_PROFILE + 1
 
 
 def cpu_score(reference: Span[Byte, _], query: Span[Byte, _]) -> Int32:
@@ -32,31 +40,20 @@ def cpu[
 ) raises -> Scores:
     var reader = FastqReader(path)
     var s = Scores(0, 0, 0, 0)
-    var bases = List[Byte]()
-    var ends = List[Int]()
-    var scores = List[Int32](length=RECORDS, fill=0)
-    while True:
-        bases.clear()
-        ends.clear()
-        while len(bases) < 8 * 1024 * 1024 and len(ends) < RECORDS:
-            var record = reader.next_view()
-            if not record:
-                break
-            bases.extend(record.value().sequence().as_bytes())
-            ends.append(len(bases))
-        var n = len(ends)
-        if not n:
-            break
+    var batch = FastqBatch()
+    var scores = List[Int32](length=CPU_ROWS, fill=0)
+    while reader.read_into(batch, max_records=CPU_ROWS):
+        var n = len(batch)
+        var reads = sequences(batch)
         var output = scores.unsafe_ptr()
 
         # Each worker writes only its ordered, disjoint range.
         def work(
             t: Int,
-        ) {imm output, imm n, imm workers, imm bases, imm ends, imm reference}:
+        ) {imm output, imm n, imm workers, imm reads, imm reference}:
             for i in range(t * n // workers, (t + 1) * n // workers):
-                var lo = ends[i - 1] if i else 0
                 output[unsafe_offset=i] = cpu_score(
-                    reference.as_bytes(), Span(bases)[lo : ends[i]]
+                    reference.as_bytes(), reads[i]
                 )
 
         var start = Int(perf_counter_ns())
@@ -66,7 +63,7 @@ def cpu[
             s.checksum += Int(scores[i])
         comptime if save:
             expected.extend(Span(scores)[:n])
-        s.bases += len(bases)
+        s.bases += batch.seq_len()
         s.reads += n
     return s^
 
@@ -80,8 +77,7 @@ def gpu[
     expected: Span[Int32, _],
 ) raises -> Scores:
     var reader = FastqReader(path)
-    var check = Optional[type_of(reader)]()
-    return run_gpu[verify, profile](ctx, reader, reference, check, expected)
+    return run_gpu[verify, profile](ctx, reader, reference, expected)
 
 
 def main() raises:
@@ -97,13 +93,13 @@ def main() raises:
         _ = gpu[True, False](ctx, path, reference, Span(expected))
         print("trial mode workers reads bases checksum wall_ns compute_ns")
         for trial in range(1, 6):
-            for i in range(3):
-                var mode = (trial + i) % 3
+            for i in range(NUM_MODES):
+                var mode = (trial + i) % NUM_MODES
                 var start = Int(perf_counter_ns())
                 var s: Scores
-                if mode == 0:
+                if mode == CPU_PARALLEL:
                     s = cpu[False](path, reference, workers, expected)
-                elif mode == 1:
+                elif mode == GPU_WALL:
                     s = gpu[False, False](ctx, path, reference, Span(expected))
                 else:
                     s = gpu[False, True](ctx, path, reference, Span(expected))

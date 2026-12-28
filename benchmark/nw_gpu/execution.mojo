@@ -4,7 +4,7 @@ from std.time import perf_counter_ns
 from blazeseq import FastqReader, Seq, Encoding
 from blazeseq.io import Reader
 from max.gpu.host import DeviceContext
-from benchmark.nw_gpu.kernels import MAX_REF_LEN, needleman_wunsch_cpu, nw_kernel
+from benchmark.nw_gpu.kernels import MAX_REF_LEN, nw_kernel
 
 comptime RECORDS = 65536
 comptime PINNED = 128 * 1024 * 1024
@@ -24,12 +24,10 @@ def run_gpu[
     ctx: DeviceContext,
     mut reader: FastqReader[R],
     reference: String,
-    mut check: Optional[FastqReader[R]],
     expected: Span[Int32, _],
     batch_size: Int = RECORDS,
 ) raises -> Scores:
-    """Check against raw views in tests or precomputed scores in the benchmark.
-    """
+    """Compare with precomputed CPU scores during verification runs."""
     var n = reference.byte_length()
     if n < 1 or n > MAX_REF_LEN:
         raise Error("Expected a reference of 1 to 256 bases")
@@ -74,18 +72,9 @@ def run_gpu[
                 result.checksum += Int(host[i])
                 comptime if verify:
                     var index = result.reads + i
-                    var score: Int32
-                    if check:
-                        var record = check.value().next_view()
-                        if not record:
-                            raise Error("CPU input ended early")
-                        score = needleman_wunsch_cpu(
-                            reference, record.value().sequence().as_bytes()
-                        )
-                    else:
-                        if index >= len(expected):
-                            raise Error("Missing CPU score")
-                        score = expected[index]
+                    if index >= len(expected):
+                        raise Error("Missing CPU score")
+                    var score = expected[index]
                     if host[i] != score:
                         raise Error(
                             "Score mismatch at read ",
@@ -100,26 +89,6 @@ def run_gpu[
             if not batches.read_into(batch):
                 break
     comptime if verify:
-        if check:
-            if check.value().next_view():
-                raise Error("GPU input ended early")
-        elif result.reads != len(expected):
+        if result.reads != len(expected):
             raise Error("GPU score count mismatch")
     return result^
-
-
-def check_alignments[
-    R: Reader
-](
-    ctx: DeviceContext,
-    mut reader: FastqReader[R],
-    var check: FastqReader[R],
-    reference: String,
-    *,
-    batch_size: Int = RECORDS,
-) raises -> Int:
-    var other = Optional(check^)
-    var empty = List[Int32]()
-    return run_gpu[True, False](
-        ctx, reader, reference, other, Span(empty), batch_size
-    ).reads

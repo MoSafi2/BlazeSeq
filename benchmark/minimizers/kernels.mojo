@@ -27,7 +27,9 @@ def extract[
     var seq = reads[row]
     var lo = lane * len(seq) // Int(parts)
     var hi = (lane + 1) * len(seq) // Int(parts)
-    var dst = reads.start(row) + lo
+    var dst = 0
+    comptime if mode == STAGE:
+        dst = reads.start(row) + lo
     comptime if mode == WRITE:
         dst = Int(offsets[unsafe_offset=tid])
     var emitted = 0
@@ -39,10 +41,10 @@ def extract[
     # Own windows ending in [lo, hi). Replay one preceding window
     # to suppress repeated positions at the chunk boundary.
     for i in range(max(0, lo - WIDTH), hi):
-        var b = UInt64(seq.code(i))
-        if b == 4:
+        if seq.is_unknown(i):
             valid = 0
             continue
+        var b = UInt64(seq.code(i))
         valid += 1
         f = ((f << 2) | b) & ((1 << (2 * K)) - 1)
         r = (r >> 2) | ((3 - b) << (2 * K - 2))
