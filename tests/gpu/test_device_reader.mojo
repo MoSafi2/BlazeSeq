@@ -3,7 +3,7 @@
 from blazeseq import (
     FastqReader,
     MemoryReader,
-    Full,
+    Fastq,
     Seq,
     Qual,
     Both,
@@ -39,8 +39,8 @@ def _roundtrip[e: Int](ctx: DeviceContext) raises:
     var reader = FastqReader(
         MemoryReader(input * 4 + short), schema="illumina_1.3", batch_size=2
     )
-    var batches = reader.device_batches[Full[e]](ctx)
-    var saved = List[Full[e]]()
+    var batches = reader.device_batches[Fastq[e]](ctx)
+    var saved = List[Fastq[e]]()
     for b in batches^:
         saved.append(b^)
     assert_equal(len(saved), 5)
@@ -102,7 +102,7 @@ def test_reused_slots_grow_independent_columns() raises:
         )
         var data = small * 2 + name + bases + small * 2
         var reader = FastqReader(MemoryReader(data.copy()), batch_size=1)
-        var batches = reader.device_batches[Full[Encoding.dna2n]](
+        var batches = reader.device_batches[Fastq[Encoding.dna2n]](
             ctx, pinned_bytes=256
         )
         var result = String()
@@ -154,7 +154,7 @@ def _retry[e: Int](ctx: DeviceContext) raises:
         String("@long\n") + String("G") * 70 + "\n+\n" + String("I") * 70 + "\n"
     )
     var r = FastqReader(MemoryReader(small + large + small), batch_size=1)
-    var a = r.device_batches[Full[e]](ctx)
+    var a = r.device_batches[Fastq[e]](ctx)
     var first = a.next_batch()
     var dst = first.take()
     assert_equal(a._fill(), True)
@@ -229,7 +229,7 @@ def test_early_exit_and_retention() raises:
     with DeviceContext() as ctx:
         var input = String("@read\nTC\n+\nII\n")
         var r = FastqReader(MemoryReader(input * 4), batch_size=1)
-        var retained = List[Full[Encoding.raw]]()
+        var retained = List[Fastq[Encoding.raw]]()
         for b in r.device_batches(ctx):
             retained.append(b^)
             if len(retained) == 3:
@@ -267,7 +267,7 @@ def _check_pack_blocks[e: Int](ctx: DeviceContext) raises:
         seq += String("N" if e == Encoding.dna2n else "C") * (n % 4)
         input += String("@r\n") + seq + "\n+\n" + String("I") * n + "\n"
     var reader = FastqReader(MemoryReader(input.copy()), batch_size=2)
-    var batches = reader.device_batches[Full[e]](ctx)
+    var batches = reader.device_batches[Fastq[e]](ctx)
     var output = String()
     while case .some(batch) = batches.next_batch():
         assert_equal(len(batches._scratch) < _PACK_BLOCK, True)
@@ -291,7 +291,7 @@ def test_packed_prefix_before_error() raises:
         )
         for invalid in ["@bad\nX\n+\nI\n", "!bad\nA\n+\nI\n"]:
             var r = FastqReader(MemoryReader(row + String(invalid)))
-            var batches = r.device_batches[Full[Encoding.dna2n]](ctx)
+            var batches = r.device_batches[Fastq[Encoding.dna2n]](ctx)
             var first = batches.next_batch()
             assert_equal(String(first.value().copy_to_host(ctx)), row)
             with assert_raises():
@@ -307,7 +307,7 @@ def test_growth_after_completed_blocks() raises:
             var seq = String("G") * (n - 1) + "N"
             rows += String("@r\n") + seq + "\n+\n" + String("I") * n + "\n"
         var reader = FastqReader(MemoryReader(rows.copy()), batch_size=2)
-        var batches = reader.device_batches[Full[Encoding.dna2n]](ctx)
+        var batches = reader.device_batches[Fastq[Encoding.dna2n]](ctx)
         var result = String()
         while case .some(batch) = batches.next_batch():
             result += String(batch.copy_to_host(ctx))
@@ -322,7 +322,7 @@ def test_packed_scratch_across_batches() raises:
             var row = String("@r\n") + seq + "\n+\n" + String("I") * n + "\n"
             data += row * 35
         var reader = FastqReader(MemoryReader(data.copy()), batch_size=35)
-        var batches = reader.device_batches[Full[Encoding.dna2n]](ctx)
+        var batches = reader.device_batches[Fastq[Encoding.dna2n]](ctx)
         var result = String()
         while case .some(batch) = batches.next_batch():
             result += String(batch.copy_to_host(ctx))
@@ -406,7 +406,7 @@ def test_solexa_device_roundtrip() raises:
     with DeviceContext() as ctx:
         var data = String("@r\nAC\n+\n;@\n")
         var reader = FastqReader(MemoryReader(data.copy()), schema="solexa")
-        var batches = reader.device_batches[Full[Encoding.dna2n]](ctx)
+        var batches = reader.device_batches[Fastq[Encoding.dna2n]](ctx)
         var pending = batches.next_batch()
         var device = pending.take()
         var expected: List[Byte] = [1, 3]

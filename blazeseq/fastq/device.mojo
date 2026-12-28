@@ -1,32 +1,21 @@
-"""Typed FASTQ projections. Only selected device columns survive handoff."""
+"""Typed FASTQ projections and live column transfers."""
 
 from max.gpu.host import DeviceBuffer, DeviceContext, HostBuffer
-from blazeseq.fastq.packed import Encoding, PackedDnaView, _elements
-from blazeseq.fastq.record_batch import FastqBatch
-from blazeseq.fastq.record import FastqRecord
+
+from .device_view import (
+    BothView,
+    QualView,
+    SeqView,
+    _BothArg,
+    _QualArg,
+    _SeqArg,
+    _dtype,
+)
+from .host_columns import HostBoth, HostQual, HostSeq
+from .packed import Encoding, _elements
 
 
-comptime _dtype[e: Int] = DType.uint8 if e == Encoding.raw else DType.uint32
-
-
-struct _Buffers[e: Int](Movable):
-    """Temporary MAX handles used while preparing a transactional resize."""
-
-    var sequence: Optional[DeviceBuffer[_dtype[Self.e]]]
-    var quality: Optional[DeviceBuffer[.uint8]]
-    var ids: Optional[DeviceBuffer[.uint8]]
-    var ends: Optional[DeviceBuffer[.int64]]
-    var id_ends: Optional[DeviceBuffer[.int64]]
-
-    def __init__(out self):
-        self.sequence = None
-        self.quality = None
-        self.ids = None
-        self.ends = None
-        self.id_ends = None
-
-
-trait _Layout(Deinitable, Movable):
+trait _Layout(Deinitable, Movable, Sized):
     comptime encoding: Int
     comptime has_seq: Bool
     comptime has_qual: Bool
@@ -47,9 +36,43 @@ trait _Layout(Deinitable, Movable):
         ...
 
 
-struct Seq[e: Int = Encoding.raw](_Layout):
+trait _Projection(_Layout):
+    comptime Host: Movable
+
+    @staticmethod
+    def _from_host(
+        var seq: Optional[HostBuffer[_dtype[Self.encoding]]],
+        var qual: Optional[HostBuffer[.uint8]],
+        var ends: HostBuffer[.int64],
+        bases: Int64,
+        offset: Byte,
+        solexa: Bool,
+    ) -> Self.Host:
+        ...
+
+
+struct _Buffers[e: Int](Movable):
+    """Temporary MAX handles used while preparing a transactional resize."""
+
+    var sequence: Optional[DeviceBuffer[_dtype[Self.e]]]
+    var quality: Optional[DeviceBuffer[.uint8]]
+    var ids: Optional[DeviceBuffer[.uint8]]
+    var ends: Optional[DeviceBuffer[.int64]]
+    var id_ends: Optional[DeviceBuffer[.int64]]
+
+    def __init__(out self):
+        self.sequence = None
+        self.quality = None
+        self.ids = None
+        self.ends = None
+        self.id_ends = None
+
+
+struct Seq[e: Int = Encoding.raw](_Projection):
     """Sequences and logical base endpoints."""
 
+    comptime View = SeqView[Self.e]
+    comptime Host = HostSeq[Self.e]
     comptime encoding = Self.e
     comptime has_seq = True
     comptime has_qual = False
@@ -73,6 +96,39 @@ struct Seq[e: Int = Encoding.raw](_Layout):
         self.ends = columns.ends.take()
         self.sequence_buffer = columns.sequence.take()
 
+    def __len__(self) -> Int:
+        return self.num_records
+
+    def view(
+        self,
+    ) raises -> _SeqArg[
+        Self.e, origin_of(self.sequence_buffer), origin_of(self.ends)
+    ]:
+        """Borrow live columns for a kernel launch on the upload stream."""
+        return _SeqArg[Self.e, _, _](
+            self.sequence_buffer.device_ptr(),
+            self.seq_len,
+            self.ends.device_ptr(),
+            Int64(self.num_records),
+        )
+
+    def copy_columns_to_host(self, ctx: DeviceContext) raises -> Self.Host:
+        """Synchronize and return the live column and its row endpoints."""
+        return _download[Self](
+            ctx, self._buffers(), self.num_records, self.seq_len, 0, False
+        )
+
+    @staticmethod
+    def _from_host(
+        var seq: Optional[HostBuffer[_dtype[Self.encoding]]],
+        var qual: Optional[HostBuffer[.uint8]],
+        var ends: HostBuffer[.int64],
+        bases: Int64,
+        offset: Byte,
+        solexa: Bool,
+    ) -> Self.Host:
+        return HostSeq[Self.e](seq.take(), ends^, bases)
+
     def _buffers(self) -> _Buffers[Self.encoding]:
         var out = _Buffers[Self.encoding]()
         out.ends = self.ends.copy()
@@ -80,9 +136,11 @@ struct Seq[e: Int = Encoding.raw](_Layout):
         return out^
 
 
-struct Qual(_Layout):
+struct Qual(_Projection):
     """Raw qualities and logical base endpoints."""
 
+    comptime View = QualView
+    comptime Host = HostQual
     comptime encoding = Encoding.raw
     comptime has_seq = False
     comptime has_qual = True
@@ -110,6 +168,46 @@ struct Qual(_Layout):
         self.ends = columns.ends.take()
         self.qual_buffer = columns.quality.take()
 
+    def __len__(self) -> Int:
+        return self.num_records
+
+    def view(
+        self,
+    ) raises -> _QualArg[origin_of(self.qual_buffer), origin_of(self.ends)]:
+        """Borrow live columns for a kernel launch on the upload stream."""
+        return _QualArg[origin_of(self.qual_buffer), origin_of(self.ends)](
+            self.qual_buffer.device_ptr(),
+            self.seq_len,
+            self.ends.device_ptr(),
+            Int64(self.num_records),
+            self.quality_offset,
+            self.is_solexa,
+        )
+
+    def copy_columns_to_host(self, ctx: DeviceContext) raises -> Self.Host:
+        """Synchronize and return the live column and its row endpoints."""
+        return _download[Self](
+            ctx,
+            self._buffers(),
+            self.num_records,
+            self.seq_len,
+            self.quality_offset,
+            self.is_solexa,
+        )
+
+    @staticmethod
+    def _from_host(
+        var seq: Optional[HostBuffer[_dtype[Self.encoding]]],
+        var qual: Optional[HostBuffer[.uint8]],
+        var ends: HostBuffer[.int64],
+        bases: Int64,
+        offset: Byte,
+        solexa: Bool,
+    ) -> Self.Host:
+        return HostQual(
+            HostSeq[Encoding.raw](qual.take(), ends^, bases), offset, solexa
+        )
+
     def _buffers(self) -> _Buffers[Self.encoding]:
         var out = _Buffers[Self.encoding]()
         out.ends = self.ends.copy()
@@ -117,9 +215,11 @@ struct Qual(_Layout):
         return out^
 
 
-struct Both[e: Int = Encoding.raw](_Layout):
+struct Both[e: Int = Encoding.raw](_Projection):
     """Sequences and qualities with shared logical endpoints."""
 
+    comptime View = BothView[Self.e]
+    comptime Host = HostBoth[Self.e]
     comptime encoding = Self.e
     comptime has_seq = True
     comptime has_qual = True
@@ -149,98 +249,113 @@ struct Both[e: Int = Encoding.raw](_Layout):
         self.sequence_buffer = columns.sequence.take()
         self.qual_buffer = columns.quality.take()
 
-    def _buffers(self) -> _Buffers[Self.encoding]:
-        var out = _Buffers[Self.encoding]()
-        out.ends = self.ends.copy()
-        out.sequence = self.sequence_buffer.copy()
-        out.quality = self.qual_buffer.copy()
-        return out^
+    def __len__(self) -> Int:
+        return self.num_records
 
-
-struct Full[e: Int = Encoding.raw](_Layout):
-    """All FASTQ fields, with optional packed sequence storage."""
-
-    comptime encoding = Self.e
-    comptime has_seq = True
-    comptime has_qual = True
-    comptime has_ids = True
-    var num_records: Int
-    var seq_len: Int64
-    var quality_offset: Byte
-    var is_solexa: Bool
-    var total_id_bytes: Int64
-    var ends: DeviceBuffer[.int64]
-    var sequence_buffer: DeviceBuffer[_dtype[Self.encoding]]
-    var qual_buffer: DeviceBuffer[.uint8]
-    var id_buffer: DeviceBuffer[.uint8]
-    var id_ends: DeviceBuffer[.int64]
-
-    def __init__(
-        out self,
-        var columns: _Buffers[Self.encoding],
-        rows: Int,
-        bases: Int,
-        ids: Int,
-        offset: Byte,
-        is_solexa: Bool,
-    ):
-        self.num_records = rows
-        self.seq_len = Int64(bases)
-        self.quality_offset = offset
-        self.is_solexa = is_solexa
-        self.total_id_bytes = Int64(ids)
-        self.ends = columns.ends.take()
-        self.sequence_buffer = columns.sequence.take()
-        self.qual_buffer = columns.quality.take()
-        self.id_buffer = columns.ids.take()
-        self.id_ends = columns.id_ends.take()
-
-    def _buffers(self) -> _Buffers[Self.encoding]:
-        var out = _Buffers[Self.encoding]()
-        out.ends = self.ends.copy()
-        out.sequence = self.sequence_buffer.copy()
-        out.quality = self.qual_buffer.copy()
-        out.ids = self.id_buffer.copy()
-        out.id_ends = self.id_ends.copy()
-        return out^
-
-    def copy_to_host(self, ctx: DeviceContext) raises -> FastqBatch:
-        """Synchronize and reconstruct only the live records, decoding packed bases.
-        """
-        var n = self.num_records
-        var bases = Int(self.seq_len)
-        var ids = Int(self.total_id_bytes)
-        var seq = ctx.enqueue_create_host_buffer[_dtype[Self.e]](
-            _elements[Self.e](bases)
+    def view(
+        self,
+    ) raises -> _BothArg[
+        Self.e,
+        origin_of(self.sequence_buffer),
+        origin_of(self.ends),
+        origin_of(self.qual_buffer),
+    ]:
+        """Borrow live columns for a kernel launch on the upload stream."""
+        return _BothArg[
+            Self.e,
+            origin_of(self.sequence_buffer),
+            origin_of(self.ends),
+            origin_of(self.qual_buffer),
+        ](
+            self.sequence_buffer.device_ptr(),
+            self.seq_len,
+            self.ends.device_ptr(),
+            Int64(self.num_records),
+            self.quality_offset,
+            self.is_solexa,
+            self.qual_buffer.device_ptr(),
         )
-        var qual = ctx.enqueue_create_host_buffer[.uint8](bases)
-        var names = ctx.enqueue_create_host_buffer[.uint8](ids)
-        var ends = ctx.enqueue_create_host_buffer[.int64](n)
-        var id_ends = ctx.enqueue_create_host_buffer[.int64](n)
-        try:
-            ctx.enqueue_copy(seq, self.sequence_buffer)
-            ctx.enqueue_copy(qual, self.qual_buffer)
-            ctx.enqueue_copy(names, self.id_buffer)
-            ctx.enqueue_copy(ends, self.ends)
-            ctx.enqueue_copy(id_ends, self.id_ends)
-        finally:
-            ctx.synchronize()
-        var out = FastqBatch(capacity=0, quality_offset=self.quality_offset)
-        out._is_solexa = self.is_solexa
-        out._id_bytes.extend(names.as_span())
-        out._id_ends.extend(id_ends.as_span())
-        out._quality_bytes.extend(qual.as_span())
-        out._ends.extend(ends.as_span())
-        comptime if Self.e == Encoding.raw:
-            out._sequence_bytes.extend(
-                rebind[HostBuffer[.uint8]](seq).as_span()
-            )
-        else:
-            var packed = rebind[HostBuffer[.uint32]](seq)
-            var view = PackedDnaView[Self.e, _](packed.as_span(), bases)
-            for i in range(bases):
-                out._sequence_bytes.push(view[i])
+
+    def copy_columns_to_host[
+        P: _Projection = Both[Self.e]
+    ](self, ctx: DeviceContext) raises -> P.Host:
+        """Download a matching projection without decoding packed bases."""
+        return _download[P](
+            ctx,
+            self._buffers(),
+            self.num_records,
+            self.seq_len,
+            self.quality_offset,
+            self.is_solexa,
+        )
+
+    @staticmethod
+    def _from_host(
+        var seq: Optional[HostBuffer[_dtype[Self.encoding]]],
+        var qual: Optional[HostBuffer[.uint8]],
+        var ends: HostBuffer[.int64],
+        bases: Int64,
+        offset: Byte,
+        solexa: Bool,
+    ) -> Self.Host:
+        return HostBoth[Self.e](
+            HostSeq[Self.e](seq.take(), ends^, bases),
+            qual.take(),
+            offset,
+            solexa,
+        )
+
+    def _buffers(self) -> _Buffers[Self.encoding]:
+        var out = _Buffers[Self.encoding]()
+        out.ends = self.ends.copy()
+        out.sequence = self.sequence_buffer.copy()
+        out.quality = self.qual_buffer.copy()
         return out^
 
-    def to_records(self, ctx: DeviceContext) raises -> List[FastqRecord]:
-        return self.copy_to_host(ctx).to_records()
+
+def _download[
+    P: _Projection, e: Int
+](
+    ctx: DeviceContext,
+    var buffers: _Buffers[e],
+    rows: Int,
+    bases: Int64,
+    offset: Byte,
+    solexa: Bool,
+) raises -> P.Host:
+    comptime assert (
+        not P.has_seq or P.encoding == e
+    ), "Sequence encoding mismatch"
+    var ends = ctx.enqueue_create_host_buffer[.int64](rows)
+    var seq = Optional[HostBuffer[_dtype[P.encoding]]]()
+    var qual = Optional[HostBuffer[.uint8]]()
+    comptime if P.has_seq:
+        seq = ctx.enqueue_create_host_buffer[_dtype[P.encoding]](
+            _elements[e](Int(bases))
+        )
+    comptime if P.has_qual:
+        qual = ctx.enqueue_create_host_buffer[.uint8](Int(bases))
+    try:
+        _copy_live(ctx, ends, buffers.ends.value())
+        comptime if P.has_seq:
+            _copy_live(
+                ctx,
+                seq.value(),
+                rebind[DeviceBuffer[_dtype[P.encoding]]](
+                    buffers.sequence.value()
+                ),
+            )
+        comptime if P.has_qual:
+            _copy_live(ctx, qual.value(), buffers.quality.value())
+    finally:
+        ctx.synchronize()
+    return P._from_host(seq^, qual^, ends^, bases, offset, solexa)
+
+
+def _copy_live[
+    d: DType
+](ctx: DeviceContext, dst: HostBuffer[d], src: DeviceBuffer[d]) raises:
+    """Copy the live prefix when a reused device allocation has spare capacity.
+    """
+    if len(dst):
+        ctx.enqueue_copy(dst, src.create_sub_buffer[d](0, len(dst)))

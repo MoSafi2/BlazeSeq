@@ -3,7 +3,7 @@
 from blazeseq.errors import _report_diagnostic
 from std.pathlib import Path
 from max.gpu.host import DeviceContext
-from blazeseq.fastq.device import _Layout, Full
+from blazeseq.fastq.device import _Layout
 from blazeseq.fastq.packed import Encoding
 from blazeseq.fastq.device_reader import DeviceBatches
 from blazeseq.CONSTS import DEFAULT_CAPACITY, FASTQ_MAX_CAPACITY
@@ -15,7 +15,7 @@ from blazeseq.fastq.record import (
     Validator,
     _from_record,
 )
-from blazeseq.fastq.record_batch import FastqBatch, DEFAULT_BATCH_SIZE
+from blazeseq.fastq.record_batch import Fastq, FastqBatch, DEFAULT_BATCH_SIZE
 from blazeseq.fastq.sources import BufferedSource
 from blazeseq.io.compression import GzipReader
 from blazeseq.io.readers import Reader, FileReader
@@ -79,7 +79,7 @@ struct FastqReader[
         )
 
     def device_batches[
-        B: _Layout = Full[Encoding.raw]
+        B: _Layout = Fastq[Encoding.raw]
     ](
         mut self,
         ctx: DeviceContext,
@@ -318,9 +318,17 @@ struct _Batches[R: Reader, a: Bool, q: Bool, o: MutOrigin](
     def __iter__(var self) -> Self:
         return self^
 
+    def next_batch(mut self) raises ParseError -> Optional[FastqBatch]:
+        """Raise on parse failure and return None only at clean EOF."""
+        return self.cursor.src[].next_batch(self.limit)
+
+    def read_into(mut self, mut dst: FastqBatch) raises ParseError -> Bool:
+        """Reuse dst up to this cursor’s record limit."""
+        return self.cursor.src[].read_into(dst, self.limit)
+
     def __next__(mut self) raises StopIteration -> FastqBatch:
         try:
-            var batch = self.cursor.src[].next_batch(self.limit)
+            var batch = self.next_batch()
             if batch:
                 return batch.take()
         except err:

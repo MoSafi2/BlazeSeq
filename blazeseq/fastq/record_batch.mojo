@@ -1,15 +1,27 @@
-from blazeseq.fastq.storage import Store
-from blazeseq.fastq.record import FastqRecord, FastqView
-from blazeseq.byte_string import BString
-from std.memory import Pointer, unsafe_memcpy
-from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
+"""Owned FASTQ records, device batches and synchronous staging."""
+
 from std.collections.string import String
+from std.memory import Pointer, unsafe_memcpy
+
+from max.gpu.host import DeviceBuffer, DeviceContext, HostBuffer
+
+from .device import _Buffers, _Layout, _Projection, _copy_live, _download
+from .device_view import FastqBatchView, _FastqArg, _dtype
+from .packed import Encoding, PackedDnaView, _elements, _valid_dna
+from .record import FastqRecord, FastqView
+from .staging import _Slot
+from .storage import Store
 
 # Default max records per batch for parser.batches() / next_batch() and FastqBatch preallocation.
 comptime DEFAULT_BATCH_SIZE = 4096
+# Keep standalone raw batch annotations and the fieldwise constructor compatible.
+comptime DeviceFastqBatch = Fastq[Encoding.raw]
 
 
 struct FastqBatch(Copyable, Deinitable, Sized, Writable):
+    """Owned FASTQ columns. Indexing and iteration borrow rows until mutation.
+    """
+
     var _id_bytes: Store[Byte]
     var _sequence_bytes: Store[Byte]
     var _quality_bytes: Store[Byte]
@@ -84,8 +96,42 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         self._ends.push(Int64(len(self._sequence_bytes)))
 
     def to_device(self, ctx: DeviceContext) raises -> DeviceFastqBatch:
-        """Upload all batch buffers; the transfer completes before returning."""
+        """Synchronously upload all raw FASTQ fields."""
         return upload_batch_to_device(self, ctx)
+
+    def to_device[B: _Layout](self, ctx: DeviceContext) raises -> B:
+        """Upload a selected layout and wait for the transfer to finish."""
+        comptime assert (
+            Encoding.raw <= B.encoding <= Encoding.dna2n
+        ), "Invalid DNA encoding"
+        if not len(self):
+            raise Error("Cannot transfer an empty FastqBatch")
+        comptime if B.encoding != Encoding.raw:
+            if not _valid_dna[B.encoding](self._sequence_bytes.span()):
+                raise Error("Unsupported base for selected DNA encoding")
+        # Reserve the exact batch once. Share the stream's packed-block
+        # writer and preserve read boundaries across partially filled words.
+        var slot = _Slot[B](ctx)
+        if not slot._grow_columns(
+            ctx, Int.max, len(self), self.seq_len(), len(self._id_bytes)
+        ):
+            raise Error("FASTQ staging size overflow")
+        var scratch = List[Byte]()
+        for row in self:
+            slot.insert(row, scratch)
+        slot.pack(scratch)
+        var columns = _Buffers[B.encoding]()
+        slot.prepare(ctx, columns, Int(ctx.get_memory_info()[0]))
+        slot.upload(ctx, columns)
+        slot.wait()
+        return B(
+            columns^,
+            slot.rows,
+            slot.bases,
+            slot.names,
+            self._quality_offset,
+            self._is_solexa,
+        )
 
     def stage(self, ctx: DeviceContext) raises -> StagedFastqBatch:
         """Copy this batch into owned, pinned host buffers."""
@@ -114,6 +160,13 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
             + String(self._quality_offset)
             + ")"
         )
+
+    def __getitem__(self, i: Int) raises -> type_of(self._view(0)):
+        """Borrow a zero-based row. Use get_record for an owned copy."""
+        return self.get_ref(i)
+
+    def __iter__(ref[_] self) -> _FastqRows[origin_of(self)]:
+        return _FastqRows(Pointer(to=self), 0)
 
     def get_record(self, index: Int) raises -> FastqRecord:
         return FastqRecord(self.get_ref(index))
@@ -172,31 +225,138 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
 
 
 @fieldwise_init
-struct DeviceFastqBatch(Deinitable, Movable):
-    """Owned device buffers and metadata for a FASTQ structure-of-arrays batch.
-    """
+struct Fastq[e: Int = Encoding.raw](_Layout):
+    """All FASTQ fields, with optional packed sequence storage."""
 
+    comptime View = FastqBatchView[Self.e]
+    comptime encoding = Self.e
+    comptime has_seq = True
+    comptime has_qual = True
+    comptime has_ids = True
     var num_records: Int
     var seq_len: Int64
-    var quality_offset: UInt8
+    var quality_offset: Byte
     var is_solexa: Bool
     var total_id_bytes: Int64
     var qual_buffer: DeviceBuffer[.uint8]
-    var sequence_buffer: DeviceBuffer[.uint8]
+    var sequence_buffer: DeviceBuffer[_dtype[Self.encoding]]
     var ends: DeviceBuffer[.int64]
     var id_buffer: DeviceBuffer[.uint8]
     var id_ends: DeviceBuffer[.int64]
 
+    def __init__(
+        out self,
+        var columns: _Buffers[Self.encoding],
+        rows: Int,
+        bases: Int,
+        ids: Int,
+        offset: Byte,
+        is_solexa: Bool,
+    ):
+        self.num_records = rows
+        self.seq_len = Int64(bases)
+        self.quality_offset = offset
+        self.is_solexa = is_solexa
+        self.total_id_bytes = Int64(ids)
+        self.ends = columns.ends.take()
+        self.sequence_buffer = columns.sequence.take()
+        self.qual_buffer = columns.quality.take()
+        self.id_buffer = columns.ids.take()
+        self.id_ends = columns.id_ends.take()
+
+    def __len__(self) -> Int:
+        return self.num_records
+
+    def view(
+        self,
+    ) raises -> _FastqArg[
+        Self.e,
+        origin_of(self.sequence_buffer),
+        origin_of(self.ends),
+        origin_of(self.qual_buffer),
+        origin_of(self.id_buffer),
+        origin_of(self.id_ends),
+    ]:
+        """Borrow live columns for a kernel launch on the upload stream."""
+        return _FastqArg[
+            Self.e,
+            origin_of(self.sequence_buffer),
+            origin_of(self.ends),
+            origin_of(self.qual_buffer),
+            origin_of(self.id_buffer),
+            origin_of(self.id_ends),
+        ](
+            self.sequence_buffer.device_ptr(),
+            self.seq_len,
+            self.ends.device_ptr(),
+            Int64(self.num_records),
+            self.quality_offset,
+            self.is_solexa,
+            self.qual_buffer.device_ptr(),
+            self.id_buffer.device_ptr(),
+            self.id_ends.device_ptr(),
+            self.total_id_bytes,
+        )
+
+    def copy_columns_to_host[
+        P: _Projection
+    ](self, ctx: DeviceContext) raises -> P.Host:
+        """Download a matching projection without decoding packed bases."""
+        return _download[P](
+            ctx,
+            self._buffers(),
+            self.num_records,
+            self.seq_len,
+            self.quality_offset,
+            self.is_solexa,
+        )
+
+    def _buffers(self) -> _Buffers[Self.encoding]:
+        var out = _Buffers[Self.encoding]()
+        out.ends = self.ends.copy()
+        out.sequence = self.sequence_buffer.copy()
+        out.quality = self.qual_buffer.copy()
+        out.ids = self.id_buffer.copy()
+        out.id_ends = self.id_ends.copy()
+        return out^
+
     def copy_to_host(self, ctx: DeviceContext) raises -> FastqBatch:
-        var staged = download_device_batch_to_staged(self, ctx)
-        var batch = FastqBatch(quality_offset=self.quality_offset, capacity=0)
-        batch._is_solexa = self.is_solexa
-        batch._quality_bytes.extend(staged.quality_data.as_span())
-        batch._ends.extend(staged.ends.as_span())
-        batch._sequence_bytes.extend(staged.sequence_data.as_span())
-        batch._id_bytes.extend(staged.id_data.as_span())
-        batch._id_ends.extend(staged.id_ends.as_span())
-        return batch^
+        """Synchronize and reconstruct only the live records, decoding packed bases.
+        """
+        var n = self.num_records
+        var bases = Int(self.seq_len)
+        var ids = Int(self.total_id_bytes)
+        var seq = ctx.enqueue_create_host_buffer[_dtype[Self.e]](
+            _elements[Self.e](bases)
+        )
+        var qual = ctx.enqueue_create_host_buffer[.uint8](bases)
+        var names = ctx.enqueue_create_host_buffer[.uint8](ids)
+        var ends = ctx.enqueue_create_host_buffer[.int64](n)
+        var id_ends = ctx.enqueue_create_host_buffer[.int64](n)
+        try:
+            _copy_live(ctx, seq, self.sequence_buffer)
+            _copy_live(ctx, qual, self.qual_buffer)
+            _copy_live(ctx, names, self.id_buffer)
+            _copy_live(ctx, ends, self.ends)
+            _copy_live(ctx, id_ends, self.id_ends)
+        finally:
+            ctx.synchronize()
+        var out = FastqBatch(capacity=0, quality_offset=self.quality_offset)
+        out._is_solexa = self.is_solexa
+        out._id_bytes.extend(names.as_span())
+        out._id_ends.extend(id_ends.as_span())
+        out._quality_bytes.extend(qual.as_span())
+        out._ends.extend(ends.as_span())
+        comptime if Self.e == Encoding.raw:
+            out._sequence_bytes.extend(
+                rebind[HostBuffer[.uint8]](seq).as_span()
+            )
+        else:
+            var packed = rebind[HostBuffer[.uint32]](seq)
+            var view = PackedDnaView[Self.e, _](packed.as_span(), bases)
+            for i in range(bases):
+                out._sequence_bytes.push(view[i])
+        return out^
 
     def to_records(self, ctx: DeviceContext) raises -> List[FastqRecord]:
         return self.copy_to_host(ctx).to_records()
@@ -234,14 +394,14 @@ def download_device_batch_to_staged(
     var sequence_data = ctx.enqueue_create_host_buffer[.uint8](Int(total_seq))
     var id_data = ctx.enqueue_create_host_buffer[.uint8](Int(total_id))
     var id_ends = ctx.enqueue_create_host_buffer[.int64](n)
-    ctx.enqueue_copy(src_buf=device_batch.qual_buffer, dst_buf=quality_data)
-    ctx.enqueue_copy(src_buf=device_batch.ends, dst_buf=ends)
-    ctx.enqueue_copy(
-        src_buf=device_batch.sequence_buffer, dst_buf=sequence_data
-    )
-    ctx.enqueue_copy(src_buf=device_batch.id_buffer, dst_buf=id_data)
-    ctx.enqueue_copy(src_buf=device_batch.id_ends, dst_buf=id_ends)
-    ctx.synchronize()
+    try:
+        _copy_live(ctx, quality_data, device_batch.qual_buffer)
+        _copy_live(ctx, ends, device_batch.ends)
+        _copy_live(ctx, sequence_data, device_batch.sequence_buffer)
+        _copy_live(ctx, id_data, device_batch.id_buffer)
+        _copy_live(ctx, id_ends, device_batch.id_ends)
+    finally:
+        ctx.synchronize()
     return StagedFastqBatch(
         num_records=n,
         total_seq_bytes=total_seq,
@@ -326,12 +486,14 @@ def move_staged_to_device(
         Int(staged.total_id_bytes)
     )
     var id_ends_buffer = ctx.enqueue_create_buffer[.int64](staged.num_records)
-    ctx.enqueue_copy(src_buf=staged.quality_data, dst_buf=quality_buffer)
-    ctx.enqueue_copy(src_buf=staged.ends, dst_buf=ends_buffer)
-    ctx.enqueue_copy(src_buf=staged.sequence_data, dst_buf=sequence_buffer)
-    ctx.enqueue_copy(src_buf=staged.id_data, dst_buf=id_buffer)
-    ctx.enqueue_copy(src_buf=staged.id_ends, dst_buf=id_ends_buffer)
-    ctx.synchronize()
+    try:
+        ctx.enqueue_copy(src_buf=staged.quality_data, dst_buf=quality_buffer)
+        ctx.enqueue_copy(src_buf=staged.ends, dst_buf=ends_buffer)
+        ctx.enqueue_copy(src_buf=staged.sequence_data, dst_buf=sequence_buffer)
+        ctx.enqueue_copy(src_buf=staged.id_data, dst_buf=id_buffer)
+        ctx.enqueue_copy(src_buf=staged.id_ends, dst_buf=id_ends_buffer)
+    finally:
+        ctx.synchronize()
     return DeviceFastqBatch(
         num_records=staged.num_records,
         seq_len=staged.total_seq_bytes,
@@ -352,3 +514,17 @@ def upload_batch_to_device(
     """Stage and upload a nonempty CPU batch; return after transfer completion.
     """
     return move_staged_to_device(stage_batch_to_host(batch, ctx), ctx)
+
+
+@fieldwise_init
+struct _FastqRows[o: ImmOrigin](Movable):
+    var batch: Pointer[FastqBatch, Self.o]
+    var i: Int
+
+    def __next__(
+        mut self,
+    ) raises StopIteration -> type_of(self.batch[]._view(0)):
+        if self.i == len(self.batch[]):
+            raise StopIteration()
+        self.i += 1
+        return self.batch[]._view(self.i - 1)
