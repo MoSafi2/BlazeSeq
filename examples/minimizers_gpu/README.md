@@ -20,8 +20,8 @@ is separate so all implementations can open the same uncompressed files.
 
 1. [execution.mojo](execution.mojo) requests `Seq[Encoding.dna2n]` from
    `FastqReader.device_batches`. Only sequence bitplanes and exclusive
-   read endpoints go to the GPU. Use the original read start even when
-   adjacent reads share a packed word.
+   read endpoints go to the GPU. The kernel receives `batch.view()`.
+   Use `reads[row]` for the sequence and `reads.start(row)` for its base offset.
 2. [kernels.mojo](kernels.mojo) rolls forward and reverse-complement
    codes for each 15-mer. It hashes the smaller code using the SplitMix64
    finalizer. A window of ten consecutive hashes spans 24 bases. Choose

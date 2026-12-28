@@ -1,7 +1,7 @@
 """Needleman-Wunsch scoring with match +1, mismatch −1 and gap −1."""
 
 from max.gpu import global_idx
-from blazeseq import PackedDnaView, Encoding
+from blazeseq import Seq, Encoding
 
 comptime MAX_REF_LEN = 256
 
@@ -9,23 +9,14 @@ comptime MAX_REF_LEN = 256
 def nw_kernel(
     reference: ImmPointer[Byte, ImmUntrackedOrigin],
     ref_len: Int32,
-    words: ImmPointer[UInt32, ImmUntrackedOrigin],
-    word_count: Int64,
-    ends: ImmPointer[Int64, ImmUntrackedOrigin],
-    count: Int32,
+    reads: Seq[Encoding.dna2n].View,
     scores: MutPointer[Int32, MutUntrackedOrigin],
 ):
     """One thread per read. Adjacent reads can share a packed word."""
     var tid = global_idx.x
-    if tid >= Int(count):
+    if tid >= len(reads):
         return
-    var offsets = Span(unsafe_ptr=ends, length=Int(count))
-    var start = Int(offsets[tid - 1]) if tid else 0
-    var query = PackedDnaView[Encoding.dna2n, _](
-        Span(unsafe_ptr=words, length=Int(word_count)),
-        Int(offsets[tid]) - start,
-        start=start,
-    )
+    var query = reads[tid]
     var bases = Span(unsafe_ptr=reference, length=Int(ref_len))
     # Specialize the common 40-base reference so the compiler can
     # keep the DP row in registers. Preserve the general reference path.

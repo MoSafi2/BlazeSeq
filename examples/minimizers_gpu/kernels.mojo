@@ -1,11 +1,10 @@
 """GPU extraction, exclusive scan and ordered compaction."""
 from max.gpu import global_idx
-from blazeseq import PackedDnaView, Encoding
+from blazeseq import Seq, Encoding
 from .cpu import K, W, WIDTH, mix
 
 comptime U32 = MutPointer[UInt32, MutUntrackedOrigin]
 comptime U64 = MutPointer[UInt64, MutUntrackedOrigin]
-comptime Ends = ImmPointer[Int64, ImmUntrackedOrigin]
 comptime COUNT = 0
 comptime WRITE = 1
 comptime STAGE = 2
@@ -14,29 +13,21 @@ comptime STAGE = 2
 def extract[
     mode: Int
 ](
-    words: ImmPointer[UInt32, ImmUntrackedOrigin],
-    word_count: Int64,
-    ends: Ends,
-    n: Int32,
+    reads: Seq[Encoding.dna2n].View,
     parts: Int32,
     offsets: U32,
     hashes: U64,
     positions: U32,
 ):
     var tid = global_idx.x
-    if tid >= Int(n):
+    if tid >= len(reads) * Int(parts):
         return
     var row = tid // Int(parts)
     var lane = tid % Int(parts)
-    var start = Int(ends[unsafe_offset=row - 1]) if row else 0
-    var seq = PackedDnaView[Encoding.dna2n, _](
-        Span(unsafe_ptr=words, length=Int(word_count)),
-        Int(ends[unsafe_offset=row]) - start,
-        start=start,
-    )
+    var seq = reads[row]
     var lo = lane * len(seq) // Int(parts)
     var hi = (lane + 1) * len(seq) // Int(parts)
-    var dst = start + lo
+    var dst = reads.start(row) + lo
     comptime if mode == WRITE:
         dst = Int(offsets[unsafe_offset=tid])
     var emitted = 0
@@ -116,8 +107,7 @@ def scan(offsets: U32, n: Int32):
 
 
 def gather(
-    ends: Ends,
-    n: Int32,
+    reads: Seq[Encoding.dna2n].View,
     parts: Int32,
     offsets: U32,
     tmp_h: U64,
@@ -126,11 +116,11 @@ def gather(
     positions: U32,
 ):
     var tid = global_idx.x
-    if tid >= Int(n):
+    if tid >= len(reads) * Int(parts):
         return
     var row = tid // Int(parts)
-    var start = Int(ends[unsafe_offset=row - 1]) if row else 0
-    var length = Int(ends[unsafe_offset=row]) - start
+    var start = reads.start(row)
+    var length = reads.length(row)
     var src = start + (tid % Int(parts)) * length // Int(parts)
     var dst = Int(offsets[unsafe_offset=tid])
     for j in range(Int(offsets[unsafe_offset=tid + 1]) - dst):

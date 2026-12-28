@@ -44,6 +44,28 @@ For reusable storage, call `reader.read_into(record)` or `reader.read_into(batch
 
 For gzip input, a checked batch read keeps complete rows already added to the batch. A failed decompression call contributes no new bytes. The number of rows available before a checksum error can therefore depend on buffer size. A retained row alone does not establish that its gzip member passed validation.
 
+## Work with FASTQ batches
+
+```mojo
+from blazeseq import FastqReader
+
+def main() raises:
+    var reader = FastqReader("reads.fastq")
+    var batches = reader.batches(max_records=4096)
+    while case .some(batch) = batches.next_batch():
+        print(len(batch), batch[0].id())
+        for row in batch:
+            print(len(row))
+```
+
+Each batch owns its records. Indexing and iteration borrow rows until the
+batch is mutated or destroyed. Use `batch.get_record(i)` for a separate
+copy, or `writer.write(batch)` to write the entire batch in order.
+`batches.read_into(dst)` reuses a destination with the same record limit.
+A late CPU error raises immediately. Only the reusable destination exposes
+the completed prefix. A GPU stream can return that prefix and raise on its
+next call. Continue checked reads through EOF even after a short batch.
+
 ## Read long records
 
 A FASTQ reader needs space for a complete record, including the header,

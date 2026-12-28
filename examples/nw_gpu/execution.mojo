@@ -49,7 +49,7 @@ def run_gpu[
     if first:
         var batch = first.take()
         while True:
-            var count = batch.num_records
+            var count = len(batch)
             var start = 0
             comptime if profile:
                 ctx.synchronize()
@@ -57,10 +57,7 @@ def run_gpu[
             ctx.enqueue_function[nw_kernel](
                 ref_device,
                 Int32(n),
-                batch.sequence_buffer,
-                Int64(len(batch.sequence_buffer)),
-                batch.ends,
-                Int32(count),
+                batch.view(),
                 scores,
                 grid_dim=(count + 127) // 128,
                 block_dim=128,

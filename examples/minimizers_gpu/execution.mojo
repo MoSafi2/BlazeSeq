@@ -78,7 +78,7 @@ def run_gpu[
         comptime if profile:
             ctx.synchronize()
             stats.staging += Int(perf_counter_ns()) - staged
-        var n = batch.num_records
+        var n = len(batch)
         var size = max(1, Int(batch.seq_len))
         # Keep the number of scan elements bounded by the record budget.
         var parts = min(128, limit // n) if size > 1000 * n else 1
@@ -106,10 +106,7 @@ def run_gpu[
             ctx.synchronize()
             start = Int(perf_counter_ns())
         ctx.enqueue_function[extract[STAGE if stage else COUNT]](
-            batch.sequence_buffer,
-            words,
-            batch.ends,
-            Int32(tasks),
+            batch.view(),
             Int32(parts),
             offsets,
             th,
@@ -140,8 +137,7 @@ def run_gpu[
             start = Int(perf_counter_ns())
         comptime if stage:
             ctx.enqueue_function[gather](
-                batch.ends,
-                Int32(tasks),
+                batch.view(),
                 Int32(parts),
                 offsets,
                 th,
@@ -153,10 +149,7 @@ def run_gpu[
             )
         else:
             ctx.enqueue_function[extract[WRITE]](
-                batch.sequence_buffer,
-                words,
-                batch.ends,
-                Int32(tasks),
+                batch.view(),
                 Int32(parts),
                 offsets,
                 hashes,

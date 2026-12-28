@@ -45,8 +45,8 @@ times scoring on inputs already resident on the CPU or GPU.
    exclusive read endpoints in pinned memory. Identifiers and qualities
    stay on the host. The adapter can return fewer than 65,536 reads.
 2. On the same stream, [nw_kernel](kernels.mojo) assigns one thread per
-   read. A `PackedDnaView` respects each read's start and length even
-   when adjacent reads share a word. The default 40-base reference
+   read. The host passes `batch.view()` and the kernel uses `reads[tid]`
+   even when adjacent reads share a word. The default 40-base reference
    uses an unrolled row. Other lengths use a dynamic loop up to 256.
 3. Download only the live scores, synchronize and check each score
    against a CPU implementation using two rows. Report the first

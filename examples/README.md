@@ -13,6 +13,13 @@ pixi run mojo run -I . examples/biofast_example.mojo "$sample"
 [biofast_example.mojo](biofast_example.mojo) prints `3 75`.
 Both accept plain or gzip input and propagate late parse errors.
 
+[fastq_batches.mojo](fastq_batches.mojo) uses a checked batch cursor.
+Index the first row with `batch[0]` and borrow all rows with `for row in batch`.
+
+```bash
+pixi run mojo run -I . examples/fastq_batches.mojo "$sample"
+```
+
 ## Choose a storage lifetime
 
 Run [example_parser.mojo](example_parser.mojo) with one mode per invocation.
@@ -79,10 +86,15 @@ Check the exit status before using the output.
 
 ## GPU examples
 
-Upload packed sequences and logical endpoints using the [device batch example](device_batches.mojo). The example requires a compatible GPU and uppercase ACGTN input.
+Start with [counting 15-mers](device_batches.mojo). The kernel gets one
+packed read with `reads[i]`. Each N restarts the count. The fixture has 33
+valid occurrences across three reads. Then try [selective readback](fastq_columns.mojo)
+to upload a CPU batch and retrieve just its sequences. Both examples
+require a compatible GPU and uppercase ACGTN input.
 
 ```bash
-pixi run mojo run -I . examples/device_batches.mojo tests/test_data/fastq_parser/example.fastq
+pixi run mojo run -I . examples/device_batches.mojo "$sample"
+pixi run mojo run -I . examples/fastq_columns.mojo "$sample"
 ```
 
 The [alignment example](nw_gpu/README.md) reads packed sequences directly

@@ -4,7 +4,13 @@ All notable changes to BlazeSeq are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Replace `Full[e]` with `Fastq[e]` for complete GPU batches. `DeviceFastqBatch` remains the raw specialization for standalone and streamed data.
+
 ### Added
+
+- Borrow FASTQ rows with indexing or iteration and use checked batch cursors on the CPU. Upload an existing batch with a selected layout, pass `batch.view()` directly to a kernel and download selected columns with `copy_columns_to_host`.
 
 - Stream FASTQ to two bounded pinned slots with `device_batches(ctx)`. Select columns at compile time, optionally encode uppercase DNA and reuse device destinations.
 

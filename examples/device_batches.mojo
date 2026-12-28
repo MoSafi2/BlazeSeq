@@ -1,11 +1,30 @@
-"""Upload only packed sequences and endpoints, then read the live words back.
-
-    pixi run mojo run -I . examples/device_batches.mojo reads.fastq
-"""
+"""Count valid 15-mers on the GPU. An N or a new read resets the run."""
 
 from std.sys import argv
+
+from max.gpu import global_idx
 from max.gpu.host import DeviceContext
-from blazeseq import FastqReader, Seq, Encoding, PackedDnaView
+
+from blazeseq import Encoding, FastqReader, Seq
+
+comptime Reads = Seq[Encoding.dna2n]
+comptime BATCH_SIZE = 4096
+
+
+def count_kmers(
+    reads: Reads.View, counts: MutPointer[Int64, MutUntrackedOrigin]
+):
+    var i = global_idx.x
+    if i >= len(reads):
+        return
+    var seq = reads[i]
+    var run = 0
+    var count: Int64 = 0
+    for j in range(len(seq)):
+        run = 0 if seq.is_unknown(j) else run + 1
+        if run >= 15:
+            count += 1
+    counts[unsafe_offset=i] = count
 
 
 def main() raises:
@@ -13,21 +32,22 @@ def main() raises:
     if len(args) != 2:
         raise Error("Expected a FASTQ path")
     with DeviceContext() as ctx:
-        var reader = FastqReader(String(args[1]))
-        var batches = reader.device_batches[Seq[Encoding.dna2n]](ctx)
-        var reads = 0
-        var bases = 0
+        var reader = FastqReader(String(args[1]), batch_size=BATCH_SIZE)
+        var batches = reader.device_batches[Reads](ctx)
+        var counts = ctx.enqueue_create_buffer[.int64](BATCH_SIZE)
+        var host = ctx.enqueue_create_host_buffer[.int64](BATCH_SIZE)
+        var total: Int64 = 0
         while case .some(batch) = batches.next_batch():
-            # Caller work on ctx.stream() follows the upload. A real application
-            # can enqueue its own kernel here instead of downloading the words.
-            var words = ctx.enqueue_create_host_buffer[.uint32](
-                len(batch.sequence_buffer)
+            var n = len(batch)
+            ctx.enqueue_function[count_kmers](
+                batch.view(), counts, grid_dim=(n + 127) // 128, block_dim=128
             )
-            ctx.enqueue_copy(words, batch.sequence_buffer)
+            # Only the results travel back. The last batch can be short.
+            ctx.enqueue_copy(
+                host.create_sub_buffer[.int64](0, n),
+                counts.create_sub_buffer[.int64](0, n),
+            )
             ctx.synchronize()
-            var sequence = PackedDnaView[Encoding.dna2n, _](
-                words.as_span(), Int(batch.seq_len)
-            )
-            reads += batch.num_records
-            bases += len(sequence)
-        print(reads, "reads and", bases, "bases")
+            for i in range(n):
+                total += host[i]
+        print(total, "valid 15-mers")

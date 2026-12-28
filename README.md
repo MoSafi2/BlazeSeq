@@ -70,13 +70,17 @@ Checked calls raise on failure. Ordinary single-reader loops report errors to st
 
 FASTQ input buffers start at 256 KiB and double as needed up to 256 MiB per reader. Set `capacity` and `max_capacity` to equal byte counts for a fixed buffer. Use checked reads or iteration to detect EOF. [Read about long records and quality decoding](docs/site/src/content/docs/reading.md#read-long-records).
 
+Use [checked batches](examples/fastq_batches.mojo) to borrow individual rows with `batch[i]` or `for row in batch`. Keep a row independently with `batch.get_record(i)`.
+
 ## Budget gzip workers
 
 `FastqReader("reads.fastq.gz")` uses serial decompression by default. For seekable gzip files, pass `threads=4` to request four decompression workers. Explicit `threads=0` requests all detected logical cores **per independent reader**. In a pipeline, choose a fixed budget that leaves CPU time for downstream work. [See how paired files share workers](docs/site/src/content/docs/reading.md#budget-gzip-workers).
 
 ## Stage FASTQ for a GPU
 
-Use `reader.device_batches(ctx)` for complete records or `reader.device_batches[Seq[Encoding.dna2n]](ctx)` to upload packed sequences and endpoints. The adapter owns two bounded pinned slots. Your application owns kernel execution and device reuse. See the [GPU lifecycle guide](docs/site/src/content/docs/device-batches.md) and [runnable example](examples/device_batches.mojo).
+Stream complete records with `reader.device_batches(ctx)` or choose a layout such as `Seq[Encoding.dna2n]`. Pass `batch.view()` to your kernel and index packed reads with `reads[i]`. An existing CPU batch accepts the same layout through `batch.to_device[Layout](ctx)`.
+
+Start with [15-mer counting](examples/device_batches.mojo), [selective downloads](examples/fastq_columns.mojo) and the [GPU lifecycle guide](docs/site/src/content/docs/device-batches.md).
 
 ## Read and write SAM and BAM
 
