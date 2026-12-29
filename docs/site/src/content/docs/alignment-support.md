@@ -67,7 +67,7 @@ BGZF codecs run on the CPU. Record framing defaults to the CPU. GPU framing wait
 
 ## Remaining work
 
-- **SAM GPU staging.** On the 100,000-record synthetic input, moving just SEQ instead of the full text cut upload volume by 70%. End-to-end GC counting still took 40.79 ms versus 39.92 ms with CPU views. Test heavier workloads before selecting a public SAM device layout.
+- **SAM GPU staging.** Test representative workloads before choosing a public SAM device layout.
 - **Portability.** Run the AMD binaries on compatible hardware. Intel execution needs compiler and runtime support. Cross-compilation alone cannot establish correctness or speed.
 - **Device fields.** Extend typed BAM tag access where benchmarks justify it. GPU BGZF codecs remain deferred.
 

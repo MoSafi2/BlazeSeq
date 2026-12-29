@@ -19,6 +19,8 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$REPO_ROOT"
+RESULTS_DIR="$REPO_ROOT/benchmark/results"
+mkdir -p "$RESULTS_DIR"
 
 # Source CPU benchmark setup (performance governor, disable turbo, taskset) on Linux
 # shellcheck source=../scripts/cpu_bench_setup.sh
@@ -167,21 +169,21 @@ echo "Running hyperfine (warmup=${WARMUP_RUNS}, runs=${HYPERFINE_RUNS}) ..."
 hyperfine_cmd \
     --warmup "${WARMUP_RUNS}" \
     --runs "${HYPERFINE_RUNS}" \
-    --export-markdown "$REPO_ROOT/benchmark_results_fasta.md" \
-    --export-json "$REPO_ROOT/benchmark_results_fasta.json" \
+    --export-markdown "$RESULTS_DIR/benchmark_results_fasta.md" \
+    --export-json "$RESULTS_DIR/benchmark_results_fasta.json" \
     -n BlazeSeq   "$BLAZESEQ_BIN $BENCH_FILE" \
     -n needletail "$NEEDLETAIL_BIN $BENCH_FILE" \
     -n noodles    "$NOODLES_BIN $BENCH_FILE"
 
-echo "Results written to benchmark_results_fasta.md and benchmark_results_fasta.json"
+echo "Results written to $RESULTS_DIR"
 
 # Plot results
 if command -v python >/dev/null 2>&1; then
     RECORDS="${ref%% *}"
     python "$REPO_ROOT/benchmark/scripts/plot_benchmark_results.py" \
         --repo-root "$REPO_ROOT" \
-        --assets-dir "$REPO_ROOT/assets" \
-        --json "$REPO_ROOT/benchmark_results_fasta.json" \
+        --assets-dir "$RESULTS_DIR/assets" \
+        --json "$RESULTS_DIR/benchmark_results_fasta.json" \
         --runs "${HYPERFINE_RUNS}" \
         --size-gb "$FASTA_SIZE_GB" \
         --reads "${RECORDS:-0}" 2>/dev/null || true

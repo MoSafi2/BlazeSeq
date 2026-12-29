@@ -1,6 +1,6 @@
 """Time checked FASTQ ingestion with reusable storage and completed transfers."""
 
-from blazeseq import Encoding, FastqBatch, FastqReader, Full, Seq
+from blazeseq import Encoding, FastqBatch, FastqReader, Fastq, Seq
 from max.gpu.host import DeviceContext
 from std.sys import argv
 from std.time import perf_counter_ns
@@ -27,15 +27,15 @@ def measure[
             batches += 1
     else:
         comptime encoding = Encoding.dna2n if mode == "packed" else Encoding.raw
-        comptime Layout = Full[encoding] if mode == "full" else Seq[encoding]
+        comptime Layout = Fastq[encoding] if mode == "full" else Seq[encoding]
         var stream = reader.device_batches[Layout](ctx, pinned_bytes=pinned)
         var first = stream.next_batch()
         if first:
             var dst = first.take()
             while True:
                 comptime if mode == "full":
-                    records += rebind[Full[encoding]](dst).num_records
-                    bases += Int(rebind[Full[encoding]](dst).seq_len)
+                    records += rebind[Fastq[encoding]](dst).num_records
+                    bases += Int(rebind[Fastq[encoding]](dst).seq_len)
                 else:
                     records += rebind[Seq[encoding]](dst).num_records
                     bases += Int(rebind[Seq[encoding]](dst).seq_len)

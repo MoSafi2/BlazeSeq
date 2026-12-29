@@ -65,6 +65,8 @@ EXPECTED = {
     "raw_header_stale": "use of invalidated interior reference",
     "reference_iterator_stale": "use of invalidated interior reference",
     "bam_header_stale": "use of invalidated interior reference",
+    "batch_index_clear": "use of invalidated interior reference",
+    "device_projection_encoding": "function instantiation failed",
     "batch_clear": "use of invalidated interior reference",
     "record_replace": "use of invalidated interior reference",
     "buffer_grow": "use of invalidated interior reference",
@@ -94,6 +96,10 @@ def main():
             result = subprocess.run([*build, source], capture_output=True, text=True)
             errors = [line for line in result.stderr.splitlines() if "error:" in line]
             # Mojo reports a failed comptime assertion in the instantiation notes.
+            if name == "device_projection_encoding" and (
+                "Sequence encoding mismatch" not in result.stderr
+            ):
+                raise SystemExit(f"Missing encoding constraint for {source}\n{result.stderr}")
             if name == "uninitialized_file" and (
                 "constraint failed: FileHandle needs initialized storage" not in result.stderr
             ):

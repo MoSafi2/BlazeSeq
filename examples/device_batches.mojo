@@ -1,11 +1,28 @@
-"""Upload only packed sequences and endpoints, then read the live words back.
-
-    pixi run mojo run -I . examples/device_batches.mojo reads.fastq
-"""
+"""Count valid 15-mers on the GPU. An N or a new read resets the run."""
 
 from std.sys import argv
+
+from max.gpu import global_idx
 from max.gpu.host import DeviceContext
-from blazeseq import FastqReader, Seq, Encoding, PackedDnaView
+
+from blazeseq import Encoding, FastqReader, Seq
+
+comptime Reads = Seq[Encoding.dna2n]
+
+
+def count_kmers(
+    reads: Reads.View, counts: MutPointer[Int64, MutUntrackedOrigin]
+):
+    var i = global_idx.x
+    if i >= len(reads):
+        return
+    var seq = reads[i]
+    var run = 0
+    var count: Int64 = 0
+    for j in range(len(seq)):
+        run = 0 if seq.is_unknown(j) else run + 1
+        count += Int64(run >= 15)
+    counts[unsafe_offset=i] = count
 
 
 def main() raises:
@@ -14,20 +31,17 @@ def main() raises:
         raise Error("Expected a FASTQ path")
     with DeviceContext() as ctx:
         var reader = FastqReader(String(args[1]))
-        var batches = reader.device_batches[Seq[Encoding.dna2n]](ctx)
-        var reads = 0
-        var bases = 0
+        var batches = reader.device_batches[Reads](ctx)
+        var total: Int64 = 0
         while case .some(batch) = batches.next_batch():
-            # Caller work on ctx.stream() follows the upload. A real application
-            # can enqueue its own kernel here instead of downloading the words.
-            var words = ctx.enqueue_create_host_buffer[.uint32](
-                len(batch.sequence_buffer)
+            var counts = ctx.enqueue_create_buffer[.int64](len(batch))
+            ctx.enqueue_function[count_kmers](
+                batch.view(),
+                counts,
+                grid_dim=(len(batch) + 127) // 128,
+                block_dim=128,
             )
-            ctx.enqueue_copy(words, batch.sequence_buffer)
-            ctx.synchronize()
-            var sequence = PackedDnaView[Encoding.dna2n, _](
-                words.as_span(), Int(batch.seq_len)
-            )
-            reads += batch.num_records
-            bases += len(sequence)
-        print(reads, "reads and", bases, "bases")
+            with counts.map_to_host() as host:
+                for i in range(len(batch)):
+                    total += host[i]
+        print(total, "valid 15-mers")

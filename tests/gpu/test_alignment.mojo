@@ -1,11 +1,11 @@
-"""Check the example kernel against known scores and the CPU reference."""
+"""Check the benchmark kernel against known scores and the CPU reference."""
 
 from blazeseq import FastqReader, MemoryReader
 from max.gpu.host import DeviceContext
 from std.sys import has_accelerator
 from std.testing import assert_equal, TestSuite
-from examples.nw_gpu.execution import check_alignments
-from examples.nw_gpu.kernels import needleman_wunsch_cpu
+from benchmark.nw_gpu.execution import run_gpu
+from benchmark.nw_gpu.kernels import needleman_wunsch_cpu
 
 
 def assert_alignment(
@@ -26,12 +26,11 @@ def assert_alignment(
             + "\n"
         )
     with DeviceContext() as ctx:
-        var reader = FastqReader(MemoryReader(data.copy()))
-        var check = FastqReader(MemoryReader(data^))
-        assert_equal(
-            check_alignments(ctx, reader, check, reference, batch_size=2),
-            len(expected),
+        var reader = FastqReader(MemoryReader(data^))
+        var result = run_gpu[True, False](
+            ctx, reader, reference, Span(expected), batch_size=2
         )
+        assert_equal(result.reads, len(expected))
 
 
 def test_packed_boundaries_and_partial_batch() raises:
@@ -43,6 +42,21 @@ def test_packed_boundaries_and_partial_batch() raises:
 def test_matches_mismatches_and_gaps() raises:
     assert_alignment(
         "ACGT", ["ACGT", "ACGA", "ACG", "ACGTT", "TTTT"], [4, 2, 2, 3, -2]
+    )
+
+
+def test_fast_path_reuse() raises:
+    var reference = String("ACGT") * 10
+    assert_alignment(
+        reference,
+        [
+            reference.copy(),
+            String("N") * 40,
+            reference + "A",
+            "A",
+            reference + reference,
+        ],
+        [40, -40, 39, -38, 0],
     )
 
 

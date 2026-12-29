@@ -13,6 +13,13 @@ pixi run mojo run -I . examples/biofast_example.mojo "$sample"
 [biofast_example.mojo](biofast_example.mojo) prints `3 75`.
 Both accept plain or gzip input and propagate late parse errors.
 
+[fastq_batches.mojo](fastq_batches.mojo) uses a checked batch cursor.
+Index the first row with `batch[0]` and borrow all rows with `for row in batch`.
+
+```bash
+pixi run mojo run -I . examples/fastq_batches.mojo "$sample"
+```
+
 ## Choose a storage lifetime
 
 Run [example_parser.mojo](example_parser.mojo) with one mode per invocation.
@@ -48,18 +55,6 @@ pixi run mojo run -I . examples/checked_alignments.mojo sam tests/test_data/alig
 pixi run mojo run -I . examples/checked_alignments.mojo bam tests/test_data/alignment/reads.bam
 ```
 
-## Compute coverage and pileup from BAM
-
-The [BAM GPU example](bam_gpu_pileup/README.md) aggregates a reference
-interval across device batches. Start with depth, then add nucleotide,
-strand, deletion and quality counts.
-
-```bash
-bam=tests/test_data/alignment/reads.bam
-pixi run mojo run -I . examples/bam_gpu_pileup/main.mojo "$bam" chr1 1 5 --check
-pixi run mojo run -I . examples/bam_gpu_pileup/main.mojo "$bam" chr1 1 5 --pileup --check
-```
-
 ## Write FASTQ
 
 [example_fastq_writer.mojo](example_fastq_writer.mojo) with no arguments
@@ -77,19 +72,51 @@ This reserializes records with a bare `+` line and LF endings. A read
 failure can leave a valid file containing only the completed records.
 Check the exit status before using the output.
 
-## GPU transfer
+## FASTQ on the GPU
 
-Upload packed sequences and logical endpoints using the [device batch example](device_batches.mojo). The example requires a compatible GPU and uppercase ACGTN input.
-
-```bash
-pixi run mojo run -I . examples/device_batches.mojo tests/test_data/fastq_parser/example.fastq
-```
-
-The [alignment example](nw_gpu/README.md) reads packed sequences directly
-in a GPU kernel and checks every score against the original FASTQ.
+Start with [counting 15-mers](device_batches.mojo). The kernel gets one
+packed read with `reads[i]`. Each N restarts the count. The fixture has 33
+valid occurrences across three reads. Then try [selective readback](fastq_columns.mojo)
+to upload a CPU batch and retrieve just its sequences. Both examples
+require a compatible GPU and uppercase ACGTN input.
 
 ```bash
-pixi run mojo run -I . examples/nw_gpu/main.mojo tests/test_data/fastq_parser/example.fastq
+pixi run mojo run -I . examples/device_batches.mojo "$sample"
+pixi run mojo run -I . examples/fastq_columns.mojo "$sample"
 ```
 
-Use `pixi run check-gpu` to cross-compile the GPU examples without a GPU.
+Both of these examples print one value per read in input order.
+[Needleman–Wunsch](nw_gpu/README.md) prints a global alignment score.
+[Minimizers](minimizers_gpu/README.md) prints the number of selected positions.
+
+```bash
+pixi run mojo run -I . examples/nw_gpu/main.mojo "$sample"
+pixi run mojo run -I . examples/minimizers_gpu/main.mojo "$sample"
+```
+
+## BAM on the GPU
+
+Start with [BAM device batches](bam_device_batches.mojo). The reader uploads
+native BAM records. The example downloads each batch and prints its size
+and the first read name. The fixture prints `3 records, first read pair1`.
+Keep the stream header to interpret reference IDs.
+
+```bash
+pixi run mojo run -I . examples/bam_device_batches.mojo tests/test_data/alignment/reads.bam
+```
+
+### Compute coverage and pileup from BAM
+
+The [BAM GPU example](bam_gpu_pileup/README.md) aggregates a reference
+interval across device batches. Start with depth, then add nucleotide,
+strand, deletion and quality counts.
+
+```bash
+bam=tests/test_data/alignment/reads.bam
+pixi run mojo run -I . examples/bam_gpu_pileup/main.mojo "$bam" chr1 1 5 --check
+pixi run mojo run -I . examples/bam_gpu_pileup/main.mojo "$bam" chr1 1 5 --pileup --check
+```
+
+## Check the GPU examples
+
+Use `pixi run check-gpu` to cross-compile the GPU examples, benchmarks and tests without a GPU.

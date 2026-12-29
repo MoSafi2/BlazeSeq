@@ -362,3 +362,32 @@ def test_solexa_roundtrip_and_reuse() raises:
     var bad = FastqRecord("bad", "A", "!", solexa_schema)
     with assert_raises(contains="Invalid Solexa"):
         _ = bad.phred_scores()
+
+
+def test_checked_batch_cursor_and_rows() raises:
+    var r = FastqReader(
+        MemoryReader("@a\nAC\n+\nII\n@b\nG\n+\nI\n@c\nT\n+\nI\n")
+    )
+    var batches = r.batches(max_records=2)
+    var first = batches.next_batch()
+    var batch = first.take()
+    assert_equal(String(batch[1].id()), "b")
+    var names = String()
+    for row in batch:
+        names += row.id()
+    assert_equal(names, "ab")
+    with assert_raises():
+        _ = batch[2]
+    with assert_raises():
+        _ = batch[-1]
+    assert_true(batches.read_into(batch))
+    assert_true(not batches.read_into(batch))
+    assert_equal(String(batch[0].id()), "c")
+    assert_equal(len(batch), 1)
+
+
+def test_checked_batch_cursor_error() raises:
+    var reader = FastqReader(MemoryReader("@a\nA\n+\nI\n!bad\n"))
+    var batches = reader.batches()
+    with assert_raises():
+        _ = batches.next_batch()

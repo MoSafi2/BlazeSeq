@@ -1,6 +1,6 @@
 # BlazeSeq Benchmarks
 
-This document describes all benchmarking options for BlazeSeq. Benchmark numbers are hardware- and Mojo-version-dependent.
+Parser and throughput tasks save generated files under `benchmark/results/`, including plots in `benchmark/results/assets/`. Git ignores this directory. Keep run-specific reports and traces there or outside the checkout.
 
 ## Quick reference
 
@@ -13,7 +13,24 @@ This document describes all benchmarking options for BlazeSeq. Benchmark numbers
 | **FASTQ batch vs record-set** | `pixi run -e benchmark benchmark-fastq-batch-vs-paraseq` | BlazeSeq batches vs paraseq RecordSets vs seq_io RecordSets on 3 GB FASTQ |
 | **Parser comparison** (gzip) | `pixi run -e benchmark benchmark-gzip` | Decompress + parse; BlazeSeq multi-threaded (default 4 threads) |
 | **Parser comparison** (gzip, 1 thread) | `pixi run -e benchmark benchmark-gzip-single` | Fair single-threaded comparison |
-| **Plot results** | `pixi run -e benchmark benchmark-plot` | Generate PNGs from JSON in `assets/` |
+| **Plot results** | `pixi run -e benchmark benchmark-plot` | Generate PNGs from JSON in `benchmark/results/assets/` |
+
+## BAM on the GPU
+
+The [BAM benchmarks](alignments/gpu/README.md) cover record framing, field
+access, gathering, rewriting, coverage and pileup.
+
+## FASTQ alignment scoring
+
+The [Needleman–Wunsch benchmark](nw_gpu/README.md) compares a multicore
+CPU and GPU on a 40-base reference. It reports overall and alignment-only
+speedups using the same two workloads as the minimizer benchmark.
+
+## FASTQ minimizer extraction
+
+The [minimizer benchmark](minimizers/README.md) measures file-to-sketch and
+compute-only performance for two CPU and two GPU implementations. It includes
+synthetic 150 bp and variable-length 5–40 kb workloads.
 
 ## FASTQ device ingestion
 
@@ -129,7 +146,7 @@ Outputs:
 
 - `throughput_validation_benchmark_results.md`
 - `throughput_validation_benchmark_results.json`
-- Plots: `assets/throughput_validation.png`, `assets/throughput_validation_gbps.png`
+- Plots: `benchmark/results/assets/throughput_validation.png`, `benchmark/results/assets/throughput_validation_gbps.png`
 
 ---
 
@@ -153,7 +170,7 @@ Or run the script directly:
 pixi run -e benchmark python benchmark/fastq-parser/bench.py run --workload parser --format plain --fs ramfs
 ```
 
-Results: `benchmark_results.md`, `benchmark_results.json`. Ensure at least ~5 GB RAM for the 3 GB file and tmpfs.
+The parser task writes `benchmark_results.json`. Ensure at least ~5 GB RAM for the 3 GB file and tmpfs.
 
 ---
 
@@ -162,7 +179,7 @@ Results: `benchmark_results.md`, `benchmark_results.json`. Ensure at least ~5 GB
 Compares **decompress + parse** across kseq (C + zlib), seq_io (Rust, flate2), needletail (Rust), and BlazeSeq (FastqReader).
 
 - **Data**: Same 3 GB synthetic FASTQ, compressed with `gzip` to a single `.fastq.gz`; only the compressed file is used during hyperfine.
-- **Output**: Separate from plain benchmark — `benchmark_results_gzip.md` / `benchmark_results_gzip.json` (multi-threaded) or `benchmark_results_gzip_single.md` / `.json` (single-threaded).
+- **Output**: Separate from plain benchmark — `benchmark_results_gzip.json` (multi-threaded) or `benchmark_results_gzip_single.json` (single-threaded).
 
 ### Decompression concurrency
 
@@ -213,7 +230,7 @@ If sudo is not available on Linux, the script falls back to a directory under `/
 | Quality schema | generic (Sanger-like) |
 | hyperfine warmup | 3 |
 | hyperfine runs | 15 |
-| hyperfine output | Markdown and JSON (repo root or as noted) |
+| hyperfine output | JSON and optional Markdown in `benchmark/results/` |
 
 ---
 
@@ -235,7 +252,7 @@ Governor, turbo, and SMT state are **restored on exit**. If `cpupower`/`taskset`
 After any benchmark, generate **column plots with error bars** from the hyperfine JSON:
 
 - **Script**: `benchmark/scripts/plot_benchmark_results.py`
-- **Output**: PNGs in `assets/` (e.g. `parser_plain.png`, `parser_gzip.png`, `throughput.png`, `throughput_gbps.png`, `throughput_validation.png`, `throughput_validation_gbps.png`).
+- **Output**: PNGs in `benchmark/results/assets/` (e.g. `parser_plain.png`, `parser_gzip.png`, `throughput.png`, `throughput_gbps.png`, `throughput_validation.png`, `throughput_validation_gbps.png`).
 
 Plotting runs automatically after hyperfine when Python and matplotlib are available. To plot existing results without re-running:
 
@@ -246,7 +263,7 @@ pixi run -e benchmark benchmark-plot
 Optional args for the plot script: `--runs`, `--size-gb`, `--reads`, and for gzip `--threads`:
 
 ```bash
-pixi run -e benchmark python benchmark/scripts/plot_benchmark_results.py --repo-root . --assets-dir assets --json benchmark_results.json
+pixi run -e benchmark python benchmark/scripts/plot_benchmark_results.py --repo-root . --json benchmark/results/benchmark_results.json
 ```
 
 ---

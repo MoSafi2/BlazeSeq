@@ -19,6 +19,8 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_ROOT"
+RESULTS_DIR="$REPO_ROOT/results"
+mkdir -p "$RESULTS_DIR"
 
 # Ensure common tool install locations are on PATH
 export PATH="${HOME}/.cargo/bin:${HOME}/.local/bin:${PATH}"
@@ -142,18 +144,18 @@ echo "Running hyperfine (warmup=${WARMUP_RUNS}, runs=${HYPERFINE_RUNS}) ..."
 hyperfine_cmd \
     --warmup "${WARMUP_RUNS}" \
     --runs "${HYPERFINE_RUNS}" \
-    --export-markdown "$REPO_ROOT/throughput_benchmark_results.md" \
-    --export-json "$REPO_ROOT/throughput_benchmark_results.json" \
+    --export-markdown "$RESULTS_DIR/throughput_benchmark_results.md" \
+    --export-json "$RESULTS_DIR/throughput_benchmark_results.json" \
     -n batches "$RUNNER_BIN $BENCH_FILE batches" \
     -n records "$RUNNER_BIN $BENCH_FILE records" \
     -n views   "$RUNNER_BIN $BENCH_FILE views"
 
 echo ""
-echo "Results written to throughput_benchmark_results.md and throughput_benchmark_results.json"
+echo "Results written to $RESULTS_DIR"
 
 # Plot results to assets/ (repo root is parent of benchmark/); inject runs, size-gb, reads
 REPO_ROOT_FOR_PLOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 if command -v python >/dev/null 2>&1; then
     RECORDS="${ref%% *}"
-    python "$REPO_ROOT_FOR_PLOT/benchmark/scripts/plot_benchmark_results.py" --repo-root "$REPO_ROOT_FOR_PLOT" --assets-dir "$REPO_ROOT_FOR_PLOT/assets" --json "$REPO_ROOT_FOR_PLOT/benchmark/throughput_benchmark_results.json" --runs "${HYPERFINE_RUNS}" --size-gb 3 --reads "${RECORDS:-0}" 2>/dev/null || true
+    python "$REPO_ROOT_FOR_PLOT/benchmark/scripts/plot_benchmark_results.py" --repo-root "$REPO_ROOT_FOR_PLOT" --assets-dir "$RESULTS_DIR/assets" --json "$RESULTS_DIR/throughput_benchmark_results.json" --runs "${HYPERFINE_RUNS}" --size-gb 3 --reads "${RECORDS:-0}" 2>/dev/null || true
 fi

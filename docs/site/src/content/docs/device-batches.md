@@ -3,40 +3,90 @@ title: Stage FASTQ for a GPU
 description: Choose FASTQ columns, control pinned memory and manage device batch lifetimes.
 ---
 
-Use `reader.device_batches(ctx)` to read directly into pinned staging buffers.
-The default uploads every FASTQ field with raw sequence bytes. BlazeSeq
-enqueues transfers on the context stream. Your application launches kernels
-and controls subsequent use of the device buffers.
+Choose the FASTQ fields your kernel needs. BlazeSeq packs and uploads them
+on the context stream. You choose the kernel, launch geometry and output.
+See `examples/device_batches.mojo` for a complete 15-mer counter.
+For native BAM records, see [Stream BAM to the GPU](../alignments/#stream-bam-to-the-gpu).
+
+## Access a read in a kernel
 
 ```mojo
-from blazeseq import FastqReader, Seq, Encoding
+from max.gpu import global_idx
 from max.gpu.host import DeviceContext
+
+from blazeseq import Encoding, FastqReader, Seq
+
+comptime Reads = Seq[Encoding.dna2n]
+
+def lengths(reads: Reads.View, dst: MutPointer[Int64, MutUntrackedOrigin]):
+    var i = global_idx.x
+    if i < len(reads):
+        dst[unsafe_offset=i] = Int64(len(reads[i]))
 
 def main() raises:
     with DeviceContext() as ctx:
         var reader = FastqReader("reads.fastq.gz")
-        var batches = reader.device_batches[Seq[Encoding.dna2n]](ctx)
+        var batches = reader.device_batches[Reads](ctx, max_records=4096)
         while case .some(batch) = batches.next_batch():
-            print(batch.num_records, batch.seq_len)
+            var n = len(batch)
+            var dst = ctx.enqueue_create_buffer[.int64](n)
+            ctx.enqueue_function[lengths](
+                batch.view(), dst, grid_dim=(n + 127) // 128, block_dim=128
+            )
+            with dst.map_to_host() as host:
+                print(n, "reads, first length", host[0])
 ```
 
-The example prints host metadata. Reading that metadata requires no
-device synchronization. See `examples/device_batches.mojo` for a checked
-transfer and download.
+`len(batch)` reads host metadata. `batch.view()` borrows the live columns
+for a kernel launch without downloading data. Guard the index in the
+kernel. `reads.start(i)`, `reads.end(i)` and `reads.length(i)` use base
+coordinates, including when reads share a packed word. The end is exclusive.
 
 ## Choose a layout
 
-| Type parameter | Device buffers |
+| Layout | Result of kernel indexing |
 | --- | --- |
-| `Full[Encoding.raw]` | `sequence_buffer`, `qual_buffer`, `ends`, `id_buffer`, `id_ends` |
-| `Seq[Encoding.dna2]` | `sequence_buffer`, `ends` |
-| `Qual` | `qual_buffer`, `ends` |
-| `Both[Encoding.dna2n]` | `sequence_buffer`, `qual_buffer`, `ends` |
+| `Seq[e]` | A raw byte span or a packed DNA view |
+| `Qual` | Raw quality bytes |
+| `Both[e]` | A row with `sequence()` and `quality()` |
+| `Fastq[e]` | A row with `id()`, `sequence()` and `quality()` |
 
-All sequence-bearing layouts accept raw, DNA2 or DNA2N. Quality and ID
-bytes stay unchanged. Reader validation includes fields omitted from the
-upload. Only complete batches support `copy_to_host(ctx)` and
-`to_records(ctx)`. Both synchronize and decode packed sequences to ASCII.
+Use `Encoding.raw`, `Encoding.dna2` or `Encoding.dna2n` for `e`. Quality
+and identifier bytes stay unchanged. Layouts with qualities expose
+`quality_offset` and `is_solexa`. Validation still covers omitted fields.
+The default `reader.device_batches(ctx)` delivers complete raw records.
+Replace the former `Full[e]` spelling with `Fastq[e]`. The existing
+`DeviceFastqBatch` name denotes `Fastq[Encoding.raw]`.
+
+## Upload an existing CPU batch
+
+`cpu.to_device(ctx)` uploads a complete raw batch. For a different layout,
+pass the same type you would use for streaming. These calls wait for
+completion and require a nonempty CPU batch.
+
+```mojo
+var device = cpu.to_device[Both[Encoding.dna2n]](ctx)
+var sequences = device.copy_columns_to_host[Seq[Encoding.dna2n]](ctx)
+print(len(sequences), len(sequences[0]))
+```
+
+## Bring data back
+
+| Need | Call |
+| --- | --- |
+| Complete, writable CPU batch | `device.copy_to_host(ctx)` on `Fastq[e]` |
+| List of independent FASTQ records | `device.to_records(ctx)` on `Fastq[e]` |
+| All uploaded columns of a partial layout | `device.copy_columns_to_host(ctx)` on `Seq[e]`, `Qual` or `Both[e]` |
+| A subset of a larger layout | `device.copy_columns_to_host[Qual](ctx)` on `Both[e]` or `Fastq[e]` |
+
+Each call synchronizes and returns independent host storage. Complete
+reconstruction decodes packed bases to ASCII. Column downloads keep packed
+sequences packed and include only live endpoints. Select `Seq[e]`, `Qual`
+or `Both[e]` from a complete batch. Use the original sequence encoding.
+Indexing a downloaded column checks bounds and borrows its storage.
+Use MAX copies for your own outputs, as in the length example above.
+
+## Direct buffer access
 
 The first `num_records` entries of `ends` are exclusive cumulative base
 offsets shared by sequence and quality. The first record starts at zero.

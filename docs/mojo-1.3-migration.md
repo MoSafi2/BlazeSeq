@@ -224,9 +224,6 @@ Keep writer redesign, alternative codecs, speculative prefetch, new GPU pipeline
 
 ## Phase 9 — I/O and FASTQ contract checks
 
-The follow-up review started with 9C, then returned to 9A and 9B.
-See [integration results](mojo-1.3-review.md#phase-9-integration).
-
 | Unit | Contract and acceptance check |
 |---|---|
 | 9A | Accept a final line at the exact buffer limit. Check EOF, growth, compaction, and repeated errors on oversized input. |

@@ -33,6 +33,7 @@ from blazeseq.fai import FaiRecord, FaiView, FaiReader
 from blazeseq.fastq.record_batch import (
     FastqBatch,
     DeviceFastqBatch,
+    Fastq,
     StagedFastqBatch,
     upload_batch_to_device,
     stage_batch_to_host,
@@ -90,7 +91,7 @@ from blazeseq.io import (
 )
 from blazeseq.fastq.paired import PairedFastqReader, PairError
 
-from blazeseq.fastq.device import Full, Seq, Qual, Both
+from blazeseq.fastq.device import Seq, Qual, Both
 from blazeseq.fastq.packed import PackedDnaView, Encoding
 from blazeseq.fastq.device_reader import DeviceBatches
 

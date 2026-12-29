@@ -1,0 +1,94 @@
+"""Reuse one packed batch and download exactly one score per read."""
+
+from std.time import perf_counter_ns
+from blazeseq import FastqReader, Seq, Encoding
+from blazeseq.io import Reader
+from max.gpu.host import DeviceContext
+from benchmark.nw_gpu.kernels import MAX_REF_LEN, nw_kernel
+
+comptime RECORDS = 65536
+comptime PINNED = 128 * 1024 * 1024
+
+
+@fieldwise_init
+struct Scores(Movable):
+    var reads: Int
+    var bases: Int
+    var checksum: Int
+    var compute_ns: Int
+
+
+def run_gpu[
+    verify: Bool, profile: Bool, R: Reader
+](
+    ctx: DeviceContext,
+    mut reader: FastqReader[R],
+    reference: String,
+    expected: Span[Int32, _],
+    batch_size: Int = RECORDS,
+) raises -> Scores:
+    """Compare with precomputed CPU scores during verification runs."""
+    var n = reference.byte_length()
+    if n < 1 or n > MAX_REF_LEN:
+        raise Error("Expected a reference of 1 to 256 bases")
+    var batches = reader.device_batches[Seq[Encoding.dna2n]](
+        ctx, max_records=batch_size, pinned_bytes=PINNED
+    )
+    var ref_host = ctx.enqueue_create_host_buffer[.uint8](n)
+    var ref_device = ctx.enqueue_create_buffer[.uint8](n)
+    var scores = ctx.enqueue_create_buffer[.int32](batch_size)
+    var host = ctx.enqueue_create_host_buffer[.int32](batch_size)
+    ctx.synchronize()
+    for i in range(n):
+        ref_host[i] = reference.as_bytes()[i]
+    ctx.enqueue_copy(ref_device, ref_host)
+    var result = Scores(0, 0, 0, 0)
+    var first = batches.next_batch()
+    if first:
+        var batch = first.take()
+        while True:
+            var count = len(batch)
+            var start = 0
+            comptime if profile:
+                ctx.synchronize()
+                start = Int(perf_counter_ns())
+            ctx.enqueue_function[nw_kernel](
+                ref_device,
+                Int32(n),
+                batch.view(),
+                scores,
+                grid_dim=(count + 127) // 128,
+                block_dim=128,
+            )
+            comptime if profile:
+                ctx.synchronize()
+                result.compute_ns += Int(perf_counter_ns()) - start
+            ctx.enqueue_copy(
+                host.create_sub_buffer[.int32](0, count),
+                scores.create_sub_buffer[.int32](0, count),
+            )
+            ctx.synchronize()
+            for i in range(count):
+                result.checksum += Int(host[i])
+                comptime if verify:
+                    var index = result.reads + i
+                    if index >= len(expected):
+                        raise Error("Missing CPU score")
+                    var score = expected[index]
+                    if host[i] != score:
+                        raise Error(
+                            "Score mismatch at read ",
+                            index + 1,
+                            ": GPU ",
+                            host[i],
+                            " CPU ",
+                            score,
+                        )
+            result.reads += count
+            result.bases += Int(batch.seq_len)
+            if not batches.read_into(batch):
+                break
+    comptime if verify:
+        if result.reads != len(expected):
+            raise Error("GPU score count mismatch")
+    return result^
