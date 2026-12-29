@@ -19,6 +19,9 @@ struct BamBatchView[d: ImmOrigin, o: ImmOrigin](Sized):
     def __init__(
         out self, data: Span[Byte, Self.d], offsets: Span[Int64, Self.o]
     ) raises:
+        """Borrow encoded BAM bytes and row boundaries. Reject invalid
+        offsets before exposing the batch.
+        """
         if not len(offsets) or offsets[0] != 0:
             raise Error("Expected initial BAM offset zero")
         var begin = 0
@@ -35,6 +38,7 @@ struct BamBatchView[d: ImmOrigin, o: ImmOrigin](Sized):
         self._offsets = offsets
 
     def __len__(self) -> Int:
+        """Count alignment records in the batch."""
         return len(self._offsets) - 1
 
     def encoded_record(self, i: Int) raises -> Span[Byte, Self.d]:

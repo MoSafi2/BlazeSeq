@@ -127,6 +127,7 @@ Throughput (file-based and in-memory) and comparison with needletail, seq_io, an
 - [User guide](https://mosafi2.github.io/BlazeSeq/) and [API reference](https://mosafi2.github.io/BlazeSeq/api/blazeseq/)
 - The site is generated with [Modo](https://mlange-42.github.io/modo/) (plain markdown from `mojo doc` output) and [Astro Starlight](https://starlight.astro.build/).
 - [Runnable examples](examples/README.md) cover FASTQ reading, writing, SAM/BAM input and output and GPU alignment.
+- [Writing and checking inline documentation](docs/inline-documentation.md) covers docstrings, examples and Mojo editor hovers.
 
 ## Limitations
 

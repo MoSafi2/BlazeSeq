@@ -52,9 +52,11 @@ struct BamBatch(Movable, Sized):
         return self._at(i)
 
     def __iter__(ref[_] self) -> _AlignmentRows[origin_of(self)]:
+        """Iterate over borrowed rows in input order."""
         return _AlignmentRows(Pointer(to=self), 0)
 
     def __len__(self) -> Int:
+        """Count alignment records in the batch."""
         return self._end - self._start
 
     def slice(self, start: Int, count: Int) raises -> Self:
@@ -346,6 +348,7 @@ struct _AlignmentRows[o: ImmOrigin](Movable):
     var i: Int
 
     def __next__(mut self) raises StopIteration -> type_of(self.batch[]._at(0)):
+        """Return the next borrowed row or raise StopIteration at the end."""
         if self.i == len(self.batch[]):
             raise StopIteration()
         self.i += 1
@@ -457,12 +460,17 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
 
     # Operators
     def __iter__(mut self) -> _BatchIter[Self.R, Self.decoded, origin_of(self)]:
+        """Iterate from the current cursor position."""
         return _BatchIter(Pointer(to=self))
 
     def __iter__(var self) -> Self:
+        """Iterate from the current cursor position."""
         return self^
 
     def __next__(mut self) raises StopIteration -> Self.Element:
+        """Return the next batch of records or raise StopIteration at the
+        end.
+        """
         try:
             if case .some(var batch) = self.next_batch():
                 return batch^
@@ -680,4 +688,7 @@ struct _BatchIter[R: Reader, decoded: Bool, o: MutOrigin](Movable):
     def __next__(
         mut self,
     ) raises StopIteration -> _Batches[Self.R, Self.decoded].Element:
+        """Return the next batch of records or raise StopIteration at the
+        end.
+        """
         return self.stream[].__next__()

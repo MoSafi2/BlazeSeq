@@ -24,9 +24,11 @@ struct AlignmentHeaderField[o: ImmOrigin](ImplicitlyCopyable, Writable):
     var _field: Span[Byte, Self.o]
 
     def write_to(self, mut writer: Some[Writer]):
+        """Write the field as SAM header text."""
         _write_header_text(writer, self._field)
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Use the same text format as write_to() for this alignment header field."""
         self.write_to(writer)
 
     def name(self) -> StringSpan[origin=Self.o]:
@@ -64,9 +66,11 @@ struct AlignmentHeaderRecord[o: ImmOrigin](ImplicitlyCopyable, Writable):
     var _line: Span[Byte, Self.o]
 
     def write_to(self, mut writer: Some[Writer]):
+        """Write one SAM header line."""
         _write_header_text(writer, self._line)
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Use the same text format as write_to() for this alignment header record."""
         self.write_to(writer)
 
     def __iter__(self) -> _HeaderFields[Self.o]:
@@ -149,9 +153,11 @@ struct AlignmentReference[o: ImmOrigin](ImplicitlyCopyable, Writable):
     """Reference length in bases."""
 
     def write_to(self, mut writer: Some[Writer]):
+        """Write an @SQ entry containing the reference name and length."""
         writer.write(t"@SQ\tSN:{self.name}\tLN:{self.length}")
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Use the same text format as write_to() for this alignment reference."""
         self.write_to(writer)
 
 
@@ -192,6 +198,7 @@ struct AlignmentHeader(Movable, Writable):
         self._sam = True
 
     def write_to(self, mut writer: Some[Writer]):
+        """Write the header as SAM text in header order."""
         var first = True
         for line in self.records():
             if not first:
@@ -200,6 +207,7 @@ struct AlignmentHeader(Movable, Writable):
             first = False
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Use the same text format as write_to() for this alignment header."""
         self.write_to(writer)
 
     # Public methods
@@ -349,6 +357,9 @@ struct AlignmentHeader(Movable, Writable):
             self.remove_line(self._sequences[id])
 
     def set_version(mut self, major: Int, minor: Int) raises:
+        """Set the SAM format version in the header using major and minor
+        numbers.
+        """
         var version = String(t"{major}.{minor}")
         if self.info():
             self.set_field(0, "VN", version)
@@ -356,6 +367,9 @@ struct AlignmentHeader(Movable, Writable):
             self._edit(0, String(t"@HD\tVN:{version}"), True)
 
     def add_reference(mut self, name: StringSpan, length: Int) raises:
+        """Add a named reference and its length in bases. Dictionary order
+        determines numeric reference IDs.
+        """
         _header_value(name)
         if self.reference_count() and not len(self._sequences):
             var normalized = self.copy()
@@ -367,6 +381,9 @@ struct AlignmentHeader(Movable, Writable):
     def add_read_group(
         mut self, id: StringSpan, *, sample: StringSpan = ""
     ) raises:
+        """Add a read group entry to the header using its identifier and
+        supplied metadata.
+        """
         _header_value(id)
         _header_value(sample)
         var line = String(t"@RG\tID:{id}")
@@ -377,6 +394,7 @@ struct AlignmentHeader(Movable, Writable):
     def add_program(
         mut self, id: StringSpan, *, version: StringSpan = ""
     ) raises:
+        """Add a program entry describing a processing step."""
         _header_value(id)
         _header_value(version)
         var line = String(t"@PG\tID:{id}")
@@ -385,6 +403,7 @@ struct AlignmentHeader(Movable, Writable):
         self.add_line(line)
 
     def add_comment(mut self, text: StringSpan) raises:
+        """Add a SAM comment line using the supplied text."""
         self.add_line(String(t"@CO\t{text}"))
 
     def raw_text(self) -> Span[Byte, type_of(Span(self._bytes)).origin]:
@@ -631,9 +650,11 @@ struct _HeaderFields[o: ImmOrigin](Iterator):
     var offset: Int
 
     def __iter__(var self) -> Self:
+        """Iterate from the current cursor position."""
         return self^
 
     def __next__(mut self) raises StopIteration -> Self.Element:
+        """Return the next header field or raise StopIteration at the end."""
         var start = self.offset
         if start >= len(self.line):
             raise StopIteration()
@@ -652,11 +673,13 @@ struct _HeaderRecords[o: ImmOrigin, l: ImmOrigin](Movable):
     var kind: StringSpan[origin=ImmStaticOrigin]
 
     def __iter__(var self) -> Self:
+        """Iterate from the current cursor position."""
         return self^
 
     def __next__(
         mut self,
     ) raises StopIteration -> AlignmentHeaderRecord[Self.o]:
+        """Return the next header line or raise StopIteration at the end."""
         while self.offset < len(self.lines):
             var i = self.offset
             self.offset += 1
@@ -677,9 +700,13 @@ struct _References[o: ImmOrigin, l: ImmOrigin, n: ImmOrigin](Movable):
     var index: Int
 
     def __iter__(var self) -> Self:
+        """Iterate from the current cursor position."""
         return self^
 
     def __next__(mut self) raises StopIteration -> AlignmentReference[Self.o]:
+        """Return the next reference in dictionary order or raise
+        StopIteration at the end.
+        """
         guard case .some(entry) = self._get(self.index) else:
             raise StopIteration()
         self.index += 1

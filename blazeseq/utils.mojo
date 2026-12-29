@@ -225,7 +225,7 @@ def generate_synthetic_fasta_buffer(
 ) raises -> List[Byte]:
     """Generate a contiguous in-memory FASTA buffer with configurable sequence length and GC content.
 
-    Sequence lengths are chosen deterministically in [min_length, max_length].
+    Sequence lengths are chosen deterministically from min_length through max_length.
     Sequences are wrapped at `line_width` bases per line (multiline FASTA).
     Base composition follows the same LCG + GC-bias model as generate_synthetic_fastq_buffer.
 
@@ -234,10 +234,10 @@ def generate_synthetic_fasta_buffer(
         min_length: Minimum sequence length per record (inclusive).
         max_length: Maximum sequence length per record (inclusive).
         line_width: Number of bases per sequence line. Default 60 (standard FASTA).
-        gc_bias: Target GC fraction in [0.0, 1.0]. Default 0.5.
+        gc_bias: Target GC fraction from 0.0 through 1.0. Default 0.5.
 
     Returns:
-        List[Byte] containing valid multiline FASTA data; pass to MemoryReader for parsing.
+        Multiline FASTA records as bytes ready for MemoryReader.
 
     Raises:
         Error: If arguments are invalid.

@@ -22,6 +22,7 @@ trait _EncodedRecord(Alignment, Defaultable, Deinitable, Movable):
         ...
 
     def validate(self) raises:
+        """Check the encoded record and propagate validation errors."""
         ...
 
 
@@ -67,14 +68,31 @@ trait _AlignmentReader(Deinitable, Movable):
     def next_view[
         borrow: MutOrigin
     ](ref[borrow] self) raises ParseError -> Optional[Self._Row[borrow]]:
-        """Borrow a bounded row. Field access checks its contents."""
+        """Borrow a SAM or BAM row until the reader advances.
+
+        Use next_record() to keep an encoded copy or next_decoded() to edit it.
+        None indicates clean EOF. Reading can raise ParseError and individual
+        field access can detect additional malformed data.
+
+        ```mojo
+        from blazeseq import BamReader
+
+        var reader = BamReader("reads.bam")
+        while case .some(row) = reader.next_view():
+            if case .some(tag) = row.tags().get("NM"):
+                print(row.qname(), tag.as_int())
+        ```
+        """
         var unused = None
         return self._next_view[False](unused)
 
     def read_into(
         mut self, mut record: DecodedAlignment
     ) raises ParseError -> Bool:
-        """Replace the decoded owner on success. Preserve it on EOF or error."""
+        """Decode into reusable alignment storage after validation. Return
+        True on success. EOF returns False and errors raise ParseError.
+        Both leave the previous record intact.
+        """
         # Validate before query filtering and reuse the checked fields when decoding.
         var checked = Optional[_Layout]()
         guard case .some(row) = self._next_view[True](checked) else:
@@ -83,7 +101,10 @@ trait _AlignmentReader(Deinitable, Movable):
         return True
 
     def read_into(mut self, mut record: Self.Record) raises ParseError -> Bool:
-        """Preserve the previous record on EOF or error."""
+        """Read into an owned encoded record without decoding all fields.
+        Return True on success. EOF returns False and errors raise
+        ParseError. Both preserve the previous record.
+        """
         guard case .some(row) = self.next_view() else:
             return False
         _store_row(row, record)
@@ -104,7 +125,20 @@ trait _AlignmentReader(Deinitable, Movable):
         return None
 
     def next_decoded(mut self) raises ParseError -> Optional[DecodedAlignment]:
-        """Read an independent decoded owner, returning None at clean EOF."""
+        """Read and validate an independent alignment for editing.
+
+        Return None at clean EOF and raise ParseError on invalid input. Use
+        next_record() to retain the original encoded fields without decoding.
+
+        ```mojo
+        from blazeseq import BamReader
+
+        var reader = BamReader("reads.bam")
+        if case .some(var row) = reader.next_decoded():
+            row.set_tag("ZZ", 7)
+            print(row.tags().get("ZZ").value().as_int())
+        ```
+        """
         var record = DecodedAlignment()
         if self.read_into(record):
             return record^
@@ -139,6 +173,7 @@ trait _ReaderRow(Alignment, Deinitable, ImplicitlyCopyable):
         ...
 
     def to_record(self) -> Self.Record:
+        """Copy the borrowed alignment into an independent encoded record."""
         ...
 
     def _store(self, mut record: Self.Record):
@@ -158,12 +193,14 @@ trait _IndexSource(_AlignmentReader):
     """A positioned reader that can supply index boundaries."""
 
     def header(ref[_] self) -> ref[self] AlignmentHeader:
+        """Borrow the alignment header for interpreting reference IDs."""
         ...
 
     def _first_offset(self) -> VirtualOffset:
         ...
 
     def tell(self) -> VirtualOffset:
+        """Return the current stream position for indexing."""
         ...
 
 
@@ -177,9 +214,13 @@ struct _Records[R: _AlignmentReader, o: MutOrigin, decoded: Bool = False](
     var src: Pointer[Self.R, Self.o]
 
     def __iter__(var self) -> Self:
+        """Continue from the current reader position."""
         return self^
 
     def __next__(mut self) raises StopIteration -> Self.Element:
+        """Return the next owned record or stop after EOF or a diagnostic.
+        Use next_record() to propagate errors.
+        """
         try:
             comptime if Self.decoded:
                 if case .some(var record) = self.src[].next_decoded():
@@ -200,11 +241,15 @@ struct _Views[R: _AlignmentReader, o: MutOrigin](IterableOwned, Iterator):
     var src: Pointer[Self.R, Self.o]
 
     def __iter__(var self) -> Self:
+        """Continue from the current reader position."""
         return self^
 
     def __next__(
         mut self,
     ) raises StopIteration -> Self.R._Row[Self.o]:
+        """Return the next borrowed view or stop after EOF or a diagnostic.
+        Use next_view() to propagate errors.
+        """
         try:
             if case .some(row) = self.src[].next_view():
                 return row

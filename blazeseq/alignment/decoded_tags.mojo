@@ -28,6 +28,7 @@ struct DecodedTag[o: ImmOrigin](TagValue):
         Span[_TagStore, Self.o]()[0].text[0],
     )
     comptime Text = StringSpan[origin=Self._TextOrigin]
+    """Text type used to expose borrowed tag values."""
 
     # Fields
     var _store: Pointer[_TagStore, Self.o]
@@ -35,9 +36,11 @@ struct DecodedTag[o: ImmOrigin](TagValue):
 
     # Trait implementations
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Display the tag name, type and value together."""
         self.write_to(writer)
 
     def write_to(self, mut writer: Some[Writer]):
+        """Format the tag name, type and value for display."""
         _write_tag(self, self.kind(), writer)
 
     def _write_array(self, mut writer: Some[Writer]) raises:
@@ -143,25 +146,32 @@ struct DecodedTags[o: ImmOrigin](Iterator, Sized, TagCollection):
     """Borrow ordered decoded tags until the owner is replaced."""
 
     comptime Element = DecodedTag[Self.o]
+    """Type of a single auxiliary tag."""
 
     var _store: Pointer[_TagStore, Self.o]
     var _start: Int
     var _end: Int
 
     def write_to(self, mut writer: Some[Writer]):
+        """Format the auxiliary fields in storage order."""
         self._display_tags(writer)
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Display all auxiliary fields in their stored order."""
         self.write_to(writer)
 
     def __init__(
         out self, p: Pointer[_TagStore, Self.o], start: Int = 0, end: Int = -1
     ):
+        """Borrow a range of decoded tag storage. The default end selects the
+        remainder.
+        """
         self._store = p
         self._start = start
         self._end = len(p[].entries) if end < 0 else end
 
     def __next__(mut self) raises StopIteration -> Self.Element:
+        """Return the next auxiliary tag or raise StopIteration at the end."""
         if self._start >= self._end:
             raise StopIteration()
         self._start += 1

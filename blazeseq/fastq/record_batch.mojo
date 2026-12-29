@@ -14,12 +14,29 @@ from .storage import Store
 
 # Default max records per batch for parser.batches() / next_batch() and FastqBatch preallocation.
 comptime DEFAULT_BATCH_SIZE = 4096
+"""Default FASTQ batch size in records."""
 # Keep standalone raw batch annotations and the fieldwise constructor compatible.
 comptime DeviceFastqBatch = Fastq[Encoding.raw]
+"""Alias for `Fastq[Encoding.raw]` with identifiers, raw bases and quality
+bytes.
+"""
 
 
 struct FastqBatch(Copyable, Deinitable, Sized, Writable):
-    """Owned FASTQ columns. Indexing and iteration borrow rows until mutation.
+    """Own a batch of reads in contiguous host columns.
+
+    Indexing and iteration borrow rows until the batch changes. Use get_record()
+    for an independent copy. Refill the same batch to reuse its allocations.
+    The final batch can contain fewer rows than the requested limit.
+
+    ```mojo
+    from blazeseq import FastqReader, FastqBatch
+
+    var reader = FastqReader("reads.fq")
+    var batch = FastqBatch()
+    while reader.read_into(batch, 1024):
+        print(len(batch), batch.seq_len())
+    ```
     """
 
     var _id_bytes: Store[Byte]
@@ -38,6 +55,9 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         avg_read_length: Int = 160,
         quality_offset: Byte = 33,
     ) raises:
+        """Reserve space for a batch. Capacity counts reads and average
+        lengths estimate bytes per read for the initial allocation.
+        """
         var width = max(8, max(avg_id_length, avg_read_length))
         if (
             min(capacity, min(avg_id_length, avg_read_length)) < 0
@@ -53,6 +73,9 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         self._is_solexa = False
 
     def __init__(out self, records: List[FastqRecord]) raises:
+        """Copy a nonempty list of records into contiguous columns. Empty
+        input or incompatible quality encodings raise an error.
+        """
         if not len(records):
             raise Error("FastqBatch cannot be empty")
         self = Self(
@@ -62,6 +85,9 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
             self.add(record)
 
     def clear(mut self):
+        """Drop all rows while retaining allocated storage for the next
+        batch.
+        """
         self._id_bytes.used = 0
         self._sequence_bytes.used = 0
         self._quality_bytes.used = 0
@@ -69,9 +95,15 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         self._ends.used = 0
 
     def add(mut self, record: FastqRecord) raises:
+        """Copy a record into the batch. Sequence and quality lengths must
+        match and the quality encoding must be compatible.
+        """
         self.add(record.view())
 
     def add(mut self, record: FastqView) raises:
+        """Copy a borrowed row before its source advances. Inconsistent field
+        lengths or quality encoding raise an error.
+        """
         # Validate every row before touching lengths, capacities or endpoints.
         var id = record._id_bytes()
         var seq = record._sequence_bytes()
@@ -100,7 +132,26 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         return upload_batch_to_device(self, ctx)
 
     def to_device[B: _Layout](self, ctx: DeviceContext) raises -> B:
-        """Upload a selected layout and wait for the transfer to finish."""
+        """Upload selected columns and wait until they are ready on the device.
+
+        Choose Seq for bases, Qual for scores or Both to omit identifiers.
+        The default overload uploads all fields. Empty batches and unsupported
+        bases for a packed encoding raise an error. Downloading packed columns
+        keeps their encoding. Index a packed read to decode an ASCII base.
+
+        ```mojo
+        from blazeseq import FastqReader, Seq, Encoding
+        from max.gpu.host import DeviceContext
+
+        var ctx = DeviceContext()
+        var reader = FastqReader("reads.fastq")
+        if case .some(batch) = reader.next_batch():
+            var gpu = batch.to_device[Seq[Encoding.dna2n]](ctx)
+            var host = gpu.copy_columns_to_host(ctx)
+            if len(host[0]):
+                print(host[0][0])
+        ```
+        """
         comptime assert (
             Encoding.raw <= B.encoding <= Encoding.dna2n
         ), "Invalid DNA encoding"
@@ -138,21 +189,27 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         return stage_batch_to_host(self, ctx)
 
     def num_records(self) -> Int:
+        """Count populated rows, excluding reserved capacity."""
         return len(self._ends)
 
     def seq_len(self) -> Int:
+        """Count bases across all reads in the batch."""
         return len(self._sequence_bytes)
 
     def quality_offset(self) -> UInt8:
+        """Return the ASCII offset shared by the quality column."""
         return self._quality_offset
 
     def __len__(self) -> Int:
+        """Count reads in the batch."""
         return self.num_records()
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Write a summary including record count and quality offset."""
         writer.write(self.__repr__())
 
     def __repr__(self) -> String:
+        """Return a diagnostic summary of the batch."""
         return (
             "FastqBatch(records="
             + String(self.num_records())
@@ -166,9 +223,13 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         return self.get_ref(i)
 
     def __iter__(ref[_] self) -> _FastqRows[origin_of(self)]:
+        """Borrow each row in input order without allocating records."""
         return _FastqRows(Pointer(to=self), 0)
 
     def get_record(self, index: Int) raises -> FastqRecord:
+        """Copy the zero-based row into independent storage. An invalid index
+        raises an error.
+        """
         return FastqRecord(self.get_ref(index))
 
     def get_ref(
@@ -180,6 +241,9 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
             self._quality_bytes.span()[0],
         )
     ]:
+        """Borrow a zero-based row until the batch changes. An invalid index
+        raises an error.
+        """
         if index < 0 or index >= len(self):
             raise Error("FastqBatch index out of range")
         return self._view(index)
@@ -213,6 +277,7 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         return row
 
     def to_records(self) raises -> List[FastqRecord]:
+        """Copy every row into an independent record in input order."""
         var n = self.num_records()
         var out = List[FastqRecord](capacity=n)
         for i in range(n):
@@ -220,6 +285,7 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         return out^
 
     def write_to(self, mut writer: Some[Writer]):
+        """Write all rows as four-line FASTQ records in input order."""
         for i in range(self.num_records()):
             self._view(i).write_to(writer)
 
@@ -229,20 +295,35 @@ struct Fastq[e: Int = Encoding.raw](_Layout):
     """All FASTQ fields, with optional packed sequence storage."""
 
     comptime View = FastqBatchView[Self.e]
+    """Kernel argument type borrowing the selected columns."""
     comptime encoding = Self.e
+    """Compile-time sequence representation for this layout."""
     comptime has_seq = True
+    """Whether the layout includes sequence data."""
     comptime has_qual = True
+    """Whether the layout includes quality scores."""
     comptime has_ids = True
+    """Whether the layout includes identifiers."""
     var num_records: Int
+    """Live row count, excluding unused capacity."""
     var seq_len: Int64
+    """Total number of base positions across live rows."""
     var quality_offset: Byte
+    """ASCII offset for the encoded quality bytes."""
     var is_solexa: Bool
+    """Whether the quality column uses Solexa log odds."""
     var total_id_bytes: Int64
+    """Total identifier bytes across all reads."""
     var qual_buffer: DeviceBuffer[.uint8]
+    """Contiguous encoded quality bytes in device memory."""
     var sequence_buffer: DeviceBuffer[_dtype[Self.encoding]]
+    """Contiguous device sequence storage in the selected encoding."""
     var ends: DeviceBuffer[.int64]
+    """Exclusive cumulative row ends in base positions."""
     var id_buffer: DeviceBuffer[.uint8]
+    """Concatenated identifier bytes in device memory."""
     var id_ends: DeviceBuffer[.int64]
+    """Exclusive cumulative byte ends in the identifier column."""
 
     def __init__(
         out self,
@@ -253,6 +334,9 @@ struct Fastq[e: Int = Encoding.raw](_Layout):
         offset: Byte,
         is_solexa: Bool,
     ):
+        """Take the selected device buffers and record their live row and
+        base counts. Use FastqBatch.to_device() for normal uploads.
+        """
         self.num_records = rows
         self.seq_len = Int64(bases)
         self.quality_offset = offset
@@ -265,6 +349,7 @@ struct Fastq[e: Int = Encoding.raw](_Layout):
         self.id_ends = columns.id_ends.take()
 
     def __len__(self) -> Int:
+        """Count reads, independent of how many bases each contains."""
         return self.num_records
 
     def view(
@@ -359,6 +444,9 @@ struct Fastq[e: Int = Encoding.raw](_Layout):
         return out^
 
     def to_records(self, ctx: DeviceContext) raises -> List[FastqRecord]:
+        """Download all columns and materialize independent FASTQ records on
+        the host.
+        """
         return self.copy_to_host(ctx).to_records()
 
 
@@ -367,15 +455,25 @@ struct StagedFastqBatch:
     """Owned pinned host buffers, ready for a synchronized device upload."""
 
     var num_records: Int
+    """Live row count, excluding unused capacity."""
     var total_seq_bytes: Int64
+    """Total raw sequence bytes across all reads."""
     var total_id_bytes: Int64
+    """Total identifier bytes across all reads."""
     var quality_offset: UInt8
+    """ASCII offset for the encoded quality bytes."""
     var is_solexa: Bool
+    """Whether the quality column uses Solexa log odds."""
     var quality_data: HostBuffer[.uint8]
+    """Staged quality bytes in host memory."""
     var sequence_data: HostBuffer[.uint8]
+    """Staged sequence bytes in host memory."""
     var id_data: HostBuffer[.uint8]
+    """Staged identifier bytes in host memory."""
     var ends: HostBuffer[.int64]
+    """Exclusive cumulative row ends in base positions."""
     var id_ends: HostBuffer[.int64]
+    """Exclusive cumulative byte ends in the identifier column."""
 
     def to_device(deinit self, ctx: DeviceContext) raises -> DeviceFastqBatch:
         """Consume the staging buffers after a synchronized upload."""
@@ -524,6 +622,7 @@ struct _FastqRows[o: ImmOrigin](Movable):
     def __next__(
         mut self,
     ) raises StopIteration -> type_of(self.batch[]._view(0)):
+        """Return the next borrowed row or raise StopIteration at the end."""
         if self.i == len(self.batch[]):
             raise StopIteration()
         self.i += 1

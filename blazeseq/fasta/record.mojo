@@ -43,6 +43,7 @@ struct FastaRecord(
         id: Span[Byte, _],
         sequence: Span[Byte, _],
     ) raises:
+        """Copy header and sequence bytes into independent storage."""
         self._id = BString(id)
         self._sequence = BString(sequence)
 
@@ -52,6 +53,7 @@ struct FastaRecord(
         var id: BString,
         var sequence: BString,
     ):
+        """Take ownership of the supplied header and sequence buffers."""
         self._id = id^
         self._sequence = sequence^
 
@@ -80,9 +82,11 @@ struct FastaRecord(
 
     @inline(.always)
     def definition(self) -> Definition:
+        """Split the header into the identifier and optional description."""
         return _definition(self._id.as_span())
 
     def __init__(out self):
+        """Create an empty record for repeated read_into() calls."""
         self = Self(BString(), BString())
 
     @inline(.always)
@@ -112,6 +116,9 @@ struct FastaRecord(
 
     @inline(.always)
     def write_to[w: Writer](self, mut writer: w):
+        """Write the FASTA header and sequence, each followed by a line
+        ending.
+        """
         self.write(writer)
 
     @inline(.always)
@@ -121,16 +128,20 @@ struct FastaRecord(
 
     @inline(.always)
     def __hash__[H: Hasher](self, mut hasher: H):
+        """Hash only sequence bytes to match sequence-based equality."""
         hasher.update(self._sequence.as_span().as_imm())
 
     @inline(.always)
     def __eq__(self, other: Self) -> Bool:
+        """Compare sequence bytes only. Headers do not affect equality."""
         return self._sequence == other._sequence
 
     def __ne__(self, other: Self) -> Bool:
+        """Test whether the sequence bytes differ."""
         return not self.__eq__(other)
 
     def __repr__(self) -> String:
+        """Return the FASTA header and sequence as a string."""
         var string = String()
         self.write_to(string)
         return string
@@ -154,18 +165,24 @@ struct FastaView[O: ImmOrigin](Copyable, Movable, Sized):
     """Contiguous reader-owned sequence and complete definition line."""
 
     var header: StringSpan[origin=Self.O]
+    """Header bytes without the leading greater-than sign."""
     var bases: StringSpan[origin=Self.O]
+    """Sequence bytes spanning the sequence lines of this record."""
 
     def id(self) -> StringSpan[origin=Self.O]:
+        """Borrow the header text without its leading marker."""
         return self.header
 
     def definition(self) -> Definition:
+        """Split the header into the identifier and optional description."""
         return _definition(self.header.as_bytes())
 
     def sequence(self) -> StringSpan[origin=Self.O]:
+        """Borrow the contiguous sequence without line endings."""
         return self.bases
 
     def __len__(self) -> Int:
+        """Count bases, excluding header and line endings."""
         return self.bases.byte_length()
 
     def validate(self):
@@ -173,9 +190,13 @@ struct FastaView[O: ImmOrigin](Copyable, Movable, Sized):
         pass
 
     def to_record(self) -> FastaRecord:
+        """Copy the header and bases into a record independent of the reader."""
         return FastaRecord(BString(self.header), BString(self.bases))
 
     def replace(self, mut record: FastaRecord):
+        """Copy this view into the supplied record before advancing the
+        reader.
+        """
         record._id.clear()
         record._sequence.clear()
         record._id.extend(self.header.as_bytes())

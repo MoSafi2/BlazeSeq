@@ -18,6 +18,7 @@ trait _QuerySource(_IndexSource):
         ...
 
     def seek(mut self, position: VirtualOffset) raises:
+        """Reposition the source at the supplied indexed offset."""
         ...
 
     def query[
@@ -29,7 +30,22 @@ trait _QuerySource(_IndexSource):
         start: Int,
         end: Int,
     ) raises -> _Query[Self, o]:
-        """Select overlaps with one zero-based, half-open interval."""
+        """Borrow the reader to select rows overlapping [start, end).
+
+        Use zero-based offsets on a named reference. Use query_many() to avoid
+        duplicates across overlapping intervals. Keep the reader available to
+        the cursor until the last result has been consumed.
+
+        ```mojo
+        from blazeseq import BamReader, Index
+
+        var reader = BamReader("reads.bam")
+        var index = Index.discover("reads.bam")
+        var hits = reader.query(index, "chr1", 0, 1000)
+        while case .some(row) = hits.next_view():
+            print(row.qname())
+        ```
+        """
         var plan = index._plan_one(
             self.header(), name, Interval._from_offsets(start, end)
         )
@@ -120,11 +136,15 @@ struct _Query[
 
     # Operators
     def __iter__(var self) -> Self:
+        """Iterate from the current cursor position."""
         return self^
 
     def __next__(
         mut self,
     ) raises StopIteration -> Self.S._Row[Self.o]:
+        """Return the next matching alignment or raise StopIteration at the
+        end.
+        """
         var rows = self.views()
         return rows.__next__()
 

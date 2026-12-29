@@ -41,17 +41,23 @@ struct _RowBatches[R: _AlignmentReader, decoded: Bool](Movable):
         self._done = False
 
     def header(ref[_] self) -> ref[self] AlignmentHeader:
+        """Borrow the alignment header for interpreting reference IDs."""
         return self._header[]
 
     def __iter__(
         mut self,
     ) -> _RowBatchIter[Self.R, Self.decoded, origin_of(self)]:
+        """Iterate from the current cursor position."""
         return _RowBatchIter(Pointer(to=self))
 
     def __iter__(var self) -> Self:
+        """Iterate from the current cursor position."""
         return self^
 
     def __next__(mut self) raises StopIteration -> Self.Element:
+        """Return the next batch of records or raise StopIteration at the
+        end.
+        """
         try:
             if case .some(var batch) = self.next_batch():
                 return batch^
@@ -142,4 +148,7 @@ struct _RowBatchIter[R: _AlignmentReader, decoded: Bool, o: MutOrigin](Movable):
     def __next__(
         mut self,
     ) raises StopIteration -> _RowBatches[Self.R, Self.decoded].Element:
+        """Return the next batch of records or raise StopIteration at the
+        end.
+        """
         return self.stream[].__next__()

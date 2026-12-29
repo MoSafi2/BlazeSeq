@@ -30,17 +30,21 @@ trait TagValue(Deinitable, ImplicitlyCopyable, Writable):
     """Common scalar and text access on native and decoded tags."""
 
     comptime Text: Writable & Deinitable & ImplicitlyCopyable
+    """Text type used to expose borrowed tag values."""
 
     def _write_array(self, mut writer: Some[Writer]) raises:
         ...
 
     def name(self) -> Self.Text:
+        """Return the two-character tag identifier."""
         ...
 
     def kind(self) -> Self.Text:
+        """Return the tag type code."""
         ...
 
     def subtype(self) raises -> Self.Text:
+        """Return the element type code for an array tag."""
         ...
 
     def _with_z_bytes[
@@ -52,18 +56,29 @@ trait TagValue(Deinitable, ImplicitlyCopyable, Writable):
         ...
 
     def as_string(self) raises -> Self.Text:
+        """Read the character data of a Z tag. A different type raises an
+        error.
+        """
         ...
 
     def as_hex(self) raises -> Self.Text:
+        """Read the hexadecimal digits of an H tag without decoding them to
+        bytes.
+        """
         ...
 
     def as_int(self) raises -> Int:
+        """Read a scalar integer with its stored signedness. Reject other
+        types.
+        """
         ...
 
     def as_float(self) raises -> Float64:
+        """Read a floating-point value from a compatible tag."""
         ...
 
     def as_char(self) raises -> Byte:
+        """Read the single character stored in an A tag."""
         ...
 
     def decode_array_into[d: DType](self, mut dst: List[Scalar[d]]) raises:
@@ -85,15 +100,22 @@ trait TagCollection(Deinitable, ImplicitlyCopyable, Writable):
             first = False
 
     comptime Element: TagValue
+    """Type of a single auxiliary tag."""
     comptime Iter = Self
+    """Iterator over the tags in storage order."""
 
     def __next__(mut self) raises StopIteration -> Self.Element:
+        """Return the next auxiliary tag or raise StopIteration at the end."""
         ...
 
     def get(self, name: StringSpan) raises -> Optional[Self.Element]:
+        """Look up a two-character tag name. Return None if absent and
+        propagate decoding errors.
+        """
         ...
 
     def __iter__(self) -> Self:
+        """Visit auxiliary fields in storage order."""
         return self
 
 
@@ -110,6 +132,7 @@ struct AlignmentArray[d: DType, o: ImmOrigin](
 
     # Compile-time members
     comptime Element = Scalar[Self.d]
+    """Scalar type obtained by decoding an array element."""
 
     # Fields
     var _data: Span[Byte, Self.o]
@@ -118,9 +141,11 @@ struct AlignmentArray[d: DType, o: ImmOrigin](
 
     # Trait implementations
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Use the same text format as write_to() for this alignment array."""
         self.write_to(writer)
 
     def write_to(self, mut writer: Some[Writer]):
+        """Format the array elements in tag order."""
         writer.write("[")
         var first = True
         for value in self:
@@ -136,6 +161,7 @@ struct AlignmentArray[d: DType, o: ImmOrigin](
         return self
 
     def __next__(mut self) raises StopIteration -> Self.Element:
+        """Return the next array element or raise StopIteration at the end."""
         if not self._count:
             raise StopIteration()
         var offset = 0
@@ -266,6 +292,7 @@ struct AlignmentTag[o: ImmOrigin](TagValue):
 
     # Compile-time members
     comptime Text = StringSpan[origin=Self.o]
+    """Text type used to expose borrowed tag values."""
 
     # Fields
     var _name: Span[Byte, Self.o]
@@ -275,9 +302,11 @@ struct AlignmentTag[o: ImmOrigin](TagValue):
 
     # Trait implementations
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Display the tag name, type and value together."""
         self.write_to(writer)
 
     def write_to(self, mut writer: Some[Writer]):
+        """Format the tag name, type and value for display."""
         _write_tag(self, self.kind(), writer)
 
     def _write_array(self, mut writer: Some[Writer]) raises:
@@ -455,14 +484,17 @@ struct AlignmentTags[o: ImmOrigin](Iterator, TagCollection):
     """
 
     comptime Element = AlignmentTag[Self.o]
+    """Type of a single auxiliary tag."""
 
     var _data: Span[Byte, Self.o]
     var _packed: Bool
 
     def write_to(self, mut writer: Some[Writer]):
+        """Format the auxiliary fields in storage order."""
         self._display_tags(writer)
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Display all auxiliary fields in their stored order."""
         self.write_to(writer)
 
     def __init__(out self, data: Span[Byte, Self.o], packed: Bool) raises:
@@ -479,11 +511,15 @@ struct AlignmentTags[o: ImmOrigin](Iterator, TagCollection):
         self = Self(_checked=data, packed=packed)
 
     def __init__(out self, *, _checked: Span[Byte, Self.o], packed: Bool):
+        """Borrow validated tag bytes. Select packed for binary BAM fields
+        and leave it off for SAM text.
+        """
         self._data = _checked
         self._packed = packed
 
     @inline(.always)
     def __next__(mut self) raises StopIteration -> Self.Element:
+        """Return the next auxiliary tag or raise StopIteration at the end."""
         var d = self._data
         if not len(d):
             raise StopIteration()

@@ -72,15 +72,25 @@ struct Seq[e: Int = Encoding.raw](_Projection):
     """Sequences and logical base endpoints."""
 
     comptime View = SeqView[Self.e]
+    """Kernel argument type borrowing the selected columns."""
     comptime Host = HostSeq[Self.e]
+    """Host representation for a download of these columns."""
     comptime encoding = Self.e
+    """Compile-time sequence representation for this layout."""
     comptime has_seq = True
+    """Whether the layout includes sequence data."""
     comptime has_qual = False
+    """Whether the layout includes quality scores."""
     comptime has_ids = False
+    """Whether the layout includes identifiers."""
     var num_records: Int
+    """Live row count, excluding unused capacity."""
     var seq_len: Int64
+    """Total number of base positions across live rows."""
     var ends: DeviceBuffer[.int64]
+    """Exclusive cumulative row ends in base positions."""
     var sequence_buffer: DeviceBuffer[_dtype[Self.encoding]]
+    """Contiguous device sequence storage in the selected encoding."""
 
     def __init__(
         out self,
@@ -91,12 +101,16 @@ struct Seq[e: Int = Encoding.raw](_Projection):
         offset: Byte,
         is_solexa: Bool,
     ):
+        """Take the selected device buffers and record their live row and
+        base counts. Use FastqBatch.to_device() for normal uploads.
+        """
         self.num_records = rows
         self.seq_len = Int64(bases)
         self.ends = columns.ends.take()
         self.sequence_buffer = columns.sequence.take()
 
     def __len__(self) -> Int:
+        """Count reads, independent of how many bases each contains."""
         return self.num_records
 
     def view(
@@ -140,17 +154,29 @@ struct Qual(_Projection):
     """Raw qualities and logical base endpoints."""
 
     comptime View = QualView
+    """Kernel argument type borrowing the selected columns."""
     comptime Host = HostQual
+    """Host representation for a download of these columns."""
     comptime encoding = Encoding.raw
+    """Compile-time sequence representation for this layout."""
     comptime has_seq = False
+    """Whether the layout includes sequence data."""
     comptime has_qual = True
+    """Whether the layout includes quality scores."""
     comptime has_ids = False
+    """Whether the layout includes identifiers."""
     var num_records: Int
+    """Live row count, excluding unused capacity."""
     var seq_len: Int64
+    """Total number of base positions across live rows."""
     var quality_offset: Byte
+    """ASCII offset for the encoded quality bytes."""
     var is_solexa: Bool
+    """Whether the quality column uses Solexa log odds."""
     var ends: DeviceBuffer[.int64]
+    """Exclusive cumulative row ends in base positions."""
     var qual_buffer: DeviceBuffer[.uint8]
+    """Contiguous encoded quality bytes in device memory."""
 
     def __init__(
         out self,
@@ -161,6 +187,9 @@ struct Qual(_Projection):
         offset: Byte,
         is_solexa: Bool,
     ):
+        """Take the selected device buffers and record their live row and
+        base counts. Use FastqBatch.to_device() for normal uploads.
+        """
         self.num_records = rows
         self.seq_len = Int64(bases)
         self.quality_offset = offset
@@ -169,6 +198,7 @@ struct Qual(_Projection):
         self.qual_buffer = columns.quality.take()
 
     def __len__(self) -> Int:
+        """Count reads, independent of how many bases each contains."""
         return self.num_records
 
     def view(
@@ -219,18 +249,31 @@ struct Both[e: Int = Encoding.raw](_Projection):
     """Sequences and qualities with shared logical endpoints."""
 
     comptime View = BothView[Self.e]
+    """Kernel argument type borrowing the selected columns."""
     comptime Host = HostBoth[Self.e]
+    """Host representation for a download of these columns."""
     comptime encoding = Self.e
+    """Compile-time sequence representation for this layout."""
     comptime has_seq = True
+    """Whether the layout includes sequence data."""
     comptime has_qual = True
+    """Whether the layout includes quality scores."""
     comptime has_ids = False
+    """Whether the layout includes identifiers."""
     var num_records: Int
+    """Live row count, excluding unused capacity."""
     var seq_len: Int64
+    """Total number of base positions across live rows."""
     var quality_offset: Byte
+    """ASCII offset for the encoded quality bytes."""
     var is_solexa: Bool
+    """Whether the quality column uses Solexa log odds."""
     var ends: DeviceBuffer[.int64]
+    """Exclusive cumulative row ends in base positions."""
     var sequence_buffer: DeviceBuffer[_dtype[Self.encoding]]
+    """Contiguous device sequence storage in the selected encoding."""
     var qual_buffer: DeviceBuffer[.uint8]
+    """Contiguous encoded quality bytes in device memory."""
 
     def __init__(
         out self,
@@ -241,6 +284,9 @@ struct Both[e: Int = Encoding.raw](_Projection):
         offset: Byte,
         is_solexa: Bool,
     ):
+        """Take the selected device buffers and record their live row and
+        base counts. Use FastqBatch.to_device() for normal uploads.
+        """
         self.num_records = rows
         self.seq_len = Int64(bases)
         self.quality_offset = offset
@@ -250,6 +296,7 @@ struct Both[e: Int = Encoding.raw](_Projection):
         self.qual_buffer = columns.quality.take()
 
     def __len__(self) -> Int:
+        """Count reads, independent of how many bases each contains."""
         return self.num_records
 
     def view(

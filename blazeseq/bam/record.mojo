@@ -38,28 +38,39 @@ trait _BamScalars(Alignment):
         return id, name
 
     def flags(self) -> AlignmentFlags:
+        """Read the SAM flag bits from the BAM core."""
         return self._core().flags
 
     def mapping_quality(self) -> Optional[Byte]:
+        """Return MAPQ or None for the unavailable value 255."""
         return self._core().mapping_quality()
 
     def template_length(self) -> Int:
+        """Return the signed template length in bases."""
         return Int(self._core().tlen)
 
     def reference_id(self) raises -> Optional[Int]:
+        """Return the zero-based header index of the reference, or None if
+        missing.
+        """
         var id, _ = self._checked_reference(False)
         return _position(id)
 
     def mate_reference_id(self) raises -> Optional[Int]:
+        """Return the zero-based header index of the mate reference, or None
+        if missing.
+        """
         var id, _ = self._checked_reference(True)
         return _position(id)
 
     def start(self) raises -> Optional[Int]:
+        """Return the zero-based alignment start, or None if missing."""
         var pos = Int(self._core().pos)
         _check_position(pos)
         return _position(pos)
 
     def mate_start(self) raises -> Optional[Int]:
+        """Return the mate’s zero-based alignment start, or None if missing."""
         var pos = Int(self._core().mate_pos)
         _check_position(pos)
         return _position(pos)
@@ -78,6 +89,7 @@ struct BamView[
     """
 
     comptime Record = BamRecord
+    """Owned record type for retaining this row."""
     comptime Name[borrow: ImmOrigin] = StringSpan[origin=Self.o]
     """Query name borrowed from record bytes."""
     comptime ReferenceName[borrow: ImmOrigin] = StringSpan[origin=Self.h]
@@ -87,7 +99,9 @@ struct BamView[
     comptime Sequence[borrow: ImmOrigin] = AlignmentSequence[Self.o, BAM]
     """Borrowed sequence type."""
     comptime Quality[borrow: ImmOrigin] = _BamQuality[Self.o]
+    """Quality field representation for this encoding."""
     comptime Cigar[borrow: ImmOrigin] = _BamCigar[Self.o]
+    """Operation representation for this encoding."""
     var _data: Span[Byte, Self.o]
     var _layout: _BamBounds
     var _reference: ByteRange
@@ -96,9 +110,13 @@ struct BamView[
 
     # Trait implementations
     def write_to(self, mut writer: Some[Writer]):
+        """Format one alignment for display. Use SamWriter or BamWriter for
+        file output.
+        """
         self._display_row(writer)
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Use the same alignment display format as write_to()."""
         self.write_to(writer)
 
     # Lifecycle methods
@@ -110,6 +128,9 @@ struct BamView[
         locations: Span[ByteRange, Self.h],
         names: Span[Byte, Self.h],
     ):
+        """Borrow a BAM body with known field bounds and a reference
+        dictionary for resolving names.
+        """
         self._data = data
         self._layout = bounds
         self._references = names
@@ -125,6 +146,9 @@ struct BamView[
         out self: BamView[BamRecord._DataOrigin[src]],
         ref[src] record: BamRecord,
     ):
+        """Borrow fields from an owned record for its lifetime without
+        copying.
+        """
         self = record.view()
 
     # Trait implementations
@@ -260,9 +284,13 @@ struct BamRecord(_BamScalars, _EncodedRecord):
 
     # Trait implementations
     def write_to(self, mut writer: Some[Writer]):
+        """Format one alignment for display. Use SamWriter or BamWriter for
+        file output.
+        """
         self._display_row(writer)
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Use the same alignment display format as write_to()."""
         self.write_to(writer)
 
     # Lifecycle methods
@@ -281,6 +309,9 @@ struct BamRecord(_BamScalars, _EncodedRecord):
         self._reference = ByteRange(34, 34)
 
     def __init__[o: ImmOrigin, h: ImmOrigin](out self, row: BamView[o, h]):
+        """Copy a view into an owned encoded record that survives the next
+        read.
+        """
         self._data = List[Byte]()
         self._layout = row._layout
         self._reference = _copy_bam(self._data, row)

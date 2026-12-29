@@ -30,6 +30,9 @@ struct GzipEncoder[S: WriterBackend](WriterBackend):
     def __init__(
         out self, var destination: Self.S, *, level: Optional[Int] = None
     ) raises:
+        """Take the output sink and select a gzip compression level or leave
+        it at the default.
+        """
         _validate_level(level)
         self._dst = destination^
         self._scratch = List[Byte](fill=0, length=65536)
@@ -71,6 +74,9 @@ struct GzipEncoder[S: WriterBackend](WriterBackend):
             raise Error("Gzip initialization failed ", rc)
 
     def __deinit__(deinit self):
+        """Release compressor resources. Call close() explicitly to report
+        output failures.
+        """
         # Resource release only. Never write a trailer from a destructor.
         var p = self._state.unsafe_ptr()
         _ = self._lib.call["deflateEnd", Int32, type_of(p)](p)

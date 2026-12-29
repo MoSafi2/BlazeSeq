@@ -17,7 +17,11 @@ comptime _PAIRS = _base_pairs()
 
 
 trait ScoreIterator(Deinitable, Movable):
+    """Iterate over numeric quality scores in query order."""
     def __next__(mut self) raises StopIteration -> Byte:
+        """Return the next numeric Phred score or raise StopIteration at the
+        end.
+        """
         ...
 
 
@@ -25,6 +29,9 @@ trait ScoreCursor(Deinitable, Movable):
     """Consume scores incrementally. Only clean exhaustion returns None."""
 
     def next_score(mut self) raises AlignmentFieldError -> Optional[Byte]:
+        """Read one numeric quality score. Return None at the end and
+        propagate decoding errors.
+        """
         ...
 
 
@@ -32,13 +39,18 @@ trait QualityScores(Deinitable, Sized, Writable):
     """Numeric Phred scores with checked and incremental traversal."""
 
     comptime Iter: ScoreIterator
+    """Iterator over numeric Phred scores."""
     comptime Cursor: ScoreCursor
+    """Cursor type for reading individual scores with error reporting."""
     comptime Checked: Writable & Sized & Deinitable
+    """Quality representation available after successful validation."""
 
     def __getitem__(self, i: Int) raises -> Byte:
+        """Read the numeric Phred score at a zero-based query offset."""
         ...
 
     def __iter__(self) raises -> Self.Iter:
+        """Iterate over Phred scores in query order."""
         ...
 
     def checked(self) raises -> Self.Checked:
@@ -46,9 +58,13 @@ trait QualityScores(Deinitable, Sized, Writable):
         ...
 
     def cursor(self) -> Self.Cursor:
+        """Start reading numeric scores at the first query base."""
         ...
 
     def decode_into(self, mut dst: List[Byte]) raises:
+        """Replace the destination with numeric scores, clearing it for a
+        missing field.
+        """
         ...
 
     def values(self) raises -> Self.Iter:
@@ -104,6 +120,9 @@ trait CigarCursor(Deinitable, Movable):
     """Incremental operation decoding with a final query-length check."""
 
     def next_op(mut self) raises AlignmentFieldError -> Optional[CigarOp]:
+        """Decode one CIGAR operation. Return None at the end and propagate
+        decoding errors.
+        """
         ...
 
 
@@ -111,8 +130,11 @@ trait CigarOperations(Deinitable, Sized, Writable):
     """Logical CIGAR operations available to generic alignment consumers."""
 
     comptime Iter: CigarIterator
+    """Iterator over logical CIGAR operations."""
     comptime Cursor: CigarCursor
+    """Cursor for reading one operation at a time."""
     comptime Checked: Writable & Sized & Deinitable
+    """Representation available after CIGAR validation."""
 
     def __getitem__(self, i: Int) raises -> CigarOp:
         """Access a logical operation. Text SAM requires a scan."""
@@ -151,9 +173,13 @@ enum AlignmentFieldErrorKind(Equatable, TrivialRegisterPassable):
     """Reason a score or CIGAR operation could not be read."""
 
     case mixed_missing
+    """Missing quality markers occur alongside numeric scores."""
     case invalid_score
+    """Quality score exceeds the supported range."""
     case invalid_opcode
+    """CIGAR operation code is not recognized."""
     case query_length
+    """Query-consuming operations disagree with the sequence length."""
 
 
 @fieldwise_init
@@ -170,6 +196,7 @@ struct AlignmentFieldError(Writable):
     """Maximum permitted value, required marker or expected query length."""
 
     def write_to[W: Writer](self, mut writer: W):
+        """Describe the field error and its location within the field."""
         match self.kind:
             case .mixed_missing:
                 writer.write(
@@ -228,6 +255,7 @@ struct AlignmentSequence[o: ImmOrigin, encoding: Int](
         self._write_packed(dst, 0)
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Use the same text format as write_to() for this alignment sequence."""
         self.write_to(writer)
 
     def write_to[w: Writer](self, mut writer: w):
@@ -256,12 +284,16 @@ struct AlignmentQuality[o: ImmOrigin, phred33: Bool](
 
     comptime _offset = Byte(33 if Self.phred33 else 0)
     comptime Checked = Self
+    """Quality representation available after successful validation."""
     comptime Iter = _ByteIter[Self]
+    """Iterator over numeric Phred scores."""
     comptime Cursor = Self.Iter
+    """Cursor type for reading individual scores with error reporting."""
 
     var _bytes: Span[Byte, Self.o]
 
     def __iter__(self) -> Self.Iter:
+        """Iterate over Phred scores in query order."""
         return Self.Iter(self, 0)
 
     def __getitem__(self, i: Int) raises -> Byte:
@@ -271,9 +303,11 @@ struct AlignmentQuality[o: ImmOrigin, phred33: Bool](
         return self._byte_at(i)
 
     def checked(self) -> Self:
+        """Return this already validated quality field."""
         return self
 
     def cursor(self) -> Self.Cursor:
+        """Start reading numeric scores at the first query base."""
         return self.__iter__()
 
     def __len__(self) -> Int:
@@ -304,6 +338,7 @@ struct AlignmentQuality[o: ImmOrigin, phred33: Bool](
             i += 1
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Use the same text format as write_to() for this alignment quality."""
         self.write_to(writer)
 
     def write_to[w: Writer](self, mut writer: w):
@@ -359,6 +394,7 @@ struct CigarKind(Equatable, ImplicitlyCopyable, Writable):
 
     # Trait implementations
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Format the CIGAR symbol."""
         self.write_to(writer)
 
     def write_to[w: Writer](self, mut writer: w):
@@ -412,6 +448,7 @@ struct CigarOp(ImplicitlyCopyable, Writable):
     """Operation type."""
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Format the CIGAR operation."""
         self.write_to(writer)
 
     def write_to[w: Writer](self, mut writer: w):
@@ -434,8 +471,11 @@ struct AlignmentCigar[o: ImmOrigin, packed: Bool](
 
     # Compile-time members
     comptime Iter = _CigarIter[Self.o, Self.packed]
+    """Iterator over logical CIGAR operations."""
     comptime Checked = Self
+    """Representation available after CIGAR validation."""
     comptime Cursor = Self.Iter
+    """Cursor for reading one operation at a time."""
 
     # Fields
     var _bytes: Span[Byte, Self.o]
@@ -464,12 +504,17 @@ struct AlignmentCigar[o: ImmOrigin, packed: Bool](
 
     # Trait implementations
     def checked(self) -> Self:
+        """Return this already validated CIGAR."""
         return self
 
     def cursor(self) -> Self.Cursor:
+        """Start reading operations at the beginning of the alignment."""
         return self.__iter__()
 
     def decode_into(self, mut dst: List[CigarOp]):
+        """Replace the destination with decoded operations in alignment
+        order.
+        """
         dst.clear()
         dst.reserve(len(self))
         for op in self:
@@ -500,6 +545,7 @@ struct AlignmentCigar[o: ImmOrigin, packed: Bool](
         return self._stats.span
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Format the CIGAR as a sequence of lengths and symbols."""
         self.write_to(writer)
 
     def write_to[w: Writer](self, mut writer: w):
@@ -532,9 +578,11 @@ struct _ByteIter[Field: AlignmentBytes](
     var index: Int
 
     def __iter__(var self) -> Self:
+        """Continue from the current byte position."""
         return self^
 
     def __next__(mut self) raises StopIteration -> Byte:
+        """Read one decoded byte or stop at the end of the field."""
         if self.index >= len(self.field):
             raise StopIteration()
         self.index += 1
@@ -545,6 +593,7 @@ struct _ByteIter[Field: AlignmentBytes](
     ) raises AlignmentFieldError -> Optional[Byte] where conforms_to(
         Self.Field, QualityScores
     ):
+        """Return the next Phred score or None at the end of the field."""
         try:
             return self.__next__()
         except:
@@ -576,9 +625,11 @@ struct _CigarIter[o: ImmOrigin, packed: Bool, decoded: Bool = False](
     var offset: Int
 
     def __iter__(var self) -> Self:
+        """Continue from the current operation."""
         return self^
 
     def __next__(mut self) raises StopIteration -> CigarOp:
+        """Decode the next operation or stop at the end of the CIGAR."""
         var i = self.offset
         if i >= len(self.data):
             raise StopIteration()

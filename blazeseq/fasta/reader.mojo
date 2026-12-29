@@ -16,18 +16,43 @@ struct FastaReader[
     check_ascii: Bool = False,
     strict: Bool = False,
 ](Movable):
-    """Read contiguous sequences or consume the current sequence one chunk at a time.
+    """Read a complete FASTA record or stream a long sequence in chunks.
+
+    Use next_view() for a contiguous sequence that fits in memory. For larger
+    references, consume next_chunk() through None after each next_header().
+    Each chunk borrows the input buffer. Call skip_sequence() to skip the rest.
+
+    ```mojo
+    from blazeseq import FastaReader
+
+    var reader = FastaReader("reference.fa")
+    while case .some(header) = reader.next_header():
+        print(header)
+        var bases = 0
+        while case .some(chunk) = reader.next_chunk():
+            bases += len(chunk)
+        print(bases)
+    ```
     """
 
     var lines: LineIterator[Self.R]
+    """Buffered source used to read headers and sequence lines."""
     var scratch: List[Byte]
+    """Reusable bytes backing the current assembled record."""
     var number: Int
+    """Running record count for diagnostics."""
     var active: Bool
+    """Whether a header has started a sequence that is still being read."""
     var at_start: Bool
+    """Whether the next byte begins a line."""
     var pending_cr: Bool
+    """Whether a carriage return at a chunk boundary needs resolution."""
     var seen: Bool
+    """Whether sequence data has been seen for the active header."""
     var failed: Bool
+    """Whether a previous error has stopped parsing."""
     var limit: Int
+    """Maximum buffer size in bytes."""
 
     def __init__(
         out self,
@@ -36,6 +61,16 @@ struct FastaReader[
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
     ) raises:
+        """Take ownership of a byte source for FASTA input.
+
+        Args:
+            reader: Input stream positioned at the first byte.
+            capacity: Initial input buffer size in bytes.
+            max_capacity: Buffer growth limit in bytes.
+
+        Raises:
+            Error: Invalid settings or failure to initialize the input stream.
+        """
         if (
             capacity <= 0
             or max_capacity < capacity
@@ -62,6 +97,17 @@ struct FastaReader[
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
     ) raises:
+        """Open a plain or gzip-compressed FASTA file.
+
+        Args:
+            path: Input filename. Compression is detected from the contents.
+            threads: Decompression budget. One selects serial input.
+            capacity: Initial input buffer size in bytes.
+            max_capacity: Buffer growth limit in bytes.
+
+        Raises:
+            Error: Invalid settings or failure to initialize the input stream.
+        """
         self = type_of(self)(
             GzipReader[FileReader](path, threads=threads),
             capacity=capacity,
@@ -69,6 +115,9 @@ struct FastaReader[
         )
 
     def has_more(self) -> Bool:
+        """Report whether reading may continue. Only the next read
+        establishes whether another record exists.
+        """
         return not self.failed and (self.active or self.lines.has_more())
 
     def _error(self, message: String) -> ParseError:
@@ -250,6 +299,10 @@ struct FastaReader[
     ) raises ParseError -> Optional[
         FastaView[ImmOrigin(type_of(Span(self.scratch)).origin)]
     ]:
+        """Assemble a header and its sequence in reusable storage. Returns
+        None at EOF. Copy with to_record() before advancing. For large
+        sequences use next_header() and next_chunk().
+        """
         if not self.next_header():
             return None
         var split = len(self.scratch)
@@ -264,11 +317,17 @@ struct FastaReader[
         )
 
     def next_record(mut self) raises ParseError -> Optional[FastaRecord]:
+        """Copy the next row into an independent record. Return None at EOF
+        and propagate parsing errors.
+        """
         if case .some(row) = self.next_view():
             return row.to_record()
         return None
 
     def read_into(mut self, mut record: FastaRecord) raises ParseError -> Bool:
+        """Replace the supplied record, reusing its storage. Return False at
+        EOF. Parse errors propagate to the caller.
+        """
         if case .some(row) = self.next_view():
             row.replace(record)
             return True
@@ -277,11 +336,17 @@ struct FastaReader[
     def views(
         mut self,
     ) -> _FastaViews[Self.R, Self.check_ascii, Self.strict, origin_of(self)]:
+        """Iterate over borrowed rows. Consume each before advancing. Use
+        next_view() for explicit error handling.
+        """
         return _FastaViews(Pointer(to=self))
 
     def records(
         mut self,
     ) -> _FastaRecords[Self.R, Self.check_ascii, Self.strict, origin_of(self)]:
+        """Iterate over owned records that survive the next read. Use
+        next_record() to propagate errors.
+        """
         return _FastaRecords(Pointer(to=self))
 
 
@@ -292,6 +357,7 @@ struct _FastaViews[R: Reader, check_ascii: Bool, strict: Bool, o: MutOrigin](
     var src: Pointer[FastaReader[Self.R, Self.check_ascii, Self.strict], Self.o]
 
     def __iter__(var self) -> Self:
+        """Continue from the current reader position."""
         return self^
 
     @inline(.always)
@@ -300,6 +366,9 @@ struct _FastaViews[R: Reader, check_ascii: Bool, strict: Bool, o: MutOrigin](
     ) raises StopIteration -> FastaView[
         ImmOrigin(type_of(Span(self.src[].scratch)).origin)
     ]:
+        """Return the next borrowed view or stop after EOF or a diagnostic.
+        Use next_view() to propagate errors.
+        """
         try:
             var data = self.src[].next_view()
             if data:
@@ -316,10 +385,14 @@ struct _FastaRecords[R: Reader, check_ascii: Bool, strict: Bool, o: MutOrigin](
     var src: Pointer[FastaReader[Self.R, Self.check_ascii, Self.strict], Self.o]
 
     def __iter__(var self) -> Self:
+        """Continue from the current reader position."""
         return self^
 
     @inline(.always)
     def __next__(mut self) raises StopIteration -> FastaRecord:
+        """Return the next owned record or stop after EOF or a diagnostic.
+        Use next_record() to propagate errors.
+        """
         try:
             var data = self.src[].next_record()
             if data:

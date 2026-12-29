@@ -7,8 +7,11 @@ struct Encoding:
     """Uppercase ACGT uses two planes. DNA2N adds an unknown-base mask."""
 
     comptime raw = 0
+    """Store one unmodified byte per base."""
     comptime dna2 = 1
+    """Pack A, C, G and T into two bits per base."""
     comptime dna2n = 2
+    """Pack two-bit bases with an additional mask to preserve N."""
 
 
 comptime _planes[e: Int] = 3 if e == Encoding.dna2n else 2
@@ -27,12 +30,16 @@ struct PackedDnaView[e: Int, o: ImmOrigin](Sized, TrivialRegisterPassable):
     """
 
     var words: Span[UInt32, Self.o]
+    """Borrowed packed words, including the unknown-base mask for dna2n."""
     var _start: Int
     var _length: Int
 
     def __init__(
         out self, words: Span[UInt32, Self.o], length: Int, *, start: Int = 0
     ):
+        """Select a range within packed words. Both start and length count
+        bases, even when the first base falls inside a word.
+        """
         comptime assert (
             Self.e == Encoding.dna2 or Self.e == Encoding.dna2n
         ), "Expected packed DNA"
@@ -43,9 +50,11 @@ struct PackedDnaView[e: Int, o: ImmOrigin](Sized, TrivialRegisterPassable):
         self._length = length
 
     def __len__(self) -> Int:
+        """Count logical bases, excluding padding at word boundaries."""
         return self._length
 
     def is_unknown(self, i: Int) -> Bool:
+        """Test the N mask at base i. Always False for dna2."""
         assert i >= 0 and i < self._length
         comptime if Self.e == Encoding.dna2n:
             var pos = self._start + i
@@ -68,6 +77,9 @@ struct PackedDnaView[e: Int, o: ImmOrigin](Sized, TrivialRegisterPassable):
         )
 
     def __getitem__(self, i: Int) -> Byte:
+        """Decode a valid zero-based position to an uppercase ASCII byte. Use
+        code() for numeric codes.
+        """
         var value = self.code(i)
         if value == 4:
             return 78

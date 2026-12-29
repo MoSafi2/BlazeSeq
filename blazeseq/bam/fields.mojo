@@ -52,15 +52,18 @@ struct _BamQuality[o: ImmOrigin](ImplicitlyCopyable, QualityScores):
     var _data: Span[Byte, Self.o]
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Use the same text format as write_to() for this BAM quality."""
         self.write_to(writer)
 
     def write_to(self, mut writer: Some[Writer]):
+        """Format the quality field for display."""
         try:
             writer.write(self.checked())
         except e:
             writer.write(t"<invalid quality: {e}>")
 
     def __getitem__(self, i: Int) raises -> Byte:
+        """Read the numeric Phred score at a zero-based query offset."""
         if i < 0 or i >= len(self._data):
             raise Error("Missing quality or invalid quality index")
         var q = self._data[i]
@@ -71,6 +74,7 @@ struct _BamQuality[o: ImmOrigin](ImplicitlyCopyable, QualityScores):
         return _score(q, i)
 
     def __iter__(self) raises -> Self.Iter:
+        """Iterate over Phred scores in query order."""
         return self.checked().__iter__()
 
     def __len__(self) -> Int:
@@ -86,9 +90,13 @@ struct _BamQuality[o: ImmOrigin](ImplicitlyCopyable, QualityScores):
         return Self.Checked(self._data[: _score_count(self._data)])
 
     def cursor(self) -> Self.Cursor:
+        """Start reading numeric scores at the first query base."""
         return Self.Cursor(self._data, 0)
 
     def decode_into(self, mut dst: List[Byte]) raises:
+        """Replace the destination with numeric scores, clearing it for a
+        missing field.
+        """
         self.checked().decode_into(dst)
 
 
@@ -127,23 +135,28 @@ struct _BamCigar[o: ImmOrigin](CigarOperations, ImplicitlyCopyable):
     var _expected: Int
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Format the CIGAR as a sequence of lengths and symbols."""
         self.write_to(writer)
 
     def write_to(self, mut writer: Some[Writer]):
+        """Format operations as CIGAR text."""
         try:
             writer.write(self.checked())
         except e:
             writer.write(t"<invalid CIGAR: {e}>")
 
     def __getitem__(self, i: Int) raises -> CigarOp:
+        """Decode the operation at the given zero-based index."""
         if i < 0 or i >= len(self):
             raise Error("Invalid CIGAR index")
         return _op(self._data, i)
 
     def __iter__(self) raises -> Self.Iter:
+        """Iterate over operations in alignment order."""
         return self.checked().__iter__()
 
     def __len__(self) -> Int:
+        """Count operations, independent of the number of bases consumed."""
         return len(self._data) // 4
 
     def checked(self) raises -> Self.Checked:
@@ -152,15 +165,21 @@ struct _BamCigar[o: ImmOrigin](CigarOperations, ImplicitlyCopyable):
         return Self.Checked(self._data, stats)
 
     def query_length(self) raises -> Int:
+        """Count query bases consumed by the CIGAR."""
         return self.checked().query_length()
 
     def reference_span(self) raises -> Int:
+        """Count reference bases consumed by the CIGAR."""
         return self.checked().reference_span()
 
     def cursor(self) -> Self.Cursor:
+        """Start reading operations at the beginning of the alignment."""
         return Self.Cursor(self._data, self._expected, 0, 0)
 
     def decode_into(self, mut dst: List[CigarOp]) raises:
+        """Replace the destination with decoded operations in alignment
+        order.
+        """
         self.checked().decode_into(dst)
 
 

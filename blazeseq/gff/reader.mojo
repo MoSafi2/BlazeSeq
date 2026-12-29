@@ -13,11 +13,16 @@ from blazeseq.features.attributes import decode
 
 
 struct Gff3LinePolicy[strict: Bool](LinePolicy, Movable):
+    """Interpret GFF3 directives while scanning tabular features."""
     var regions: List[Region]
+    """Sequence regions collected from directives so far."""
     var seen_version: Bool
+    """Whether the version directive has been encountered."""
     var region_ids: Set[String]
+    """Sequence identifiers already declared by region directives."""
 
     def __init__(out self):
+        """Start with no directives or declared sequence regions."""
         self.regions = List[Region]()
         self.seen_version = False
         self.region_ids = Set[String]()
@@ -25,6 +30,9 @@ struct Gff3LinePolicy[strict: Bool](LinePolicy, Movable):
     def classify(
         mut self, line: Span[Byte, _], ctx: ParseContext
     ) raises -> LineAction:
+        """Decide whether a line contains a feature, metadata or a directive
+        that changes parsing.
+        """
         if (
             Self.strict
             and ctx.line_number == 1
@@ -83,7 +91,22 @@ struct Gff3LinePolicy[strict: Bool](LinePolicy, Movable):
 struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
     Movable
 ):
-    """Checked optional reads or diagnostic-only iteration over Gff3 rows."""
+    """Read GFF3 features and inspect their attributes on demand.
+
+    Views borrow the current row. A malformed field can raise ParseError
+    when accessed. Use validate() to check a row and next_record() to retain
+    an owned feature. Use interval() to convert inclusive feature positions
+    to zero-based, half-open bounds.
+
+    ```mojo
+    from blazeseq import Gff3Reader
+
+    var reader = Gff3Reader("genes.gff3")
+    while case .some(row) = reader.next_view():
+        if case .some(id) = row.attributes().get("ID"):
+            print(id, row.interval().length())
+    ```
+    """
 
     var _rows: DelimitedReader[Self.R, Gff3LinePolicy[Self.strict], 9]
 
@@ -94,6 +117,16 @@ struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
     ) raises:
+        """Take ownership of a byte source for GFF3 input.
+
+        Args:
+            reader: Input stream positioned at the first byte.
+            capacity: Initial input buffer size in bytes.
+            max_capacity: Buffer growth limit in bytes.
+
+        Raises:
+            Error: Invalid settings or failure to initialize the input stream.
+        """
         self._rows = type_of(self._rows)(
             reader^, capacity=capacity, max_capacity=max_capacity
         )
@@ -106,6 +139,17 @@ struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
     ) raises:
+        """Open a plain or gzip-compressed GFF3 file.
+
+        Args:
+            path: Input filename. Compression is detected from the contents.
+            threads: Decompression budget. One selects serial input.
+            capacity: Initial input buffer size in bytes.
+            max_capacity: Buffer growth limit in bytes.
+
+        Raises:
+            Error: Invalid settings or failure to initialize the input stream.
+        """
         self = type_of(self)(
             GzipReader[FileReader](path, threads=threads),
             capacity=capacity,
@@ -113,6 +157,9 @@ struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         )
 
     def has_more(self) -> Bool:
+        """Report whether reading may continue. Only the next read
+        establishes whether another record exists.
+        """
         return self._rows.has_more()
 
     def next_view(
@@ -120,6 +167,10 @@ struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
     ) raises ParseError -> Optional[
         Gff3View[type_of(self._rows.lines.buffer.view()).origin]
     ]:
+        """Borrow the next row until the reader advances. Return None at EOF
+        and raise ParseError on a read or parsing failure. Use
+        next_record() to keep the data.
+        """
         if case .some(row) = self._rows.next_view():
             if len(row) != 9:
                 self._rows.failed = True
@@ -133,6 +184,9 @@ struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         return None
 
     def next_record(mut self) raises ParseError -> Optional[Gff3Record]:
+        """Copy the next row into an independent record. Return None at EOF
+        and propagate parsing errors.
+        """
         if case .some(row) = self.next_view():
             try:
                 return row.to_record()
@@ -142,6 +196,9 @@ struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         return None
 
     def read_into(mut self, mut record: Gff3Record) raises ParseError -> Bool:
+        """Replace the supplied record, reusing its storage. Return False at
+        EOF. Parse errors propagate to the caller.
+        """
         if case .some(row) = self.next_view():
             try:
                 row.replace(record)
@@ -152,17 +209,25 @@ struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         return False
 
     def sequence_regions(ref self) -> List[Region]:
+        """Copy sequence regions from directives encountered so far."""
         return self._rows.policy.regions.copy()
 
     def sequence_regions_ref(
         ref self,
     ) -> ref[self._rows.policy.regions] List[Region]:
+        """Borrow the currently known sequence regions without copying."""
         return self._rows.policy.regions
 
     def views(mut self) -> _Gff3Views[Self.R, Self.strict, origin_of(self)]:
+        """Iterate over borrowed rows. Consume each before advancing. Use
+        next_view() for explicit error handling.
+        """
         return _Gff3Views(Pointer(to=self))
 
     def records(mut self) -> _Gff3Records[Self.R, Self.strict, origin_of(self)]:
+        """Iterate over owned records that survive the next read. Use
+        next_record() to propagate errors.
+        """
         return _Gff3Records(Pointer(to=self))
 
 
@@ -171,6 +236,7 @@ struct _Gff3Views[R: Reader, strict: Bool, o: MutOrigin](Movable):
     var src: Pointer[Gff3Reader[Self.R, Self.strict], Self.o]
 
     def __iter__(var self) -> Self:
+        """Continue from the current reader position."""
         return self^
 
     @inline(.always)
@@ -179,6 +245,9 @@ struct _Gff3Views[R: Reader, strict: Bool, o: MutOrigin](Movable):
     ) raises StopIteration -> Gff3View[
         type_of(self.src[]._rows.lines.buffer.view()).origin
     ]:
+        """Return the next borrowed view or stop after EOF or a diagnostic.
+        Use next_view() to propagate errors.
+        """
         try:
             var data = self.src[].next_view()
             if data:
@@ -193,10 +262,14 @@ struct _Gff3Records[R: Reader, strict: Bool, o: MutOrigin](Movable):
     var src: Pointer[Gff3Reader[Self.R, Self.strict], Self.o]
 
     def __iter__(var self) -> Self:
+        """Continue from the current reader position."""
         return self^
 
     @inline(.always)
     def __next__(mut self) raises StopIteration -> Gff3Record:
+        """Return the next owned record or stop after EOF or a diagnostic.
+        Use next_record() to propagate errors.
+        """
         try:
             var data = self.src[].next_record()
             if data:

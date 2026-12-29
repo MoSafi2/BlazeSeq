@@ -45,6 +45,9 @@ struct Index(Movable, Sized):
 
     # Lifecycle methods
     def __init__(out self, *, _csi: Bool):
+        """Initialize empty index storage for CSI or BAI according to the
+        supplied flag.
+        """
         self._csi = _csi
         self._sam = None
         self._shift = 14
@@ -134,7 +137,18 @@ struct Index(Movable, Sized):
     # Factory methods
     @staticmethod
     def discover(path: String) raises -> Self:
-        """Open the adjacent .csi or .bai sidecar, preferring CSI."""
+        """Find an adjacent index, preferring .csi over .bai.
+
+        Pass the data file path. For an explicit index path, use Index(path).
+        An absent or unreadable index raises an error.
+
+        ```mojo
+        from blazeseq import Index
+
+        var index = Index.discover("reads.bam")
+        print(index.is_csi())
+        ```
+        """
         for suffix in [".csi", ".bai"]:
             var candidate = path + suffix
             if Path(candidate).exists():

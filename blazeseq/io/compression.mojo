@@ -11,14 +11,24 @@ struct GzipReader[R: Reader](Reader):
     """Streaming inflate with pass-through for uncompressed inputs."""
 
     comptime requires_init = Self.R.requires_init
+    """Whether the destination must contain initialized bytes before a read."""
     var input: BufferedReader[Self.R]
+    """Buffered input used to detect and decode gzip data."""
     var engine: Optional[Engine]
+    """Serial inflater when reading gzip input."""
     var multi: Optional[Parallel]
+    """Optional parallel decoder for eligible files."""
     var finished: Bool
+    """Whether input processing has completed."""
     var failed: Bool
+    """Whether an error has stopped further reading."""
     var boundary: Bool
+    """Whether decoding is between gzip members."""
 
     def __init__(out self, var source: Self.R, chunk: Int = 65536) raises:
+        """Wrap a source with automatic gzip detection. The input chunk size
+        is measured in bytes.
+        """
         if chunk < 2:
             raise Error("Compressed buffer requires two bytes")
         self.input = BufferedReader(source^, 2)
@@ -35,6 +45,9 @@ struct GzipReader[R: Reader](Reader):
     def __init__(
         out self: GzipReader[FileReader], path: String, *, threads: Int = 1
     ) raises:
+        """Open a path with transparent gzip detection. One thread selects
+        serial decoding and zero requests automatic sizing.
+        """
         self = GzipReader[FileReader](FileReader(Path(path)))
         if threads < 0 or threads > 4294967295:
             raise Error("Invalid thread count")
@@ -42,11 +55,17 @@ struct GzipReader[R: Reader](Reader):
             self.enable(budget(threads))
 
     def eligible(self) raises -> Bool where Self.R == FileReader:
+        """Test whether compressed file input supports parallel
+        decompression.
+        """
         return Bool(self.engine) and seekable(
             rebind[FileReader](self.input.source).handle
         )
 
     def enable(mut self, workers: Int) raises where Self.R == FileReader:
+        """Try to enable parallel decompression when more than one worker is
+        requested.
+        """
         if workers > 1:
             self.multi = open_parallel(
                 rebind[FileReader](self.input.source).handle, workers
@@ -55,6 +74,7 @@ struct GzipReader[R: Reader](Reader):
                 self.engine = None
 
     def compressed(self) -> Bool:
+        """Test the buffered prefix for the gzip magic bytes."""
         return (
             len(self.input) >= 2
             and self.input[0] == 31
@@ -66,6 +86,9 @@ struct GzipReader[R: Reader](Reader):
             _ = self.input.compact_and_fill()
 
     def read_into(mut self, mut dst: Some[ByteSink]) raises:
+        """Append available input to the destination. At EOF no bytes are
+        added.
+        """
         if self.failed:
             raise Error("Input previously failed")
         if self.finished or not dst.remaining():

@@ -21,15 +21,17 @@ def _report_diagnostic(message: Some[Writable]):
 # ---------------------------------------------------------------------------
 
 
-@doc_hidden
 @fieldwise_init
 struct ParseContext(Copyable, Movable, TrivialRegisterPassable):
     """Parser position context: record number, line number, file position. Used for error reporting.
     """
 
     var record_number: Int
+    """Record number used for diagnostics."""
     var line_number: Int
+    """Source line number used for diagnostics."""
     var file_position: Int64
+    """Byte position associated with the current row."""
 
 
 # ---------------------------------------------------------------------------
@@ -42,32 +44,47 @@ struct FastxErrorCode(Copyable, Equatable, TrivialRegisterPassable):
     """
 
     var value: Int8
+    """Numeric parser status."""
 
     @inline(.always)
     def __init__(out self, value: Int8):
+        """Wrap a numeric status. Prefer the named constants for comparisons."""
         self.value = value
 
     comptime OK = Self(0)
+    """Record passed validation."""
     # Parse structure (_validate_fastq_structure)
     comptime ID_NO_AT = Self(1)
+    """FASTQ identifier line lacks its @ prefix."""
     comptime SEP_NO_PLUS = Self(2)
+    """FASTQ separator lacks its + prefix."""
     comptime SEQ_QUAL_LEN_MISMATCH = Self(3)
+    """Sequence and quality lengths disagree."""
     # Validation
     comptime ASCII_INVALID = Self(4)
+    """Input contains an invalid ASCII byte."""
     comptime QUALITY_OUT_OF_RANGE = Self(5)
+    """Quality byte lies outside the selected schema’s limits."""
     # Refill / EOF
     comptime EOF = Self(6)
+    """No more records remain."""
     comptime UNEXPECTED_EOF = Self(7)
+    """Input ended partway through a record."""
     comptime BUFFER_EXCEEDED = Self(8)
+    """Input exceeds the available buffer."""
     comptime BUFFER_AT_MAX = Self(9)
+    """Buffer has reached its configured growth limit."""
     comptime OTHER = Self(10)
+    """Failure outside the named parser categories."""
 
     @inline(.always)
     def __eq__(self, other: Self) -> Bool:
+        """Compare numeric parser status codes."""
         return self.value == other.value
 
     @inline(.always)
     def __ne__(self, other: Self) -> Bool:
+        """Test whether the numeric parser status codes differ."""
         return self.value != other.value
 
     def message(self) -> String:
@@ -158,10 +175,15 @@ struct ParseError(Writable):
     """Error raised during FASTQ parsing with contextual information."""
 
     var message: String
+    """Description of the input failure."""
     var record_number: Int  # 1-indexed record number
+    """Record number associated with the failure."""
     var line_number: Int  # 1-indexed line number in file
+    """Source line associated with the failure."""
     var file_position: Int64  # Byte position in file
+    """Source byte position reported by the reader."""
     var record_snippet: String  # First 100-200 chars of problematic record
+    """Short input excerpt for identifying the offending record."""
 
     def __init__(
         out self,
@@ -207,9 +229,13 @@ struct ValidationError(Writable):
     """Error raised during FASTQ record validation."""
 
     var message: String
+    """Description of the input failure."""
     var record_number: Int
+    """Record number associated with the failure."""
     var field: String  # "header", "sequence", "quality", etc.
+    """Name of the field that failed validation."""
     var record_snippet: String
+    """Short input excerpt for identifying the offending record."""
 
     def __init__(
         out self,

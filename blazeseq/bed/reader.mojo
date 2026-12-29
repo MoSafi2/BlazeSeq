@@ -10,9 +10,13 @@ from std.collections.string import StringSpan
 
 @fieldwise_init
 struct BedLinePolicy(LinePolicy, Movable):
+    """Identify BED data lines, comments and browser directives."""
     def classify(
         mut self, line: Span[Byte, _], ctx: ParseContext
     ) raises -> LineAction:
+        """Skip blank, comment and recognized directive lines. Yield data
+        lines.
+        """
         if not len(line) or line[0] == 35:
             return LineAction.SKIP
         if line[0] == 32 or line[0] == 9:
@@ -55,7 +59,23 @@ struct BedReader[
     flexible: Bool = False,
     strict: Bool = False,
 ](Movable):
-    """Checked optional reads or diagnostic-only iteration over Bed rows."""
+    """Read zero-based, half-open BED intervals from plain or gzip input.
+
+    Parameters:
+        standard_fields: Interpret 3 through 9 or 12 standard columns.
+            Extra columns remain accessible as raw bytes.
+        R: Byte source for the underlying tabular reader.
+        flexible: Allow varying field counts across rows.
+        strict: Enable stricter BED field checks.
+
+    ```mojo
+    from blazeseq import BedReader
+
+    var reader = BedReader("regions.bed")
+    while case .some(row) = reader.next_view():
+        print(row.chrom(), row.chrom_start(), row.chrom_end())
+    ```
+    """
 
     var _rows: DelimitedReader[Self.R, BedLinePolicy, 32, Self.flexible, True]
 
@@ -66,6 +86,9 @@ struct BedReader[
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
     ) raises:
+        """Take ownership of a byte reader. Set capacity and max_capacity in
+        bytes to bound input buffering.
+        """
         self._rows = type_of(self._rows)(
             reader^, capacity=capacity, max_capacity=max_capacity
         )
@@ -86,6 +109,10 @@ struct BedReader[
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
     ) raises:
+        """Open a plain or gzip BED path. Set threads for decompression and
+        capacity and max_capacity in bytes. Opening or invalid limits can
+        raise.
+        """
         self = type_of(self)(
             GzipReader[FileReader](path, threads=threads),
             capacity=capacity,
@@ -93,6 +120,7 @@ struct BedReader[
         )
 
     def has_more(self) -> Bool:
+        """Check for possible input. Only a checked read confirms EOF."""
         return self._rows.has_more()
 
     def next_view(
@@ -102,6 +130,15 @@ struct BedReader[
             type_of(self._rows.lines.buffer.view()).origin, Self.standard_fields
         ]
     ]:
+        """Borrow the next BED row until the reader advances.
+
+        Returns:
+            A view with lazily parsed columns, or None at clean EOF.
+            Call `validate()` to check all configured fields.
+
+        Raises:
+            ParseError: Reading fails or the row lacks required columns.
+        """
         if case .some(row) = self._rows.next_view():
             if len(row) < Self.standard_fields:
                 self._rows.failed = True
@@ -113,6 +150,9 @@ struct BedReader[
         return None
 
     def next_record(mut self) raises ParseError -> Optional[BedRecord]:
+        """Parse and own the next row, or return None at EOF. Invalid fields
+        raise ParseError before a record is returned.
+        """
         if case .some(row) = self.next_view():
             try:
                 return row.to_record()
@@ -122,6 +162,9 @@ struct BedReader[
         return None
 
     def read_into(mut self, mut record: BedRecord) raises ParseError -> Bool:
+        """Replace record with the next parsed row. Return False at EOF. A
+        malformed row raises ParseError.
+        """
         if case .some(row) = self.next_view():
             try:
                 row.replace(record)
@@ -140,6 +183,9 @@ struct BedReader[
         Self.strict,
         origin_of(self),
     ]:
+        """Iterate borrowed rows. A read failure prints a diagnostic and ends
+        iteration. Use next_view() for checked reads.
+        """
         return _BedViews(Pointer(to=self))
 
     def records(
@@ -151,6 +197,9 @@ struct BedReader[
         Self.strict,
         origin_of(self),
     ]:
+        """Iterate owned records. Use next_record() to catch parse errors
+        instead of ending the loop with a diagnostic.
+        """
         return _BedRecords(Pointer(to=self))
 
 
@@ -164,6 +213,7 @@ struct _BedViews[
     ]
 
     def __iter__(var self) -> Self:
+        """Continue from the current reader position."""
         return self^
 
     @inline(.always)
@@ -173,6 +223,9 @@ struct _BedViews[
         type_of(self.src[]._rows.lines.buffer.view()).origin,
         Self.standard_fields,
     ]:
+        """Return the next borrowed view or stop after EOF or a diagnostic.
+        Use next_view() to propagate errors.
+        """
         try:
             var data = self.src[].next_view()
             if data:
@@ -192,10 +245,14 @@ struct _BedRecords[
     ]
 
     def __iter__(var self) -> Self:
+        """Continue from the current reader position."""
         return self^
 
     @inline(.always)
     def __next__(mut self) raises StopIteration -> BedRecord:
+        """Return the next owned record or stop after EOF or a diagnostic.
+        Use next_record() to propagate errors.
+        """
         try:
             var data = self.src[].next_record()
             if data:

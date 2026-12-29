@@ -33,6 +33,7 @@ from .record import BamRecord, BamView
 comptime BamQuery[
     R: Reader, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan
 ] where _indexed[R] = _Query[BamReader[R], o, P]
+"""Indexed BAM traversal over a selected region. Read results in file order."""
 
 
 struct BamReader[R: Reader = BgzfReader[FileReader]](
@@ -42,16 +43,29 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
     _IndexSource where _positioned[R],
     _QuerySource where _indexed[R],
 ):
-    """Read BGZF-compressed BAM from a path or an injected compressed source.
+    """Read native BAM records from BGZF input.
 
-    Encoded rows check field bounds and defer content checks to accessors.
-    Decoded reads validate the entire alignment before replacing the owner.
+    Use `next_view()` to inspect one row before advancing. Encoded rows
+    check field bounds and defer content checks to accessors. Use
+    `decoded_batches()` for fully decoded rows or `device_batches()` for
+    native BAM on a GPU. Each batch cursor takes ownership of the reader.
+
+    ```mojo
+    from blazeseq import BamReader
+
+    var reader = BamReader("reads.bam", workers=4)
+    while case .some(row) = reader.next_view():
+        print(row.qname())
+    ```
     """
 
     # Compile-time members
     comptime encoding = BAM
+    """BAM binary encoding used by the shared alignment reader."""
     comptime Record = BamRecord
+    """Owned encoded record returned by next_record()."""
     comptime Position = VirtualOffset
+    """BGZF virtual offset of a record boundary."""
     comptime _Source = downcast[Self.R, _BgzfSource]
     comptime _HeaderOrigin[o: MutOrigin] = origin_of(
         Span[Self, o]()[0]._header._bytes[0],
@@ -115,10 +129,18 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         max_capacity: Int = MAX_CAPACITY,
         max_header_bytes: Int = MAX_CAPACITY,
     ) raises:
-        """Read inflated BAM including its header.
+        """Read an already decompressed BAM stream including the header.
 
-        workers controls decoded batch traversal for plain byte sources.
-        A BGZF source provides its own worker count.
+        Args:
+            decoded: Byte source positioned at the BAM magic bytes.
+            workers: Decoded batch worker budget from 1 to 64. A BGZF
+                source supplies its own worker count.
+            capacity: Initial input buffer size in bytes.
+            max_capacity: Maximum BAM record body size in bytes.
+            max_header_bytes: Header limit including the reference dictionary.
+
+        Raises:
+            Error: Invalid capacities, worker count or input header.
         """
         if (
             capacity <= 0
@@ -274,15 +296,29 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
     ) raises -> _Batches[Self.R, False]:
         """Consume this reader for ordered, retainable native BAM windows.
 
-        max_records is an upper bound. Rows borrow their batch. Holding
-        batches keeps their windows alive outside the idle window cache.
+        max_records is an upper bound. Rows borrow their batch. Holding batches
+        keeps their windows alive outside the idle window cache. For independent
+        decoded fields use decoded_batches().
+
+        ```mojo
+        from blazeseq import BamReader
+
+        var reader = BamReader("reads.bam")
+        var batches = reader^.batches(max_records=1024)
+        while case .some(batch) = batches.next_batch():
+            print(len(batch))
+        ```
         """
         return _Batches[Self.R, False](self^, max_records)
 
     def decoded_batches(
         var self, *, max_records: Int = 4096
     ) raises -> _Batches[Self.R, True]:
-        """Decode ordered field pools with the reader's worker budget."""
+        """Consume the reader and decode ordered batches with at most
+        `max_records` rows. Rows borrow their batch. Keep the batch alive or
+        copy individual rows into owned alignments. Use `batches()` instead
+        to retain the original encoded records.
+        """
         return _Batches[Self.R, True](self^, max_records)
 
     def device_batches(
@@ -293,12 +329,35 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         max_records: Int = 65536,
         gpu_framing: Bool = False,
     ) raises -> BamDeviceBatches[Self.R, ctx.target]:
-        """Consume this reader for stream-ordered uploads of native BAM records.
+        """Consume the reader and upload native BAM bytes and record offsets.
 
-        CPU framing is the default. Set gpu_framing=True to discover record
-        offsets on the device after host decompression. Two staging slots
-        share pinned_bytes, including host metadata. Retained
-        device batches are caller-owned. Field validation stays deferred.
+        Use `reader^.device_batches(ctx)` for a named reader. Access its header
+        through the stream. Field validation stays deferred.
+
+        Args:
+            ctx: Context whose stream orders uploads and kernel launches.
+            pinned_bytes: Host memory shared by two slots, including metadata.
+            max_records: Positive upper bound on the number of records per batch.
+            gpu_framing: Discover record boundaries on device. BGZF decompression
+                still runs on the CPU. The default finds boundaries on the CPU.
+
+        Returns:
+            A cursor. Use `next_batch()` for independent ownership, or
+            `read_into(dst)` to reuse buffers on the same stream.
+
+        Raises:
+            Error: Setup fails or the staging limits are invalid.
+
+        ```mojo
+        from blazeseq import BamReader
+        from max.gpu.host import DeviceContext
+
+        with DeviceContext() as ctx:
+            var stream = BamReader("reads.bam").device_batches(ctx)
+            while case .some(batch) = stream.next_batch():
+                var host = batch.copy_to_host(ctx)
+                print(len(host.view()))
+        ```
         """
         return BamDeviceBatches[Self.R, ctx.target](
             self^.batches(max_records=max_records),

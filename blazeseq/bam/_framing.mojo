@@ -6,7 +6,9 @@ from .device import DeviceBamBatch
 from blazeseq.CONSTS import MAX_CAPACITY
 
 comptime TILE = 8192
+"""Number of threads per BAM gather tile."""
 comptime BLOCK = 256
+"""Maximum uncompressed payload per BGZF block in bytes."""
 comptime Data = ImmPointer[Byte, ImmUntrackedOrigin]
 comptime In = ImmPointer[Int64, ImmUntrackedOrigin]
 comptime Out = MutPointer[Int64, MutUntrackedOrigin]

@@ -21,6 +21,7 @@ struct SamView[o: ImmOrigin](_ParsedScalars, _ReaderRow):
     """Borrow a parsed SAM line. Retain it with to_record() before advancing."""
 
     comptime Record = SamRecord
+    """Owned record type for retaining this row."""
     comptime Name[borrow: ImmOrigin] = StringSpan[origin=Self.o]
     """Query name borrowed from record bytes."""
     comptime Tags[borrow: ImmOrigin] = AlignmentTags[Self.o]
@@ -28,15 +29,21 @@ struct SamView[o: ImmOrigin](_ParsedScalars, _ReaderRow):
     comptime Sequence[borrow: ImmOrigin] = AlignmentSequence[Self.o, SAM]
     """Borrowed sequence type."""
     comptime Quality[b: ImmOrigin] = AlignmentQuality[Self.o, True]
+    """Quality field representation for this encoding."""
     comptime Cigar[b: ImmOrigin] = AlignmentCigar[Self.o, False]
+    """Operation representation for this encoding."""
     var _data: Span[Byte, Self.o]
     var _layout: _Layout
 
     # Trait implementations
     def write_to(self, mut writer: Some[Writer]):
+        """Format one alignment for display. Use SamWriter or BamWriter for
+        file output.
+        """
         self._display_row(writer)
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Use the same alignment display format as write_to()."""
         self.write_to(writer)
 
     # Lifecycle methods
@@ -47,6 +54,9 @@ struct SamView[o: ImmOrigin](_ParsedScalars, _ReaderRow):
         out self: SamView[SamRecord._DataOrigin[src]],
         ref[src] record: SamRecord,
     ):
+        """Borrow fields from an owned record for its lifetime without
+        copying.
+        """
         self = record.view()
 
     # Trait implementations
@@ -168,9 +178,13 @@ struct SamRecord(_EncodedRecord, _ParsedScalars):
 
     # Trait implementations
     def write_to(self, mut writer: Some[Writer]):
+        """Format one alignment for display. Use SamWriter or BamWriter for
+        file output.
+        """
         self._display_row(writer)
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Use the same alignment display format as write_to()."""
         self.write_to(writer)
 
     # Lifecycle methods
@@ -191,6 +205,9 @@ struct SamRecord(_EncodedRecord, _ParsedScalars):
         )
 
     def __init__[o: ImmOrigin](out self, row: SamView[o]):
+        """Copy a view into an owned encoded record that survives the next
+        read.
+        """
         self = Self()
         self.replace(row)
 

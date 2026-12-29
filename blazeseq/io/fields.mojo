@@ -5,6 +5,7 @@ from blazeseq.errors import ParseContext, ParseError
 
 
 def field_error(ctx: ParseContext, message: String) -> ParseError:
+    """Build a parse error carrying the location of the offending field."""
     return ParseError(
         message, ctx.record_number, ctx.line_number, ctx.file_position
     )
@@ -14,6 +15,9 @@ def field_error(ctx: ParseContext, message: String) -> ParseError:
 def unsigned[
     limit: UInt64 = 18446744073709551615
 ](data: Span[Byte, _], ctx: ParseContext) raises ParseError -> UInt64:
+    """Parse an unsigned decimal field and reject invalid digits or values
+    exceeding the compile-time limit.
+    """
     if not len(data):
         raise field_error(ctx, "Empty integer field")
     var value: UInt64 = 0

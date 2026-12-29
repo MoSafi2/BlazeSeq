@@ -11,20 +11,33 @@ from blazeseq.errors import ParseError, FastxErrorCode
 
 
 struct BufferedSource[R: Reader](Movable):
+    """Growable FASTQ input buffer with record numbering and failure
+    tracking.
+    """
     var reader: BufferedReader[Self.R]
+    """Buffered bytes available to the record scanner."""
     var maximum: Int
+    """Upper limit for buffer growth in bytes."""
     var number: Int
+    """Count of records consumed for diagnostic numbering."""
     var failed: Bool
+    """Whether scanning has stopped following an error."""
 
     def __init__(
         out self, var reader: Self.R, capacity: Int, maximum: Int
     ) raises:
+        """Take a reader and set the initial and maximum buffer sizes in
+        bytes.
+        """
         self.reader = BufferedReader(reader^, capacity)
         self.maximum = maximum
         self.number = 0
         self.failed = False
 
     def error(self, message: String) -> ParseError:
+        """Attach the next record number, line number and byte position to a
+        parse error.
+        """
         return ParseError(
             message,
             self.number + 1,
@@ -34,6 +47,9 @@ struct BufferedSource[R: Reader](Movable):
 
     @inline(.always)
     def scan(mut self) raises ParseError -> Optional[RecordOffsets]:
+        """Locate the four FASTQ lines in buffered input. Return None at EOF
+        and stop on malformed or oversized input.
+        """
         if self.failed:
             raise self.error("Reader stopped after an earlier failure")
         self.failed = True

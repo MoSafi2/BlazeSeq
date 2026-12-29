@@ -40,6 +40,9 @@ struct DeviceBatches[B: _Layout, R: Reader, o: MutOrigin](Movable):
         ascii: Bool,
         quality: Bool,
     ) raises:
+        """Bind a FASTQ source, device context, batching limits and
+        validation policy. Prefer FastqReader.device_batches().
+        """
         comptime assert (
             Self.B.encoding >= 0 and Self.B.encoding <= 2
         ), "Invalid DNA encoding"
@@ -61,6 +64,10 @@ struct DeviceBatches[B: _Layout, R: Reader, o: MutOrigin](Movable):
         self._terminal = None
 
     def __deinit__(deinit self):
+        """Wait for outstanding staging transfers before releasing their
+        buffers. Handle asynchronous failures explicitly on the device
+        context.
+        """
         # Only wait for our uploads, never for later caller work.
         for i in range(2):
             try:
@@ -190,7 +197,25 @@ struct DeviceBatches[B: _Layout, R: Reader, o: MutOrigin](Movable):
         )
 
     def read_into(mut self, mut dst: Self.B) raises -> Bool:
-        """The caller must finish prior uses of dst before reusing its buffers.
+        """Refill the supplied device batch, reusing its buffers where possible.
+
+        Finish prior uses of dst before calling. Return False at clean EOF.
+        Input and transfer errors propagate. Use next_batch() instead if earlier
+        batches must remain live.
+
+        ```mojo
+        from blazeseq import FastqReader, Seq, Encoding
+        from max.gpu.host import DeviceContext
+
+        var reader = FastqReader("reads.fq")
+        with DeviceContext() as ctx:
+            var stream = reader.device_batches[Seq[Encoding.raw]](ctx)
+            if case .some(var batch) = stream.next_batch():
+                print(len(batch))
+                while stream.read_into(batch):
+                    print(len(batch))
+            ctx.synchronize()
+        ```
         """
         if not self._fill():
             return False
@@ -198,9 +223,13 @@ struct DeviceBatches[B: _Layout, R: Reader, o: MutOrigin](Movable):
         return True
 
     def __iter__(var self) -> Self:
+        """Consume this stream to iterate over successive device batches."""
         return self^
 
     def __next__(mut self) raises StopIteration -> Self.B:
+        """Return the next uploaded batch or stop iteration. Use next_batch()
+        to propagate failures.
+        """
         try:
             var batch = self.next_batch()
             if batch:

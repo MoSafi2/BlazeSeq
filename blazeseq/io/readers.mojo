@@ -18,22 +18,35 @@ from std.collections.string import String, chr
 
 # Constants for zlib return codes
 comptime Z_OK = 0
+"""Zlib operation succeeded."""
 comptime Z_STREAM_END = 1
+"""Zlib reached the end of the compressed member."""
 comptime Z_NEED_DICT = 2
+"""Decompression requires a preset dictionary."""
 comptime Z_ERRNO = -1
+"""Underlying system call failed."""
 comptime Z_STREAM_ERROR = -2
+"""Invalid zlib stream state or parameter."""
 comptime Z_DATA_ERROR = -3
+"""Invalid compressed input."""
 comptime Z_MEM_ERROR = -4
+"""Zlib could not allocate memory."""
 comptime Z_BUF_ERROR = -5
+"""No progress possible with the current buffers."""
 comptime Z_VERSION_ERROR = -6
+"""Incompatible zlib version."""
 
 # Type aliases for C types using modern Pointer API.
 # These pointers refer to externally managed C memory; we model that
 # explicitly with MutUntrackedOrigin so the types are concrete.
 comptime c_void_ptr = Pointer[mut=False, UInt8, MutUntrackedOrigin]
+"""Untracked pointer to externally managed native storage."""
 comptime c_char_ptr = Pointer[mut=False, c_char, MutUntrackedOrigin]
+"""Untracked pointer to C character data."""
 comptime c_uint = UInt32
+"""Unsigned 32-bit integer used by the zlib interface."""
 comptime c_int = Int32
+"""Signed 32-bit integer used by the zlib interface."""
 
 
 from std.memory import MaybeUninit
@@ -41,6 +54,9 @@ from std.memory import MaybeUninit
 comptime Destination[needs_init: Bool] = Byte if needs_init else MaybeUninit[
     Byte
 ]
+"""Select initialized bytes or uninitialized slots according to the reader’s
+requirements.
+"""
 
 
 from blazeseq.io.inflate import Engine
@@ -50,32 +66,46 @@ from blazeseq.io.parallel import Parallel
 
 
 trait ByteSink:
+    """Destination for incremental reader output. Implementations track
+    available space and commit bytes as they are written.
+    """
     def parallel(mut self, mut stream: Parallel) raises:
+        """Receive a chunk from a parallel decoder."""
         ...
 
     def inflate(
         mut self, mut stream: Engine, src: Span[Byte, _]
     ) raises -> Tuple[Int, Bool]:
+        """Decompress into available space and report consumed input and
+        whether the member ended.
+        """
         ...
 
     comptime initialized: Bool
+    """Whether destination slots already contain initialized bytes."""
 
     def remaining(self) -> Int:
+        """Count bytes that can still be written to this sink."""
         ...
 
     def append(mut self, value: Byte) raises:
+        """Write a single byte into available space."""
         ...
 
     def extend(mut self, src: Span[Byte, _]) raises:
+        """Copy bytes into the destination in source order."""
         ...
 
     def generate(mut self, n: Int, f: Some[def(Int) -> Byte]) raises:
+        """Append n bytes produced by the supplied index function."""
         ...
 
     def read_from(mut self, h: FileHandle) raises:
+        """Fill available space directly from a file handle."""
         ...
 
     def decompress(mut self, mut stream: GZFile) raises:
+        """Receive decompressed bytes from the gzip stream."""
         ...
 
 
@@ -84,8 +114,12 @@ trait Tellable:
     """
 
     comptime Position: Deinitable & Copyable
+    """Coordinate type understood by this source."""
 
     def tell(self) raises -> Self.Position:
+        """Return the location of the next byte in the source’s own
+        coordinate system.
+        """
         ...
 
 
@@ -93,6 +127,7 @@ trait Seekable(Tellable):
     """Restore a position returned by tell() on the same stream."""
 
     def seek(mut self, position: Self.Position) raises:
+        """Restore a position previously obtained from this stream."""
         ...
 
 
@@ -105,13 +140,20 @@ comptime _can_tell[R: AnyType, P: AnyType] = (
 
 
 trait Reader(Deinitable, Movable):
+    """Supply bytes to a sink. A read that produces no bytes signals EOF.
+    Propagate input failures to the caller.
+    """
     def exhausted(self) -> Bool:
         """True only if no further bytes can be delivered without probing."""
         return False
 
     comptime requires_init: Bool
+    """Whether the destination must contain initialized bytes before a read."""
 
     def read_into(mut self, mut dst: Some[ByteSink]) raises:
+        """Append available input to the destination. At EOF no bytes are
+        added.
+        """
         ...
 
 
@@ -225,8 +267,10 @@ struct FileReader(Movable, Reader, Seekable):
     """
 
     var handle: FileHandle
+    """File supplying the input bytes."""
 
     comptime Position = Int
+    """Byte offset type for file seeks."""
 
     def tell(self) raises -> Int:
         """Return the descriptor position in bytes. Pipes cannot report it."""
@@ -257,8 +301,12 @@ struct FileReader(Movable, Reader, Seekable):
         return self.handle.read_bytes(amt)
 
     comptime requires_init = True
+    """Whether the destination must contain initialized bytes before a read."""
 
     def read_into(mut self, mut dst: Some[ByteSink]) raises:
+        """Append available input to the destination. At EOF no bytes are
+        added.
+        """
         dst.read_from(self.handle)
 
 
@@ -270,17 +318,17 @@ struct MemoryReader(Movable, Reader, Seekable):
     """
 
     var data: List[Byte]
+    """In-memory source of input bytes."""
     var position: Int
+    """Offset of the next unread byte."""
 
     def __init__(out self, var data: List[Byte]):
-        """Initialize with an owned List[Byte] buffer. Takes ownership of data.
-        """
+        """Take ownership of a byte list and start reading at offset zero."""
         self.data = data^
         self.position = 0
 
     def __init__(out self, data: Span[Byte, _]):
-        """Initialize with a Span[Byte]; bytes are copied into an internal list.
-        """
+        """Copy the span into independent storage and start at offset zero."""
         self.data = List[Byte](capacity=len(data))
         self.data.extend(data)
         self.position = 0
@@ -292,16 +340,22 @@ struct MemoryReader(Movable, Reader, Seekable):
         self.position = 0
 
     comptime requires_init = False
+    """Whether the destination must contain initialized bytes before a read."""
 
     def read_into(mut self, mut dst: Some[ByteSink]) raises:
+        """Append available input to the destination. At EOF no bytes are
+        added.
+        """
         var n = min(dst.remaining(), len(self.data) - self.position)
         dst.extend(self.data[self.position : self.position + n])
         self.position += n
 
     def exhausted(self) -> Bool:
+        """Test whether all source bytes have been consumed."""
         return self.position == len(self.data)
 
     comptime Position = Int
+    """Zero-based index into the memory source."""
 
     def tell(self) -> Int:
         """Return the next byte offset."""
@@ -412,9 +466,13 @@ struct GZFile(Movable, Reader):
     """
 
     var handle: Optional[c_void_ptr]
+    """Optional native gzip stream handle."""
     var lib: ZLib
+    """Zlib interface used for file operations."""
     var filename: String
+    """Path supplied to the gzip library."""
     var mode: String
+    """File access and compression mode."""
 
     def __init__(out self, filename: String, mode: String) raises:
         """Open a gzip file (e.g. mode "rb" for read binary).
@@ -441,14 +499,19 @@ struct GZFile(Movable, Reader):
             _ = self.lib.gzclose(self.handle.value())
 
     def __init__(out self, *, deinit move: Self):
+        """Transfer ownership of the gzip handle without reopening the file."""
         self.handle = move.handle
         self.lib = move.lib^
         self.filename = move.filename^
         self.mode = move.mode^
 
     comptime requires_init = False
+    """Whether the destination must contain initialized bytes before a read."""
 
     def read_into(mut self, mut dst: Some[ByteSink]) raises:
+        """Append available input to the destination. At EOF no bytes are
+        added.
+        """
         dst.decompress(self)
 
     def _read_bytes[

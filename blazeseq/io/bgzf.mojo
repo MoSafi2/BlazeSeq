@@ -292,6 +292,9 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
     """
 
     comptime Position = VirtualOffset
+    """Virtual offset combining the compressed block location and the offset
+    within its decompressed data.
+    """
     comptime requires_init = False
     """BGZF fills uninitialized destinations."""
     var _stream: OwnedPointer[_Stream[Self.R]]
@@ -475,6 +478,7 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
         self._pool.close()
 
     def __deinit__(deinit self):
+        """Release native decompression resources when the reader is dropped."""
         self._close()
 
     def _advance(mut self) raises -> Bool:

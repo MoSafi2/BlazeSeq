@@ -8,8 +8,15 @@ struct AlignedPair(ImplicitlyCopyable):
     """One CIGAR step. I/S lack a reference coordinate, D/N lack a query."""
 
     var query: Optional[Int]
+    """Zero-based query offset, absent when the operation consumes no query
+    base.
+    """
     var reference: Optional[Int]
+    """Zero-based reference offset, absent when the operation consumes no
+    reference base.
+    """
     var kind: CigarKind
+    """CIGAR operation responsible for this projection."""
 
 
 @fieldwise_init
@@ -17,9 +24,13 @@ struct AlignedBlock(ImplicitlyCopyable):
     """One ungapped M, = or X run with half-open query and reference spans."""
 
     var query_start: Int
+    """First zero-based query offset of the block."""
     var reference_start: Int
+    """First zero-based reference offset of the block."""
     var length: Int
+    """Number of aligned bases in this block."""
     var kind: CigarKind
+    """CIGAR operation responsible for this projection."""
 
 
 @fieldwise_init
@@ -54,9 +65,11 @@ struct _Blocks[I: CigarIterator](IterableOwned, Iterator):
     var current: _Run
 
     def __iter__(var self) -> Self:
+        """Iterate from the current cursor position."""
         return self^
 
     def __next__(mut self) raises StopIteration -> AlignedBlock:
+        """Return the next aligned block or raise StopIteration at the end."""
         while True:
             self.advance()
             var run = self.current
@@ -69,6 +82,9 @@ struct _Blocks[I: CigarIterator](IterableOwned, Iterator):
                 )
 
     def advance(mut self) raises StopIteration:
+        """Advance to the next nonempty operation consuming query or
+        reference bases.
+        """
         if self.current.reference < 0:
             raise StopIteration()
         while True:
@@ -82,6 +98,9 @@ struct _Blocks[I: CigarIterator](IterableOwned, Iterator):
     def project(
         var self, pos: Int, *, from_query: Bool
     ) -> Optional[AlignedPair]:
+        """Map a zero-based position from the selected axis to an aligned
+        pair, returning None when outside the alignment.
+        """
         if pos < 0:
             return None
         while True:
@@ -111,9 +130,13 @@ struct _Pairs[I: CigarIterator](IterableOwned, Iterator):
     var offset: Int
 
     def __iter__(var self) -> Self:
+        """Iterate from the current cursor position."""
         return self^
 
     def __next__(mut self) raises StopIteration -> AlignedPair:
+        """Return the next aligned query and reference offsets. Include gaps
+        only when requested.
+        """
         while self.offset == self.runs.current.op.length:
             self.runs.advance()
             self.offset = 0

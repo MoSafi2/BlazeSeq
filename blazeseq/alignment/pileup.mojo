@@ -87,9 +87,12 @@ struct PileupColumn[o: ImmOrigin, a: ImmOrigin, e: Int](
     """Entries in file order at one zero-based reference coordinate."""
 
     comptime Element = PileupEntry[Self.o, Self.e]
+    """Type of a single read’s contribution to the column."""
 
     var reference_id: Int
+    """Zero-based reference index in the header dictionary."""
     var position: Int
+    """Zero-based reference offset shared by entries in this column."""
     var _slots: Span[_Active[Self.e], Self.o]
     var _active: Span[Int, Self.a]
 
@@ -98,6 +101,9 @@ struct PileupColumn[o: ImmOrigin, a: ImmOrigin, e: Int](
         return self
 
     def __next__(mut self) raises StopIteration -> Self.Element:
+        """Return the next read contributing to this reference position or
+        raise StopIteration at the end.
+        """
         if not len(self._active):
             raise StopIteration()
         var i = self._active[0]
@@ -114,6 +120,7 @@ struct Pileup[R: _AlignmentReader](Movable):
 
     # Compile-time members
     comptime e = Self.R.encoding
+    """Record encoding inherited from the input reader."""
 
     # Fields
     var _src: Self.R
@@ -133,6 +140,9 @@ struct Pileup[R: _AlignmentReader](Movable):
 
     # Lifecycle methods
     def __init__(out self, var src: Self.R):
+        """Take ownership of a coordinate-sorted source for column-by-column
+        traversal.
+        """
         self._src = src^
         self._slots = List[_Active[Self.e]]()
         self._active = List[Int]()

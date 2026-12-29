@@ -38,12 +38,16 @@ trait LinePolicy(
     """
 
     def __init__(out self):
+        """Initialize classification state before the first line."""
         ...
 
     @inline(.always)
     def classify(
         mut self, line: Span[UInt8, _], ctx: ParseContext
     ) raises -> LineAction:
+        """Decide how the reader should handle the current line before
+        splitting it into fields.
+        """
         ...
 
 
@@ -56,12 +60,18 @@ struct LineAction(
     var _tag: UInt8
 
     comptime YIELD = Self(0)  # pass to caller as a data row
+    """Parse the line as a data row."""
     comptime SKIP = Self(1)  # discard silently
+    """Ignore the line and continue scanning."""
     comptime METADATA = Self(2)  # structured content; consumed by the policy
+    """Treat the line as metadata outside the data rows."""
     comptime HEADER = Self(3)  # column-name line; parse field names from it
+    """Treat the line as a header."""
     comptime STOP = Self(4)  # terminate iteration (e.g. ##FASTA in GFF3)
+    """End tabular input at this line."""
 
     def __eq__(self, other: Self) -> Bool:
+        """Compare the classification of two lines."""
         return self._tag == other._tag
 
 
@@ -78,33 +88,38 @@ struct DefaultLinePolicy(
     def classify(
         mut self, line: Span[UInt8, _], ctx: ParseContext
     ) raises -> LineAction:
+        """Decide how the reader should handle the current line before
+        splitting it into fields.
+        """
         if len(line) == 0:
             return LineAction.SKIP
         return LineAction.YIELD
 
 
 struct FieldOffsets[MAX: Int = 64](Copyable, Movable, Sized):
-    """Stack-allocated flat array of (start, end) byte pairs for up to MAX fields.
-
-    Layout: [start0, end0, start1, end1, …]  — avoids a separate count field
-    at the cost of doubling the index arithmetic, which is branch-free.
+    """Store start and exclusive end offsets in byte pairs. The first MAX
+    fields fit inline. Additional offsets use spill storage.
     """
 
     var _data: Array[Int, Self.MAX * 2]
     var _num_fields: Int
     var spill: List[Int]
+    """Additional field boundaries beyond inline storage."""
 
     @inline(.always)
     def __init__(out self):
+        """Start with no recorded fields."""
         self._data = Array[Int, Self.MAX * 2](fill=0)
         self._num_fields = 0
         self.spill = List[Int]()
 
     @inline(.always)
     def __len__(self) -> Int:
+        """Count fields, rather than individual start and end offsets."""
         return self._num_fields
 
     def reset(mut self):
+        """Clear field boundaries for reuse on the next line."""
         self._num_fields = 0
         self.spill.clear()
 
@@ -195,18 +210,27 @@ struct DelimitedView[O: ImmOrigin, MAX: Int = 64](
     var _line: Span[Byte, Self.O]
     var _offsets: Span[Int, Self.O]
     var ctx: ParseContext
+    """Source location for reporting field errors."""
 
     def num_fields(self) -> Int:
+        """Count fields in this row, including empty fields."""
         return len(self._offsets) // 2
 
     def __len__(self) -> Int:
+        """Count fields in this row, including empty fields."""
         return self.num_fields()
 
     @inline(.always)
     def get_span(self, idx: Int) -> Span[Byte, Self.O]:
+        """Borrow field bytes at a valid zero-based index. Use get() if the
+        column may be absent.
+        """
         return self._line[self._offsets[2 * idx] : self._offsets[2 * idx + 1]]
 
     def get(self, idx: Int) -> Optional[Span[Byte, Self.O]]:
+        """Borrow the requested field or return None for an out-of-range
+        index.
+        """
         if idx < 0 or idx >= len(self):
             return None
         return self.get_span(idx)
@@ -217,9 +241,11 @@ struct DelimitedView[O: ImmOrigin, MAX: Int = 64](
 
     @inline(.always)
     def to_record(self) -> DelimitedRecord[Self.MAX]:
+        """Copy the row and its boundaries into independent storage."""
         return DelimitedRecord[Self.MAX](self)
 
     def write_to[w: Writer](self, mut writer: w):
+        """Write the row text to the supplied writer."""
         writer.write(StringSpan(unsafe_from_utf8=self._line))
 
 
@@ -228,7 +254,9 @@ struct DelimitedRecord[MAX: Int = 64](Copyable, Movable, Sized, Writable):
 
     # Small rows need no heap storage. Larger rows reuse both backing lists.
     comptime INLINE_BYTES = 32
+    """Number of row bytes that fit without a separate allocation."""
     comptime INLINE_FIELDS = 8
+    """Number of field boundaries stored inline as pairs."""
     var _bytes: Array[Byte, Self.INLINE_BYTES]
     var _long: List[Byte]
     var _size: Int
@@ -238,6 +266,7 @@ struct DelimitedRecord[MAX: Int = 64](Copyable, Movable, Sized, Writable):
 
     @inline(.always)
     def __init__(out self):
+        """Create an empty record suitable for read_into()."""
         self._bytes = Array[Byte, Self.INLINE_BYTES](fill=0)
         self._long = List[Byte]()
         self._size = 0
@@ -247,11 +276,13 @@ struct DelimitedRecord[MAX: Int = 64](Copyable, Movable, Sized, Writable):
 
     @inline(.always)
     def __init__(out self, view: DelimitedView[_, Self.MAX]):
+        """Copy a borrowed row and its field boundaries into owned storage."""
         self = Self()
         self.replace(view)
 
     @inline(.always)
     def replace(mut self, view: DelimitedView[_, Self.MAX]):
+        """Replace the stored bytes and offsets from a borrowed row."""
         self._size = len(view._line)
         self._count = len(view)
         self._long.clear()
@@ -274,9 +305,11 @@ struct DelimitedRecord[MAX: Int = 64](Copyable, Movable, Sized, Writable):
             self._wide.extend(view._offsets)
 
     def num_fields(self) -> Int:
+        """Count fields in this row, including empty fields."""
         return self._count
 
     def __len__(self) -> Int:
+        """Count fields in this row, including empty fields."""
         return self.num_fields()
 
     @inline(.always)
@@ -287,19 +320,25 @@ struct DelimitedRecord[MAX: Int = 64](Copyable, Movable, Sized, Writable):
 
     @inline(.always)
     def get_span(self, idx: Int) -> Span[Byte, origin_of(self, self._long[0])]:
+        """Borrow field bytes at a valid zero-based index. Use get() if the
+        column may be absent.
+        """
         if self._count <= Self.INLINE_FIELDS:
             return self._line()[self._small[2 * idx] : self._small[2 * idx + 1]]
         return self._line()[self._wide[2 * idx] : self._wide[2 * idx + 1]]
 
     def __getitem__(ref self, idx: Int) -> BString:
+        """Copy the field at a valid zero-based index."""
         return BString(self.get_span(idx))
 
     def get(ref self, idx: Int) -> Optional[BString]:
+        """Copy the requested field or return None for an out-of-range index."""
         if idx < 0 or idx >= len(self):
             return None
         return self[idx]
 
     def write_to[w: Writer](self, mut writer: w):
+        """Write the row text to the supplied writer."""
         writer.write(StringSpan(unsafe_from_utf8=self._line()))
 
 
@@ -310,17 +349,36 @@ struct DelimitedReader[
     flexible: Bool = False,
     bed_space: Bool = False,
 ](Movable):
-    """Unquoted single-byte fields. MAX is inline storage, not a row limit."""
+    """Read tab-separated rows or choose a single-byte delimiter.
+
+    Fields are unquoted. MAX controls inline storage, not the column count.
+
+    Set has_header to keep the first header separately. Borrow fields with
+    get() when a column might be absent. Use next_record() for owned data.
+
+    ```mojo
+    from blazeseq import DelimitedReader
+
+    var reader = DelimitedReader("samples.tsv", has_header=True)
+    while case .some(row) = reader.next_view():
+        if case .some(field) = row.get(0):
+            print(len(field))
+    ```
+    """
 
     var lines: LineIterator[Self.R]
+    """Buffered line source backing the current row."""
     var policy: Self.P
+    """Classification rules for headers, metadata and data lines."""
     var _delimiter: Byte
     var _record_number: Int
     var _header: Optional[DelimitedRecord[Self.MAX]]
     var _expected: Int
     var _offsets: FieldOffsets[Self.MAX]
     var stopped: Bool
+    """Whether the line policy has ended iteration."""
     var failed: Bool
+    """Whether parsing has stopped due to an error."""
 
     def __init__(
         out self,
@@ -331,6 +389,18 @@ struct DelimitedReader[
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = MAX_CAPACITY,
     ) raises:
+        """Take ownership of a byte source for delimited input.
+
+        Args:
+            reader: Input stream positioned at the first byte.
+            delimiter: Single separator byte. Defaults to a tab.
+            has_header: Keep the header separately from data rows.
+            capacity: Initial input buffer size in bytes.
+            max_capacity: Buffer growth limit in bytes.
+
+        Raises:
+            Error: Invalid settings or failure to initialize the input stream.
+        """
         comptime assert Self.MAX > 0
         if (
             capacity <= 0
@@ -369,6 +439,19 @@ struct DelimitedReader[
         delimiter: Byte = 9,
         has_header: Bool = False,
     ) raises:
+        """Open a plain or gzip-compressed delimited file.
+
+        Args:
+            path: Input filename. Compression is detected from the contents.
+            threads: Decompression budget. One selects serial input.
+            capacity: Initial input buffer size in bytes.
+            max_capacity: Buffer growth limit in bytes.
+            delimiter: Single separator byte. Defaults to a tab.
+            has_header: Keep the header separately from data rows.
+
+        Raises:
+            Error: Invalid settings or failure to initialize the input stream.
+        """
         self = type_of(self)(
             GzipReader[FileReader](path, threads=threads),
             capacity=capacity,
@@ -378,9 +461,13 @@ struct DelimitedReader[
         )
 
     def header(ref self) -> Optional[DelimitedRecord[Self.MAX]]:
+        """Return a copy of the parsed header, if present."""
         return self._header.copy()
 
     def has_more(self) -> Bool:
+        """Report whether reading may continue. Only the next read
+        establishes whether another record exists.
+        """
         return not self.stopped and not self.failed and self.lines.has_more()
 
     @inline(.always)
@@ -412,6 +499,10 @@ struct DelimitedReader[
     ) raises ParseError -> Optional[
         DelimitedView[type_of(self.lines.buffer.view()).origin, Self.MAX]
     ]:
+        """Borrow the next row until the reader advances. Return None at EOF
+        and raise ParseError on a read or parsing failure. Use
+        next_record() to keep the data.
+        """
         if self.failed:
             raise ParseError("Input previously failed", self._record_number + 1)
         if self.stopped:
@@ -497,6 +588,9 @@ struct DelimitedReader[
     def next_record(
         mut self,
     ) raises ParseError -> Optional[DelimitedRecord[Self.MAX]]:
+        """Copy the next row into an independent record. Return None at EOF
+        and propagate parsing errors.
+        """
         if case .some(row) = self.next_view():
             return row.to_record()
         return None
@@ -505,6 +599,9 @@ struct DelimitedReader[
     def read_into(
         mut self, mut record: DelimitedRecord[Self.MAX]
     ) raises ParseError -> Bool:
+        """Replace the supplied record, reusing its storage. Return False at
+        EOF. Parse errors propagate to the caller.
+        """
         if case .some(row) = self.next_view():
             record.replace(row)
             return True
@@ -515,6 +612,9 @@ struct DelimitedReader[
     ) -> _DelimitedViews[
         Self.R, Self.P, Self.MAX, Self.flexible, Self.bed_space, origin_of(self)
     ]:
+        """Iterate over borrowed rows. Consume each before advancing. Use
+        next_view() for explicit error handling.
+        """
         return _DelimitedViews(Pointer(to=self))
 
     def records(
@@ -522,6 +622,9 @@ struct DelimitedReader[
     ) -> _DelimitedRecords[
         Self.R, Self.P, Self.MAX, Self.flexible, Self.bed_space, origin_of(self)
     ]:
+        """Iterate over owned records that survive the next read. Use
+        next_record() to propagate errors.
+        """
         return _DelimitedRecords(Pointer(to=self))
 
 
@@ -542,6 +645,7 @@ struct _DelimitedViews[
     ]
 
     def __iter__(var self) -> Self:
+        """Continue from the current reader position."""
         return self^
 
     @inline(.always)
@@ -550,6 +654,9 @@ struct _DelimitedViews[
     ) raises StopIteration -> DelimitedView[
         type_of(self.src[].lines.buffer.view()).origin, Self.MAX
     ]:
+        """Return the next borrowed view or stop after EOF or a diagnostic.
+        Use next_view() to propagate errors.
+        """
         try:
             var data = self.src[].next_view()
             if data:
@@ -576,10 +683,14 @@ struct _DelimitedRecords[
     ]
 
     def __iter__(var self) -> Self:
+        """Continue from the current reader position."""
         return self^
 
     @inline(.always)
     def __next__(mut self) raises StopIteration -> DelimitedRecord[Self.MAX]:
+        """Return the next owned record or stop after EOF or a diagnostic.
+        Use next_record() to propagate errors.
+        """
         try:
             var data = self.src[].next_record()
             if data:

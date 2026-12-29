@@ -23,9 +23,11 @@ struct DeviceBamSequence[o: ImmOrigin](ImplicitlyCopyable, Sized):
     """Stored orientation. The final padding nibble is outside len(self)."""
 
     var packed: Span[Byte, Self.o]
+    """BAM sequence bytes with the first base in the high nibble."""
     var _length: Int
 
     def __len__(self) -> Int:
+        """Count bases, excluding a possible padding nibble."""
         return self._length
 
     def code(self, i: Int) -> Byte:
@@ -50,6 +52,7 @@ struct DeviceBamCigar[o: ImmOrigin](ImplicitlyCopyable, Sized):
     var _data: Span[Byte, Self.o]
 
     def __len__(self) -> Int:
+        """Count four-byte CIGAR operations."""
         return len(self._data) // 4
 
     def word(self, i: Int) -> Int:
@@ -58,6 +61,9 @@ struct DeviceBamCigar[o: ImmOrigin](ImplicitlyCopyable, Sized):
         return _word(self._data, i * 4)
 
     def __getitem__(self, i: Int) -> CigarOp:
+        """Decode one packed CIGAR word at a valid zero-based operation
+        index.
+        """
         var w = self.word(i)
         var code = w & 15
         # MIDNSHP= followed by X.
@@ -74,10 +80,14 @@ struct DeviceBamTag[o: ImmOrigin](ImplicitlyCopyable):
     """
 
     var kind: Byte
+    """BAM type byte, or zero when no tag was found."""
     var subtype: Byte
+    """Element type byte for an array tag."""
     var payload: Span[Byte, Self.o]
+    """Borrowed tag value bytes in BAM encoding."""
 
     def found(self) -> Bool:
+        """Test whether lookup returned a tag before accessing its payload."""
         return self.kind != 0
 
     def as_int(self) -> Optional[Int]:
@@ -128,31 +138,46 @@ struct DeviceBamView[o: ImmOrigin](ImplicitlyCopyable):
     var _aux: Int
 
     def flags(self) -> AlignmentFlags:
+        """Read the SAM flag bits from the BAM core."""
         return AlignmentFlags(
             UInt16(self._body[14]) | (UInt16(self._body[15]) << 8)
         )
 
     def mapping_quality(self) -> Optional[Byte]:
+        """Return MAPQ or None for the unavailable value 255."""
         if self._body[9] == 255:
             return None
         return self._body[9]
 
     def reference_id(self) -> Int:
+        """Return the zero-based header index of the reference, or -1 if
+        missing.
+        """
         return Int(Int32(_word(self._body, 0)))
 
     def start(self) -> Int:
+        """Return the zero-based alignment start, or -1 if missing."""
         return Int(Int32(_word(self._body, 4)))
 
     def mate_reference_id(self) -> Int:
+        """Return the zero-based header index of the mate reference, or -1 if
+        missing.
+        """
         return Int(Int32(_word(self._body, 20)))
 
     def mate_start(self) -> Int:
+        """Return the mate’s zero-based alignment start, or -1 if missing."""
         return Int(Int32(_word(self._body, 24)))
 
     def template_length(self) -> Int:
+        """Return the signed template length in bases."""
         return Int(Int32(_word(self._body, 28)))
 
     def valid_coordinates(self, references: Int) -> Bool:
+        """Check both reference IDs against the dictionary size and reject
+        positions below the missing sentinel. This does not check contig
+        lengths.
+        """
         return (
             -1 <= self.reference_id() < references
             and -1 <= self.mate_reference_id() < references
@@ -174,6 +199,7 @@ struct DeviceBamView[o: ImmOrigin](ImplicitlyCopyable):
         return self._body[32:end]
 
     def sequence(self) -> DeviceBamSequence[Self.o]:
+        """Borrow packed bases without expanding them into ASCII."""
         return DeviceBamSequence(
             self._body[self._seq : self._qual], self._aux - self._qual
         )
@@ -303,9 +329,12 @@ struct DeviceBamBatchView[d: ImmOrigin, o: ImmOrigin](
     """Kernel-side view over the active data and N + 1 offsets of a batch."""
 
     var data: Span[Byte, Self.d]
+    """Contiguous encoded BAM records including their length prefixes."""
     var offsets: Span[Int64, Self.o]
+    """Byte boundaries for each row, including a final exclusive end offset."""
 
     def __len__(self) -> Int:
+        """Count alignment records in the batch."""
         return max(0, len(self.offsets) - 1)
 
     def row(self, i: Int) -> Optional[DeviceBamView[Self.d]]:

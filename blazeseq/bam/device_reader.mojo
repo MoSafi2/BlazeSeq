@@ -251,6 +251,9 @@ struct BamDeviceBatches[
         rows: Int,
         gpu_framing: Bool = False,
     ) raises:
+        """Bind a BAM batch source to the device context and staging limits.
+        Use BamReader.device_batches() to create this stream.
+        """
         if limit < 2 or rows < 1:
             raise Error("Invalid BAM staging limits")
         self._gpu = None
@@ -267,6 +270,10 @@ struct BamDeviceBatches[
         self._ready = False
 
     def __deinit__(deinit self):
+        """Wait for outstanding staging transfers before releasing their
+        buffers. Handle asynchronous failures explicitly on the device
+        context.
+        """
         for i in range(2):
             try:
                 self._slots[i].wait()
@@ -274,9 +281,13 @@ struct BamDeviceBatches[
                 pass
 
     def header(ref[_] self) -> ref[self] AlignmentHeader:
+        """Borrow the input header for resolving numeric reference IDs."""
         return self._src.header()
 
     def missing_eof_marker(self) -> Bool where conforms_to(Self.R, _BgzfSource):
+        """Report whether the BGZF stream ended without its expected EOF
+        block.
+        """
         return self._src.missing_eof_marker()
 
     def increase_pinned_limit(mut self, pinned_bytes: Int) raises:
@@ -511,9 +522,13 @@ struct BamDeviceBatches[
         return True
 
     def __iter__(var self) -> Self:
+        """Consume this stream to iterate over successive device batches."""
         return self^
 
     def __next__(mut self) raises StopIteration -> DeviceBamBatch:
+        """Return the next uploaded batch or stop iteration. Use next_batch()
+        to propagate failures.
+        """
         try:
             if case .some(var batch) = self.next_batch():
                 return batch^

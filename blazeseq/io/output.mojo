@@ -21,10 +21,16 @@ struct Compression(TrivialRegisterPassable):
 
     var _code: Int
     comptime auto = Self(0)
+    """Choose gzip for paths ending in .gz and plain bytes otherwise."""
     comptime plain = Self(1)
+    """Write uncompressed bytes regardless of the path suffix."""
     comptime gzip = Self(2)
+    """Compress the stream even if the destination has no .gz suffix."""
 
     def __init__(out self, code: Int):
+        """Wrap a compression code. Prefer the auto, plain and gzip
+        constants.
+        """
         self._code = code
 
     def _select(
@@ -77,19 +83,32 @@ def open_writer(
     level: Optional[Int] = None,
     capacity: Int = DEFAULT_CAPACITY,
 ) raises -> BufferedWriter[_Output[FileWriter]]:
-    """Open a single-use output scope that owns the file.
+    """Create or truncate a file and buffer output until flush or scope exit.
+
+    Use `with` so errors from the final flush or close reach the caller.
+    Choose a different destination from the input. Supply an alignment
+    header to select the SAM or BAM overload.
 
     Args:
         path: File to create or truncate.
-        compression: Use `.auto` for gzip on `.gz` paths, or force `.plain` or `.gzip`.
-        level: Gzip level from 0 to 9. Defaults to zlib's setting. Ignored for plain output.
+        compression: Automatic gzip for .gz paths, or force plain or gzip.
+        level: Gzip level from 0 to 9. Ignored for plain bytes.
         capacity: Positive buffer size in uncompressed bytes.
 
     Returns:
-        A scope for `with open_writer(path) as writer`.
+        A single-use output scope that owns the file.
 
     Raises:
-        Error: Invalid settings, file open failure or encoder initialization failure.
+        Error: Invalid settings, open failure or encoder initialization failure.
+
+    ```mojo
+    from blazeseq import FastqReader, open_writer
+
+    var reader = FastqReader("input.fastq")
+    with open_writer("output.fastq.gz") as writer:
+        while case .some(row) = reader.next_view():
+            writer.write(row)
+    ```
     """
     var gzip = compression._select(path.endswith(".gz"), level, capacity)
     return BufferedWriter(
@@ -147,7 +166,31 @@ def open_writer(
     index: Bool = False,
     index_format: IndexFormat = .auto,
 ) raises -> AlignmentWriter[FileWriter]:
-    """Select an alignment encoder from a recognized suffix before opening."""
+    """Write alignments using the header’s reference dictionary.
+
+    The suffix selects plain SAM (.sam), BGZF SAM (.sam.gz or .sam.bgz)
+    or BAM (.bam). Use a new output path and check for errors on exit.
+
+    Args:
+        path: File to create or truncate.
+        header: Source header with the reference IDs used by the rows.
+        workers: Worker budget for BGZF output.
+        level: Compression level for BGZF blocks.
+        index: Build an index while writing coordinate-sorted input.
+        index_format: Select BAI, CSI or automatic format selection.
+
+    Raises:
+        Error: The suffix, settings or destination cannot be used.
+
+    ```mojo
+    from blazeseq import BamReader, open_writer
+
+    var reader = BamReader("input.bam")
+    with open_writer("output.bam", reader.header()) as writer:
+        while case .some(row) = reader.next_view():
+            writer.write(row)
+    ```
+    """
     from blazeseq.alignment.writer import _path
 
     var bam = path.endswith(".bam")
@@ -168,6 +211,10 @@ def open_writer(
     index: Bool = False,
     index_format: IndexFormat = .auto,
 ) raises -> AlignmentWriter[FileWriter]:
+    """Open a SAM or BAM destination from a Path and a reference header. The
+    string overload describes suffixes, compression and indexing. Exit the
+    scope to finish the file and surface delayed errors.
+    """
     return open_writer(
         String(path),
         header,

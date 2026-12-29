@@ -13,19 +13,25 @@ struct SamBatch(Movable, Sized):
     var _layouts: List[_Layout]
 
     def __init__(out self):
+        """Create an empty batch ready to receive alignment records."""
         self._data = List[Byte]()
         self._offsets = [Int64(0)]
         self._layouts = List[_Layout]()
 
     def __len__(self) -> Int:
+        """Count alignment records in the batch."""
         return len(self._layouts)
 
     def __getitem__(self, i: Int) raises -> type_of(self._at(0)):
+        """Borrow a zero-based row. An index outside the batch raises an
+        error.
+        """
         if i < 0 or i >= len(self):
             raise Error("Invalid SAM batch index")
         return self._at(i)
 
     def __iter__(ref[_] self) -> _Rows[origin_of(self)]:
+        """Iterate over borrowed rows in input order."""
         return _Rows(Pointer(to=self), 0)
 
     def clear(mut self):
@@ -48,6 +54,7 @@ struct SamBatch(Movable, Sized):
             dst._decode(row)
 
     def encoded_size(self) -> Int:
+        """Return the size of the encoded SAM data in bytes."""
         return len(self._data)
 
     def copy_encoded_into[
@@ -81,6 +88,7 @@ struct _Rows[o: ImmOrigin](Movable):
     var i: Int
 
     def __next__(mut self) raises StopIteration -> type_of(self.batch[]._at(0)):
+        """Return the next borrowed row or raise StopIteration at the end."""
         if self.i == len(self.batch[]):
             raise StopIteration()
         self.i += 1

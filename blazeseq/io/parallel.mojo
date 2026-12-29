@@ -8,6 +8,9 @@ from std.sys.info import CompilationTarget, num_logical_cores
 
 
 def budget(threads: Int) raises -> Int:
+    """Validate a worker count. Zero requests the available logical core
+    count.
+    """
     if threads < 0 or threads > 4294967295:
         raise Error("Invalid thread count")
     return max(1, num_logical_cores()) if threads == 0 else threads
@@ -20,6 +23,7 @@ def _native_fd(handle: FileHandle) -> Int32:
 
 
 def seekable(handle: FileHandle) raises -> Bool:
+    """Test whether the file handle supports repositioning."""
     # Match FileHandle.seek on Mojo 1.3 LP64. Mixed declarations of lseek
     # in the same module cause a conflicting LLVM signature.
     if external_call["lseek", Int](_native_fd(handle), Int(0), Int(1)) >= 0:
@@ -37,13 +41,18 @@ def seekable(handle: FileHandle) raises -> Bool:
 
 
 struct Parallel(Movable):
+    """Parallel gzip decoder bound to an input file."""
     var lib: OwnedDLHandle
+    """Library handle keeping the parallel backend loaded."""
     var handle: Int
+    """Native decoder handle."""
     var workers: Int
+    """Configured number of decompression workers."""
 
     def __init__(
         out self, var lib: OwnedDLHandle, file: FileHandle, workers: Int
     ) raises:
+        """Create a parallel decoder for the supplied file and worker count."""
         self.lib = lib^
         self.workers = workers
         self.handle = 0
@@ -73,14 +82,19 @@ struct Parallel(Movable):
             raise self.error()
 
     def error(self) -> Error:
+        """Retrieve the backend’s diagnostic as a Mojo error."""
         var msg = self.lib.call["rg_error", Pointer[Byte, ImmUntrackedOrigin]]()
         return Error(String(unsafe_from_utf8_ptr=msg))
 
     def __deinit__(deinit self):
+        """Release native decompression resources when the reader is dropped."""
         if self.handle:
             self.lib.call["rg_close", NoneType, Int](self.handle)
 
     def read[T: AnyType, o: MutOrigin](mut self, dst: Span[T, o]) raises -> Int:
+        """Fill the destination with decompressed data and return the number
+        of bytes produced.
+        """
         comptime assert T == Byte or T == MaybeUninit[Byte]
         var n = UInt(0)
         var ptr = Pointer(to=n)
@@ -93,6 +107,9 @@ struct Parallel(Movable):
 
 
 def open_parallel(file: FileHandle, workers: Int) raises -> Optional[Parallel]:
+    """Try to open the parallel decoder. A missing backend can leave the
+    caller on the serial path.
+    """
     var lib: OwnedDLHandle
     try:
         comptime if CompilationTarget.is_macos():

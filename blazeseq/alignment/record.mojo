@@ -311,11 +311,17 @@ trait Alignment(Writable):
         )
 
     def overlap_end(self) raises -> Optional[Int]:
+        """Exclusive zero-based end for overlap tests, or None without a
+        start.
+        """
         guard case .some(start) = self.start() else:
             return None
         return start + self._overlap_span()
 
     def to_region(self) raises -> Optional[Region]:
+        """Combine the reference name and interval. Return None when either
+        is unavailable.
+        """
         if case .some(bounds) = self.interval():
             var name = String(self.reference_name())
             if name.byte_length() > 0:
@@ -412,9 +418,11 @@ struct AlignmentFlags(Equatable, ImplicitlyCopyable, Writable):
     """Original 16-bit SAM flag mask."""
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Write all flag bits as a decimal integer."""
         self.write_to(writer)
 
     def write_to(self, mut writer: Some[Writer]):
+        """Write the numeric SAM flag mask."""
         writer.write(self.bits)
 
     # Operators

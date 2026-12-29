@@ -8,9 +8,13 @@ from .device import DeviceBamBatch
 from .device_fields import _word
 
 comptime TILE = 256
+"""Number of threads per BAM gather tile."""
 comptime Input = ImmPointer[Int64, ImmUntrackedOrigin]
+"""Read-only device pointer to 64-bit gather inputs."""
 comptime Output = MutPointer[Int64, MutUntrackedOrigin]
+"""Writable device pointer to 64-bit gather results."""
 comptime BytesIn = ImmPointer[Byte, ImmUntrackedOrigin]
+"""Read-only device pointer to encoded BAM bytes."""
 
 
 def _length(
@@ -125,6 +129,9 @@ struct DeviceBamGather(Movable):
     var _host: HostBuffer[.int64]
 
     def __init__(out self, ctx: DeviceContext, max_records: Int = 65536) raises:
+        """Allocate reusable gather workspace for up to max_records rows on
+        the supplied device.
+        """
         if max_records < 1 or max_records > 2147483647:
             raise Error("Invalid BAM gather capacity")
         self._local = ctx.enqueue_create_buffer[.int64](max_records)

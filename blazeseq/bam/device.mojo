@@ -15,10 +15,14 @@ struct DeviceBamBatch(Movable):
     """Owned device buffers. Numeric reference IDs use the source dictionary."""
 
     var data: DeviceBuffer[.uint8]
+    """Contiguous encoded BAM records including their length prefixes."""
     var offsets: DeviceBuffer[.int64]
+    """Byte boundaries for each row, including a final exclusive end offset."""
 
     var num_records: Int
+    """Number of live alignments, excluding spare capacity."""
     var num_bytes: Int
+    """Number of live encoded bytes, excluding spare capacity."""
     # Keep speculative uploads separate from the last published device rows.
     var _spare: Optional[_Spare]
 
@@ -27,6 +31,9 @@ struct DeviceBamBatch(Movable):
         var data: DeviceBuffer[.uint8],
         var offsets: DeviceBuffer[.int64],
     ):
+        """Take device storage containing encoded records and their byte
+        boundaries.
+        """
         self._spare = None
         self.num_bytes = len(data)
         self.num_records = len(offsets) - 1
@@ -81,7 +88,9 @@ struct StagedBamBatch(Movable):
     """Pinned storage for complete records with N + 1 byte offsets."""
 
     var data: HostBuffer[.uint8]
+    """Contiguous encoded BAM records including their length prefixes."""
     var offsets: HostBuffer[.int64]
+    """Byte boundaries for each row, including a final exclusive end offset."""
 
     def __init__(out self, batch: BamBatch, ctx: DeviceContext) raises:
         """Stage a batch without decoding it or completing deferred checks."""

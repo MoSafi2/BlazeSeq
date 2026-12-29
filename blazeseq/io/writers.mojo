@@ -39,17 +39,23 @@ struct FileWriter(WriterBackend):
     var _file: Optional[FileHandle]
 
     def __init__(out self, path: String) raises:
+        """Open the named file for output using a string path."""
         self._file = open(path, "w")
 
     def __init__(out self, path: Path) raises:
+        """Open the supplied filesystem path for output."""
         self = Self(String(path))
 
     def write_once(mut self, data: Span[Byte, _]) raises -> Int:
+        """Attempt one file write and return the accepted byte count. Retry
+        the remaining suffix after a short write.
+        """
         if not self._file:
             raise Error("File already closed")
         return self._file.value().write_once(data)
 
     def close(mut self) raises:
+        """Close the output file and propagate any failure."""
         if self._file:
             var file = self._file.take()
             file^.close()
@@ -158,6 +164,9 @@ struct WriterHandle[S: WriterBackend](Movable):
     var _state: ArcPointer[_State[Self.S]]
 
     def __init__(out self, var state: ArcPointer[_State[Self.S]]):
+        """Share the writer state for scoped output. Obtain a handle by
+        entering a BufferedWriter.
+        """
         self._state = state^
 
     def write[*Ts: Writable](mut self, *items: *Ts) raises:
@@ -208,20 +217,24 @@ struct BufferedWriter[S: WriterBackend](Movable):
     def __init__(
         out self, var backend: Self.S, *, capacity: Int = DEFAULT_CAPACITY
     ) raises:
+        """Take a backend and reserve capacity bytes for buffered writes."""
         if capacity <= 0:
             raise Error("Writer capacity must be positive")
         self._state = ArcPointer(_State(backend^, capacity))
 
     def __enter__(mut self) raises -> WriterHandle[Self.S]:
+        """Return a handle for writing within this scope."""
         if self._state[].active or not self._state[].backend:
             raise Error("Writer scope already used")
         self._state[].active = True
         return WriterHandle(self._state.copy())
 
     def __exit__(mut self) raises:
+        """Finish output on normal exit, reporting any deferred failure."""
         self._state[].finish()
 
     def __exit__[E: Movable](mut self, error: E) -> Bool:
+        """Attempt to finish output while preserving the original exception."""
         try:
             self._state[].finish()
         except:

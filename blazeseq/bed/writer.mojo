@@ -1,6 +1,6 @@
 """BED writer — symmetric counterpart to BedReader.
 
-BedWriter[W] wraps any movable Writer and serialises BedRecord / BedView
+BedWriter wraps any movable Writer and serialises BedRecord / BedView
 values as tab-delimited BED lines, preserving the original column count.
 """
 
@@ -24,6 +24,7 @@ struct BedWriter[W: Writer & Movable & Deinitable](Movable):
     var _writer: Self.W
 
     def __init__(out self, var writer: Self.W):
+        """Take ownership of the output writer for BED rows."""
         self._writer = writer^
 
     def write_record(mut self, ref rec: BedRecord) raises:

@@ -34,8 +34,11 @@ struct Validator(Copyable):
     """
 
     var check_ascii: Bool
+    """Whether validation checks for non-ASCII bytes."""
     var check_quality: Bool
+    """Whether validation checks quality bytes against the schema."""
     var quality_schema: QualitySchema
+    """Encoding used to validate the quality range."""
 
     def __init__(
         out self,
@@ -220,7 +223,7 @@ struct FastqRecord(
         from blazeseq.fastq.quality_schema import generic_schema
         var rec = FastqRecord("read1", "ACGT", "IIII", generic_schema)
         print(rec.id())
-        var scores = rec.phred_scores()
+        print(rec.phred_scores())
         ```
     """
 
@@ -231,6 +234,7 @@ struct FastqRecord(
     var _is_solexa: Bool
 
     def __init__(out self):
+        """Create an empty record for reuse with read_into()."""
         self._data = Store[Byte](0)
         self._id_end = 0
         self._seq_end = 0
@@ -244,6 +248,9 @@ struct FastqRecord(
         quality: String,
         schema: QualitySchema = generic_schema,
     ) raises:
+        """Copy the identifier, sequence and encoded quality strings using
+        the supplied quality schema.
+        """
         self = Self(
             id.as_bytes(),
             sequence.as_bytes(),
@@ -259,6 +266,9 @@ struct FastqRecord(
         quality: Span[Byte, _],
         phred_offset: Int8 = 33,
     ):
+        """Copy three byte spans with an explicit Phred offset. The default
+        is Phred+33.
+        """
         self._data = Store[Byte]._pack(id, sequence, quality)
         self._id_end = len(id)
         self._seq_end = len(id) + len(sequence)
@@ -266,6 +276,7 @@ struct FastqRecord(
         self._is_solexa = False
 
     def __init__(out self, fast_str: String) raises:
+        """Parse one four-line FASTQ string including its @ and + markers."""
         var seqs = fast_str.strip().split("\n")
         if len(seqs) != 4:
             raise Error("Sequence does not seem to be valid")
@@ -286,11 +297,15 @@ struct FastqRecord(
         var quality: BString,
         phred_offset: Int8,
     ):
+        """Pack the supplied byte strings with the specified Phred offset."""
         self = Self(
             id.as_span(), sequence.as_span(), quality.as_span(), phred_offset
         )
 
     def __init__(out self, row: FastqView):
+        """Copy a borrowed row before advancing its reader or reusing its
+        batch.
+        """
         self = Self(
             row._id_bytes().as_imm(),
             row._sequence_bytes().as_imm(),
@@ -300,6 +315,9 @@ struct FastqRecord(
         self._is_solexa = row._is_solexa
 
     def replace(mut self, row: FastqView):
+        """Copy a view into this record, reusing allocated storage where
+        possible.
+        """
         var id = row._id_bytes()
         var sequence = row._sequence_bytes()
         var quality = row._quality_bytes()
@@ -314,6 +332,9 @@ struct FastqRecord(
         self._is_solexa = row._is_solexa
 
     def view(self) -> FastqView[origin=type_of(self._data.span()).origin]:
+        """Borrow this record’s fields without copying. Finish using the view
+        before replacing the record.
+        """
         var data = self._data.span()
         var row = FastqView(
             data[: self._id_end],
@@ -325,18 +346,29 @@ struct FastqRecord(
         return row
 
     def sequence(self) -> type_of(self.view().sequence()):
+        """Borrow the sequence text without line endings."""
         return self.view().sequence()
 
     def quality(self) -> type_of(self.view().quality()):
+        """Borrow encoded quality characters. Use phred_scores() for numeric
+        values.
+        """
         return self.view().quality()
 
     def id(self) -> type_of(self.view().id()):
+        """Borrow the identifier line without the @ marker."""
         return self.view().id()
 
     def phred_scores(self) raises -> List[Byte]:
+        """Allocate numeric scores using the record’s encoding, converting
+        Solexa scores to Phred when needed.
+        """
         return self.view().phred_scores()
 
     def phred_scores(self, offset: UInt8) raises -> List[Byte]:
+        """Subtract the supplied ASCII offset instead of using the stored
+        encoding. A byte below the offset raises an error.
+        """
         return self.view().phred_scores(offset)
 
     def definition(ref self) -> Definition:
@@ -356,30 +388,49 @@ struct FastqRecord(
 
     @inline(.always)
     def byte_len(self) -> Int:
+        """Count serialized FASTQ bytes, including markers and line endings."""
         return self._data.used + 6
 
     def write[w: Writer](self, mut writer: w):
+        """Write the record in four-line FASTQ form."""
         self.view().write(writer)
 
     def write_to[w: Writer](self, mut writer: w):
+        """Write the record in four-line FASTQ form."""
         self.write(writer)
 
     def __len__(self) -> Int:
+        """Count sequence bases, excluding the identifier and quality line."""
         return self._seq_end - self._id_end
 
     def __hash__[H: Hasher](self, mut hasher: H):
+        """Hash only sequence bytes to match sequence-based equality."""
         hasher.update(self.view()._sequence_bytes())
 
     def __eq__(self, other: Self) -> Bool:
+        """Compare sequence bytes only. Identifiers and qualities are ignored.
+        Hashing follows the same rule.
+
+        ```mojo
+        from blazeseq import FastqRecord
+
+        var a = FastqRecord("one", "AC", "II")
+        var b = FastqRecord("two", "AC", "!!")
+        print(a == b)  # True
+        ```
+        """
         return self.sequence() == other.sequence()
 
     def __ne__(self, other: Self) -> Bool:
+        """Test whether the sequence bytes differ."""
         return not self.__eq__(other)
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Write the complete four-line FASTQ record for display."""
         writer.write(self.__repr__())
 
     def __repr__(self) -> String:
+        """Return the four-line FASTQ record as a string."""
         var string = String()
         self.write_to(string)
         return string
@@ -436,6 +487,9 @@ struct FastqView[mut: Bool, //, origin: Origin[mut=mut]](
         quality: Span[Byte, Self.origin],
         phred_offset: UInt8 = 33,
     ):
+        """Borrow identifier, sequence and quality bytes. Supply the ASCII
+        score offset if the input uses Phred+64.
+        """
         self._data = id
         self._seq_column = sequence
         self._qual_column = quality

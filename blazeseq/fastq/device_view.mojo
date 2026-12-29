@@ -31,15 +31,21 @@ trait _ColumnView(DevicePassable, Sized, TrivialRegisterPassable):
         ...
 
     def __len__(self) -> Int:
+        """Count reads, independent of how many bases each contains."""
         return len(self._column())
 
     def start(self, i: Int) -> Int:
+        """Return the first base offset for row i. The caller must supply a
+        valid zero-based index.
+        """
         return self._column().start(i)
 
     def end(self, i: Int) -> Int:
+        """Return the exclusive base offset for a valid zero-based row."""
         return self._column().end(i)
 
     def length(self, i: Int) -> Int:
+        """Count bases in a valid zero-based row."""
         return self._column().length(i)
 
     def _to_device_type(
@@ -53,8 +59,10 @@ struct SeqView[e: Int](DevicePassable, Sized, TrivialRegisterPassable):
     """Index a packed or raw sequence column by logical read number."""
 
     comptime device_type = Self
+    """Representation passed to a device kernel."""
     var _data: ImmPointer[Scalar[_dtype[Self.e]], ImmUntrackedOrigin]
     var seq_len: Int64
+    """Total number of base positions across live rows."""
     var _ends: ImmPointer[Int64, ImmUntrackedOrigin]
     var _count: Int64
 
@@ -64,20 +72,29 @@ struct SeqView[e: Int](DevicePassable, Sized, TrivialRegisterPassable):
         encoder.encode_fields(self, target)
 
     def __len__(self) -> Int:
+        """Count reads, independent of how many bases each contains."""
         return Int(self._count)
 
     def start(self, i: Int) -> Int:
+        """Return the first base offset for row i. The caller must supply a
+        valid zero-based index.
+        """
         assert 0 <= i < len(self)
         return Int(self._ends[unsafe_offset=i - 1]) if i else 0
 
     def end(self, i: Int) -> Int:
+        """Return the exclusive base offset for a valid zero-based row."""
         assert 0 <= i < len(self)
         return Int(self._ends[unsafe_offset=i])
 
     def length(self, i: Int) -> Int:
+        """Count bases in a valid zero-based row."""
         return self.end(i) - self.start(i)
 
     def __getitem__(self, i: Int) -> _Read[Self.e, ImmUntrackedOrigin]:
+        """Borrow the sequence data for device row i. The kernel must ensure
+        0 <= i < len(view).
+        """
         var data = Span(
             unsafe_ptr=self._data, length=_elements[Self.e](Int(self.seq_len))
         )
@@ -106,12 +123,15 @@ struct SequenceQualityView[e: Int, a: ImmOrigin, b: ImmOrigin](
     var _qual: Span[Byte, Self.b]
 
     def __len__(self) -> Int:
+        """Count bases in this read."""
         return len(self._qual)
 
     def sequence(self) -> _Read[Self.e, Self.a]:
+        """Borrow the bases in the selected sequence encoding."""
         return self._seq
 
     def quality(self) -> Span[Byte, Self.b]:
+        """Borrow encoded quality bytes in base order."""
         return self._qual
 
 
@@ -124,15 +144,19 @@ struct FastqRowView[e: Int](Sized, TrivialRegisterPassable):
     var _id: Span[Byte, ImmUntrackedOrigin]
 
     def __len__(self) -> Int:
+        """Count bases in this read."""
         return len(self._qual)
 
     def sequence(self) -> _Read[Self.e, ImmUntrackedOrigin]:
+        """Borrow the bases in the selected sequence encoding."""
         return self._seq
 
     def quality(self) -> Span[Byte, ImmUntrackedOrigin]:
+        """Borrow encoded quality bytes in base order."""
         return self._qual
 
     def id(self) -> Span[Byte, ImmUntrackedOrigin]:
+        """Borrow the identifier bytes for this read."""
         return self._id
 
 
@@ -141,14 +165,19 @@ struct QualView(_ColumnView):
     """Borrow raw quality bytes, preserving their encoding metadata."""
 
     comptime encoding = Encoding.raw
+    """Compile-time sequence representation for this layout."""
     var _data: ImmPointer[Byte, ImmUntrackedOrigin]
     var seq_len: Int64
+    """Total number of base positions across live rows."""
     var _ends: ImmPointer[Int64, ImmUntrackedOrigin]
     var _count: Int64
     var quality_offset: Byte
+    """ASCII offset for the encoded quality bytes."""
     var is_solexa: Bool
+    """Whether the quality column uses Solexa log odds."""
 
     comptime device_type = Self
+    """Representation passed to a device kernel."""
 
     def _column(self) -> SeqView[Encoding.raw]:
         return SeqView[Encoding.raw](
@@ -156,6 +185,9 @@ struct QualView(_ColumnView):
         )
 
     def __getitem__(self, i: Int) -> _Read[Encoding.raw, ImmUntrackedOrigin]:
+        """Borrow the encoded quality data for device row i. The kernel must
+        ensure 0 <= i < len(view).
+        """
         return self._column()[i]
 
 
@@ -164,15 +196,20 @@ struct BothView[e: Int](_ColumnView):
     """Borrow matched sequence and quality slices on the device."""
 
     comptime encoding = Self.e
+    """Compile-time sequence representation for this layout."""
     var _data: ImmPointer[Scalar[_dtype[Self.e]], ImmUntrackedOrigin]
     var seq_len: Int64
+    """Total number of base positions across live rows."""
     var _ends: ImmPointer[Int64, ImmUntrackedOrigin]
     var _count: Int64
     var quality_offset: Byte
+    """ASCII offset for the encoded quality bytes."""
     var is_solexa: Bool
+    """Whether the quality column uses Solexa log odds."""
     var _quality: ImmPointer[Byte, ImmUntrackedOrigin]
 
     comptime device_type = Self
+    """Representation passed to a device kernel."""
 
     def _column(self) -> SeqView[Self.e]:
         return SeqView[Self.e](
@@ -182,6 +219,9 @@ struct BothView[e: Int](_ColumnView):
     def __getitem__(
         self, i: Int
     ) -> SequenceQualityView[Self.e, ImmUntrackedOrigin, ImmUntrackedOrigin]:
+        """Borrow the sequence and quality data for device row i. The kernel
+        must ensure 0 <= i < len(view).
+        """
         var q = Span(unsafe_ptr=self._quality, length=Int(self.seq_len))[
             self.start(i) : self.end(i)
         ]
@@ -195,18 +235,23 @@ struct FastqBatchView[e: Int](_ColumnView):
     """Index complete FASTQ rows on the device."""
 
     comptime encoding = Self.e
+    """Compile-time sequence representation for this layout."""
     var _data: ImmPointer[Scalar[_dtype[Self.e]], ImmUntrackedOrigin]
     var seq_len: Int64
+    """Total number of base positions across live rows."""
     var _ends: ImmPointer[Int64, ImmUntrackedOrigin]
     var _count: Int64
     var quality_offset: Byte
+    """ASCII offset for the encoded quality bytes."""
     var is_solexa: Bool
+    """Whether the quality column uses Solexa log odds."""
     var _quality: ImmPointer[Byte, ImmUntrackedOrigin]
     var _ids: ImmPointer[Byte, ImmUntrackedOrigin]
     var _id_ends: ImmPointer[Int64, ImmUntrackedOrigin]
     var _id_bytes: Int64
 
     comptime device_type = Self
+    """Representation passed to a device kernel."""
 
     def _column(self) -> SeqView[Self.e]:
         return SeqView[Self.e](
@@ -214,6 +259,9 @@ struct FastqBatchView[e: Int](_ColumnView):
         )
 
     def __getitem__(self, i: Int) -> FastqRowView[Self.e]:
+        """Borrow the identifier, sequence and quality data for device row i.
+        The kernel must ensure 0 <= i < len(view).
+        """
         var q = Span(unsafe_ptr=self._quality, length=Int(self.seq_len))[
             self.start(i) : self.end(i)
         ]

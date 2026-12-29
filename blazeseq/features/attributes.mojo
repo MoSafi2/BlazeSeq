@@ -17,6 +17,9 @@ def _hex(b: Byte) -> Int:
 def decode[
     gtf: Bool
 ](raw: Span[Byte, _], ctx: ParseContext) raises ParseError -> BString:
+    """Decode one attribute component according to the selected annotation
+    syntax. Report malformed escapes at the supplied source location.
+    """
     var start = 0
     var i = 0
     var result = BString()
@@ -65,8 +68,11 @@ struct AttributeItems[O: ImmOrigin, gtf: Bool](Movable):
     """
 
     var raw: Span[Byte, Self.O]
+    """Borrowed bytes of the attributes column."""
     var ctx: ParseContext
+    """Location used to report malformed attributes."""
     var pos: Int
+    """Byte offset of the next attribute."""
 
     def _next_raw(
         mut self,
@@ -127,6 +133,9 @@ struct AttributeItems[O: ImmOrigin, gtf: Bool](Movable):
     def next_item(
         mut self,
     ) raises ParseError -> Optional[Tuple[BString, BString]]:
+        """Decode the next pair or return None at the end. Raise ParseError
+        for malformed input.
+        """
         var item = self._next_raw()
         if not item:
             return None
@@ -137,9 +146,13 @@ struct AttributeItems[O: ImmOrigin, gtf: Bool](Movable):
         )
 
     def __iter__(var self) -> Self:
+        """Iterate from the current cursor position."""
         return self^
 
     def __next__(mut self) raises StopIteration -> Tuple[BString, BString]:
+        """Return the next decoded attribute pair or raise StopIteration at
+        the end.
+        """
         try:
             var item = self.next_item()
             if item:
@@ -151,12 +164,20 @@ struct AttributeItems[O: ImmOrigin, gtf: Bool](Movable):
 
 @fieldwise_init
 struct AttributeValues[O: ImmOrigin, gtf: Bool](Movable):
+    """Cursor over the values of one attribute key in a borrowed column."""
     var cursor: AttributeItems[Self.O, Self.gtf]
+    """Scanner over the original key and value pairs."""
     var key: String
+    """Name to match in the attributes column."""
     var pending: Span[Byte, Self.O]
+    """Remaining bytes of a matching multi-value field."""
     var pos: Int
+    """Offset of the next value within the pending field."""
 
     def next_value(mut self) raises ParseError -> Optional[BString]:
+        """Decode the next matching value or return None when exhausted.
+        Propagate parsing errors.
+        """
         while self.pos > len(self.pending):
             var item = self.cursor._next_raw()
             if not item:
@@ -181,9 +202,13 @@ struct AttributeValues[O: ImmOrigin, gtf: Bool](Movable):
         )
 
     def __iter__(var self) -> Self:
+        """Iterate from the current cursor position."""
         return self^
 
     def __next__(mut self) raises StopIteration -> BString:
+        """Return the next matching attribute value or raise StopIteration at
+        the end.
+        """
         try:
             var value = self.next_value()
             if value:
@@ -201,6 +226,7 @@ struct AttributeIndex(Copyable, Movable, Sized):
     def __init__[
         gtf: Bool
     ](out self, var items: AttributeItems[_, gtf]) raises ParseError:
+        """Consume the item cursor and group decoded values by key."""
         self._values = Dict[String, List[BString]]()
         while case .some(pair) = items._next_raw():
             var key = decode[gtf](pair[0], items.ctx).to_string()
@@ -216,14 +242,19 @@ struct AttributeIndex(Copyable, Movable, Sized):
                         start = i + 1
 
     def get(self, key: String) -> Optional[BString]:
+        """Copy the first value for this key or return None if absent."""
         if case .some(values) = self._values.get(key):
             return values[0].copy()
         return None
 
     def get_all(self, key: String) -> List[BString]:
+        """Copy all matching values in order. An absent key gives an empty
+        list.
+        """
         if case .some(values) = self._values.get(key):
             return values.copy()
         return List[BString]()
 
     def __len__(self) -> Int:
+        """Count distinct keys, including each repeated key only once."""
         return len(self._values)

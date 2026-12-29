@@ -19,6 +19,7 @@ from blazeseq.gtf.attributes import GtfAttributeView
 
 
 comptime GtfStrand = Strand
+"""Alias for `Strand` used for GTF feature orientation."""
 
 
 @fieldwise_init
@@ -26,37 +27,54 @@ struct GtfView[O: ImmOrigin](Copyable, Movable):
     """Borrowed nine-column feature with checked field access."""
 
     var row: DelimitedView[Self.O, 9]
+    """Borrowed tab-separated fields and their source location."""
     var strict: Bool
+    """Whether to enforce the format’s stricter validation rules."""
     var require_frame: Bool
+    """Whether validation requires a coding frame for applicable features."""
 
     def seqid(self) -> StringSpan[origin=Self.O]:
+        """Return the reference sequence identifier."""
         return StringSpan[origin=Self.O](unsafe_from_utf8=self.row.get_span(0))
 
     def source(self) -> StringSpan[origin=Self.O]:
+        """Program or data source that produced the annotation."""
         return StringSpan[origin=Self.O](unsafe_from_utf8=self.row.get_span(1))
 
     def feature_type(self) -> StringSpan[origin=Self.O]:
+        """Feature classification such as gene or exon."""
         return StringSpan[origin=Self.O](unsafe_from_utf8=self.row.get_span(2))
 
     def attributes_span(self) -> Span[Byte, Self.O]:
+        """Borrow the unparsed ninth column."""
         return self.row.get_span(8)
 
     def attributes(self) -> GtfAttributeView[Self.O]:
+        """Borrow the ninth column for lazy lookup. Use to_owned() on the
+        result for repeated lookups after advancing.
+        """
         return {self.attributes_span(), self.row.ctx}
 
     def start(self) raises ParseError -> UInt64:
+        """Return the one-based inclusive start. Use interval() for zero-
+        based offsets.
+        """
         return _coordinate(self.row.get_span(3), self.row.ctx)
 
     def end(self) raises ParseError -> UInt64:
+        """Return the one-based inclusive end."""
         return _coordinate(self.row.get_span(4), self.row.ctx)
 
     def score(self) raises ParseError -> Optional[Float64]:
+        """Return the numeric score when present."""
         return feature_score(self.row.get_span(5), self.row.ctx)
 
     def strand(self) raises ParseError -> Optional[GtfStrand]:
+        """Return the strand when specified."""
         return _strand[False](self.row.get_span(6), self.row.ctx)
 
     def phase(self) raises ParseError -> Optional[Byte]:
+        """Coding offset in bases, when supplied."""
         var data = self.row.get_span(7)
         if len(data) == 1:
             if data[0] == 46:
@@ -74,12 +92,17 @@ struct GtfView[O: ImmOrigin](Copyable, Movable):
         raise field_error(self.row.ctx, "Invalid phase")
 
     def interval(self) raises ParseError -> Interval:
+        """Return zero-based bounds with an exclusive end."""
         return _closed_interval(self.start(), self.end(), self.row.ctx)
 
     def to_region(self) raises ParseError -> Region:
+        """Combine the reference name and half-open bounds into an owned
+        region.
+        """
         return Region(BString(self.row.get_span(0)), self.interval())
 
     def intersects(self, target: Region) raises -> Bool:
+        """Test for at least one shared base on the same reference."""
         return (
             self.seqid() == target.name.as_string_slice()
             and self.interval().intersects(target.bounds)
@@ -105,6 +128,9 @@ struct GtfView[O: ImmOrigin](Copyable, Movable):
         return attrs^
 
     def validate(self) raises ParseError:
+        """Check the row and raise ParseError with source context for invalid
+        data.
+        """
         _ = self.interval()
         _ = self.score()
         _ = self.strand()
@@ -132,6 +158,7 @@ struct GtfView[O: ImmOrigin](Copyable, Movable):
             raise field_error(self.row.ctx, "transcript_id missing")
 
     def replace(self, mut record: GtfRecord) raises ParseError:
+        """Parse this row into the supplied record, reusing its storage."""
         var bounds = self.interval()
         var score = self.score()
         var strand = self.strand()
@@ -150,6 +177,9 @@ struct GtfView[O: ImmOrigin](Copyable, Movable):
         record.Attributes = attrs^
 
     def to_record(self) raises ParseError -> GtfRecord:
+        """Parse and copy the fields so they remain available after the
+        reader advances.
+        """
         var bounds = self.interval()
         return GtfRecord(
             Region(BString(self.row.get_span(0)), bounds),
@@ -167,14 +197,24 @@ struct GtfRecord(Copyable, Movable, Writable):
     """Single GTF2.2 feature (owned). Coordinates 1-based inclusive."""
 
     var region: Region
+    """Reference name and zero-based, half-open bounds."""
     var Source: BString
+    """Program or data source that produced the annotation."""
     var Type: BString
+    """Feature classification such as gene or exon."""
     var Score: Optional[Float64]
+    """Optional numeric feature score."""
     var Strand: Optional[GtfStrand]
+    """Strand annotation for this feature."""
     var Phase: Optional[UInt8]
+    """Coding offset in bases, when supplied."""
     var Attributes: GtfAttributes
+    """Parsed attributes owned by this feature."""
 
     def __init__(out self):
+        """Create an empty destination for read_into() or a view’s replace()
+        method.
+        """
         self = Self(
             Region(BString(), Interval(0, _validated_end=0)),
             BString(),
@@ -187,26 +227,37 @@ struct GtfRecord(Copyable, Movable, Writable):
 
     @inline(.always)
     def seqid(ref self) -> String:
+        """Return the reference sequence identifier."""
         return self.region.name.to_string()
 
     @inline(.always)
     def source(ref self) -> String:
+        """Program or data source that produced the annotation."""
         return self.Source.to_string()
 
     @inline(.always)
     def feature_type(ref self) -> String:
+        """Feature classification such as gene or exon."""
         return self.Type.to_string()
 
     def interval(self) -> Interval:
+        """Return zero-based bounds with an exclusive end."""
         return self.region.bounds
 
     def start(self) -> UInt64:
+        """Return the one-based inclusive start. Use interval() for zero-
+        based offsets.
+        """
         return 0 if self.interval().is_empty() else self.interval().start() + 1
 
     def end(self) -> UInt64:
+        """Return the one-based inclusive end."""
         return self.interval().end()
 
     def get_attribute(ref self, key: String) -> Optional[BString]:
+        """Look up an attribute by name and return its first value if
+        present.
+        """
         return self.Attributes.get(key)
 
     def get_all_attributes(ref self, key: String) -> List[BString]:

@@ -22,6 +22,7 @@ struct Gff3Attributes(Copyable, Movable, Sized, Writable):
     var _pairs: List[Tuple[BString, List[BString]]]
 
     def __init__(out self):
+        """Start an empty collection of GFF3 attributes."""
         self._pairs = List[Tuple[BString, List[BString]]]()
 
     @inline(.always)
@@ -54,6 +55,9 @@ struct Gff3Attributes(Copyable, Movable, Sized, Writable):
         return out^
 
     def __len__(self) -> Int:
+        """Count stored attribute entries, without expanding multi-value
+        lists.
+        """
         return len(self._pairs)
 
     # GFF3 reserved attribute typed accessors
@@ -232,19 +236,27 @@ struct Gff3AttributeView[O: ImmOrigin](Copyable, Movable):
     """Attribute lookup only scans as far as the first matching value."""
 
     var raw: Span[Byte, Self.O]
+    """Borrowed bytes of the attributes column."""
     var ctx: ParseContext
+    """Location used to report malformed attributes."""
 
     def items(self) -> AttributeItems[Self.O, False]:
+        """Scan key and value pairs in source order."""
         return {self.raw, self.ctx, 0}
 
     def get_all(self, var key: String) -> AttributeValues[Self.O, False]:
+        """Scan matching values lazily. Use next_value() to distinguish
+        malformed input from exhaustion.
+        """
         return {self.items(), key^, self.raw[:0], 1}
 
     def get(self, var key: String) raises ParseError -> Optional[BString]:
+        """Decode the first matching value, or return None for an absent key."""
         var values = self.get_all(key^)
         return values.next_value()
 
     def to_owned(self) raises ParseError -> AttributeIndex:
+        """Parse the column into an independent index for repeated lookups."""
         return AttributeIndex(self.items())
 
     def _materialize(self) raises ParseError -> Gff3Attributes:
@@ -267,4 +279,5 @@ struct Gff3AttributeView[O: ImmOrigin](Copyable, Movable):
 
 
 def parse_gff3_attributes(span: Span[Byte, _]) raises -> Gff3Attributes:
+    """Parse a GFF3 attributes column into owned values."""
     return Gff3AttributeView(span, ParseContext(0, 0, 0))._materialize()

@@ -19,16 +19,21 @@ struct Position(
 
     var _value: UInt64
     comptime MIN_VALUE: UInt64 = 1
+    """First valid one-based position."""
     comptime MAX_VALUE: UInt64 = UInt64.max
+    """Largest representable one-based position."""
     comptime UNSET: UInt64 = 0
+    """Zero sentinel for an unspecified position."""
 
     def __init__(out self, value: UInt64) raises:
+        """Construct a one-based position. Zero raises an error."""
         if value < 1:
             raise Error("Position must be >= 1")
         self._value = value
 
     @inline(.always)
     def __init__(out self, *, _validated: UInt64):
+        """Store an already validated one-based position without checking it."""
         self._value = _validated
 
     @inline(.always)
@@ -38,21 +43,37 @@ struct Position(
 
     @inline(.always)
     def __eq__(self, other: Self) -> Bool:
+        """Test whether the one-based coordinates match."""
         return self._value == other._value
 
     @inline(.always)
     def __lt__(self, other: Self) -> Bool:
+        """Compare coordinates in ascending reference order."""
         return self._value < other._value
 
 
 struct Interval(Copyable, Equatable, TrivialRegisterPassable):
-    """Zero-based half-open boundaries [start, end). Equal boundaries are empty.
+    """Represent a zero-based, half-open range of bases.
+
+    Integer offsets exclude the end. Passing two Position values instead
+    includes both one-based endpoints. Use Region to attach a reference name.
+
+    ```mojo
+    from blazeseq import Interval, Position
+
+    var bounds = Interval(Position(1), Position(10))
+    print(bounds.start(), bounds.end())  # 0 10
+    print(bounds.contains(Position(10)))  # True
+    ```
     """
 
     var _start: UInt64
     var _end: UInt64
 
     def __init__(out self, start: UInt64, end: UInt64) raises:
+        """Build zero-based half-open bounds. Equal offsets give an empty
+        interval. A reversed range raises an error.
+        """
         if start > end:
             raise Error("Interval start must be <= end")
         self = Self(start, _validated_end=end)
@@ -75,31 +96,47 @@ struct Interval(Copyable, Equatable, TrivialRegisterPassable):
         self._end = _validated_end
 
     def start(self) -> UInt64:
+        """Return the inclusive zero-based start offset."""
         return self._start
 
     def end(self) -> UInt64:
+        """Return the exclusive zero-based end offset."""
         return self._end
 
     def length(self) -> UInt64:
+        """Count covered bases as end minus start."""
         return self._end - self._start
 
     def is_empty(self) -> Bool:
+        """Test whether the interval covers no bases."""
         return self._start == self._end
 
     def start_position(self) -> Optional[Position]:
+        """Return the first covered one-based position or None for an empty
+        interval.
+        """
         if self.is_empty():
             return None
         return Position(_validated=self._start + 1)
 
     def end_position(self) -> Optional[Position]:
+        """Return the last covered one-based position or None for an empty
+        interval.
+        """
         if self.is_empty():
             return None
         return Position(_validated=self._end)
 
     def contains(self, position: Position) -> Bool:
+        """Test whether a one-based position lies inside these half-open
+        bounds.
+        """
         return self._start < position.get() <= self._end
 
     def intersects(self, other: Self) -> Bool:
+        """Test for at least one shared base. Touching endpoints alone do not
+        overlap.
+        """
         return max(self._start, other._start) < min(self._end, other._end)
 
 
@@ -108,15 +145,22 @@ struct Region(Copyable, Movable):
     """Owned reference name and zero-based half-open interval."""
 
     var name: BString
+    """Reference sequence name used for overlap comparisons."""
     var bounds: Interval
+    """Zero-based, half-open offsets on the named reference."""
 
     def __init__(out self, name: String, start: Int, end: Int) raises:
+        """Pair a reference name with zero-based half-open offsets. Negative
+        or reversed bounds raise an error.
+        """
         self = Self(BString(name), Interval._from_offsets(start, end))
 
     def __init__(out self, name: String, bounds: Interval):
+        """Copy the reference name and attach an existing interval."""
         self = Self(BString(name), bounds)
 
     def intersects(self, target: Region) -> Bool:
+        """Require matching reference names and at least one base in common."""
         return self.name == target.name and self.bounds.intersects(
             target.bounds
         )
@@ -127,21 +171,31 @@ struct Strand(Copyable, Equatable, TrivialRegisterPassable, Writable):
     """
 
     var value: Int8
+    """Numeric discriminant for this strand."""
 
     @inline(.always)
     def __init__(out self, value: Int8):
+        """Store a numeric strand discriminant. Prefer the named constants
+        for literal values.
+        """
         self.value = value
 
     comptime Plus = Self(0)
+    """Forward strand (+)."""
     comptime Minus = Self(1)
+    """Reverse strand (-)."""
     comptime Unstranded = Self(2)  # "." — no strand concept
+    """Strand does not apply (.)."""
     comptime Unknown = Self(3)  # "?" — strand unknown (GFF3)
+    """Strand applies but is unknown (?)."""
 
     @inline(.always)
     def __eq__(self, other: Self) -> Bool:
+        """Test whether the strand states match."""
         return self.value == other.value
 
     def write_to[w: Writer](self, mut writer: w):
+        """Write the strand symbol used in annotation files."""
         match self.value:
             case 0:
                 writer.write("+")

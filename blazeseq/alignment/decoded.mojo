@@ -30,7 +30,9 @@ struct DecodedCigar[o: ImmOrigin](
     comptime Iter = _CigarIter[Self.o, packed=False, decoded=True]
     """Forward iterator over decoded operations."""
     comptime Checked = Self
+    """Representation available after CIGAR validation."""
     comptime Cursor = Self.Iter
+    """Cursor for reading one operation at a time."""
 
     var _ops: Span[CigarOp, Self.o]
     var _stats: _CigarStats
@@ -46,9 +48,11 @@ struct DecodedCigar[o: ImmOrigin](
         return Self.Iter(self._ops, 0)
 
     def checked(self) -> Self:
+        """Return this already validated CIGAR."""
         return self
 
     def cursor(self) -> Self.Cursor:
+        """Start reading operations at the beginning of the alignment."""
         return self.__iter__()
 
     def __len__(self) -> Int:
@@ -69,6 +73,7 @@ struct DecodedCigar[o: ImmOrigin](
         return self._stats.span
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Format the CIGAR as a sequence of lengths and symbols."""
         self.write_to(writer)
 
     def write_to[w: Writer](self, mut writer: w):
@@ -112,9 +117,13 @@ struct DecodedAlignment(Movable, _ParsedScalars):
 
     # Trait implementations
     def write_to(self, mut writer: Some[Writer]):
+        """Format one alignment for display. Use SamWriter or BamWriter for
+        file output.
+        """
         self._display_row(writer)
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Use the same alignment display format as write_to()."""
         self.write_to(writer)
 
     # Lifecycle methods
@@ -233,6 +242,7 @@ struct DecodedAlignment(Movable, _ParsedScalars):
         self._fields.names = names^
 
     def set_qname(mut self, value: StringSpan) raises:
+        """Validate and copy the query name into this alignment."""
         if value.byte_length() > 254 or value == "*":
             raise Error("Invalid query name, use empty for missing")
         for c in value.as_bytes():
@@ -241,6 +251,9 @@ struct DecodedAlignment(Movable, _ParsedScalars):
         self._names(0, value)
 
     def set_reference(mut self, header: AlignmentHeader, id: Int) raises:
+        """Set the reference by zero-based dictionary ID, checking it against
+        the supplied header.
+        """
         if case .some(r) = header.reference(id):
             self._names(1, r.name)
             self._scalars.ref_id = id
@@ -250,9 +263,13 @@ struct DecodedAlignment(Movable, _ParsedScalars):
     def set_reference(
         mut self, header: AlignmentHeader, name: StringSpan
     ) raises:
+        """Resolve a reference name against the header and store the matching
+        reference.
+        """
         self.set_reference(header, header.reference_id(name).or_else(-1))
 
     def set_mate_reference(mut self, header: AlignmentHeader, id: Int) raises:
+        """Select the mate reference by its zero-based ID in the header."""
         if case .some(r) = header.reference(id):
             self._names(2, r.name)
             self._scalars.mate_id = id
@@ -262,35 +279,47 @@ struct DecodedAlignment(Movable, _ParsedScalars):
     def set_mate_reference(
         mut self, header: AlignmentHeader, name: StringSpan
     ) raises:
+        """Resolve and store the mate reference by name using the header."""
         self.set_mate_reference(header, header.reference_id(name).or_else(-1))
 
     def clear_reference(mut self):
+        """Clear the reference assignment for this alignment."""
         self._names(1, "")
         self._scalars.ref_id = -1
 
     def clear_mate_reference(mut self):
+        """Clear the reference assignment for the mate."""
         self._names(2, "")
         self._scalars.mate_id = -1
 
     def set_flags(mut self, bits: UInt16):
+        """Replace the entire SAM flag mask with the supplied bits."""
         self._scalars.flags = AlignmentFlags(bits)
 
     def set_flags(mut self, flags: AlignmentFlags):
+        """Replace the entire flag mask using a typed set of alignment flags."""
         self._scalars.flags = flags
 
     def set_template_length(mut self, value: Int32):
+        """Set the signed template length in bases."""
         self._scalars.tlen = value
 
     def set_mapping_quality(mut self, value: Byte):
+        """Set MAPQ. Use 255 to mark mapping quality unavailable."""
         self._scalars.mapq = value
 
     def set_position(mut self, value: Optional[Position]) raises:
+        """Set a one-based alignment position or pass None for missing
+        coordinates.
+        """
         self._scalars.pos = _checked_position(value)
 
     def set_mate_position(mut self, value: Optional[Position]) raises:
+        """Set the mate’s one-based position or pass None to clear it."""
         self._scalars.mate_pos = _checked_position(value)
 
     def set_sequence(mut self, bases: StringSpan) raises:
+        """Validate and copy sequence characters into owned storage."""
         from .fields import _valid_sequence
 
         if not _valid_sequence(bases.as_bytes()):
@@ -299,6 +328,7 @@ struct DecodedAlignment(Movable, _ParsedScalars):
         self._fields.bases.extend(bases.as_bytes())
 
     def set_quality(mut self, scores: List[Byte]) raises:
+        """Copy numeric Phred scores. A score above 93 raises an error."""
         for score in scores:
             if score > 93:
                 raise Error("Invalid Phred score")
@@ -306,6 +336,9 @@ struct DecodedAlignment(Movable, _ParsedScalars):
         self._fields.scores.extend(Span(scores))
 
     def set_cigar(mut self, text: StringSpan) raises:
+        """Parse CIGAR text and replace the operation list and its length
+        statistics.
+        """
         from blazeseq.sam.scan import _check_cigar
 
         var data = text.as_bytes()
@@ -315,18 +348,21 @@ struct DecodedAlignment(Movable, _ParsedScalars):
             self._fields.ops.append(op)
 
     def set_tag(mut self, key: StringSpan, value: Int) raises:
+        """Add or replace an integer tag with a two-character key."""
         from .tags import _tag_key
 
         _ = _tag_key(key)
         self.set_tag_field(String(t"{key}:i:{value}"))
 
     def set_tag(mut self, key: StringSpan, value: StringSpan) raises:
+        """Add or replace a string tag with a two-character key."""
         from .tags import _tag_key
 
         _ = _tag_key(key)
         self.set_tag_field(String(t"{key}:Z:{value}"))
 
     def set_tag(mut self, key: StringSpan, value: Float32) raises:
+        """Add or replace a floating-point tag with a two-character key."""
         from .tags import _tag_key
 
         _ = _tag_key(key)
@@ -354,6 +390,9 @@ struct DecodedAlignment(Movable, _ParsedScalars):
             self._edit_tag(tag.name(), field)
 
     def remove_tag(mut self, key: StringSpan) raises:
+        """Remove a tag by its two-character name. An invalid key raises an
+        error.
+        """
         from .tags import _tag_key
 
         _ = _tag_key(key)
@@ -437,10 +476,15 @@ struct DecodedAlignmentView[o: ImmOrigin](ImplicitlyCopyable, _ParsedScalars):
 
     # Compile-time members
     comptime Name[b: ImmOrigin] = type_of(Span[Self, b]()[0].qname())
+    """Text representation for borrowed alignment names."""
     comptime Tags[b: ImmOrigin] = type_of(Span[Self, b]()[0].tags())
+    """Collection of auxiliary fields borrowed from the decoded row."""
     comptime Sequence[b: ImmOrigin] = type_of(Span[Self, b]()[0].sequence())
+    """Borrowed representation of decoded sequence bases."""
     comptime Quality[b: ImmOrigin] = type_of(Span[Self, b]()[0].quality())
+    """Numeric quality representation for this row."""
     comptime Cigar[b: ImmOrigin] = type_of(Span[Self, b]()[0].cigar())
+    """Representation of decoded alignment operations."""
 
     # Fields
     var _pool: Pointer[_DecodedPool, Self.o]
@@ -448,9 +492,13 @@ struct DecodedAlignmentView[o: ImmOrigin](ImplicitlyCopyable, _ParsedScalars):
 
     # Trait implementations
     def write_to(self, mut writer: Some[Writer]):
+        """Format one alignment for display. Use SamWriter or BamWriter for
+        file output.
+        """
         self._display_row(writer)
 
     def write_repr_to(self, mut writer: Some[Writer]):
+        """Use the same alignment display format as write_to()."""
         self.write_to(writer)
 
     def to_record(self) -> DecodedAlignment:
@@ -469,6 +517,7 @@ struct DecodedAlignmentView[o: ImmOrigin](ImplicitlyCopyable, _ParsedScalars):
     ](ref[b] self) -> StringSpan[
         origin=type_of(Span(self._pool[].fields.names)).origin
     ]:
+        """Borrow the query name from the decoded row."""
         ref pool = self._pool[]
         var start = Int(pool.index[self._index - 1].names)
         var end = Int(pool.index[self._index].name)
@@ -479,6 +528,7 @@ struct DecodedAlignmentView[o: ImmOrigin](ImplicitlyCopyable, _ParsedScalars):
     ](ref[b] self) -> StringSpan[
         origin=type_of(Span(self._pool[].fields.names)).origin
     ]:
+        """Borrow the name of the aligned reference."""
         ref m = self._pool[].index[self._index]
         return ByteRange(Int(m.name), Int(m.ref_end)).text(
             Span(self._pool[].fields.names)
@@ -489,6 +539,7 @@ struct DecodedAlignmentView[o: ImmOrigin](ImplicitlyCopyable, _ParsedScalars):
     ](ref[b] self) -> StringSpan[
         origin=type_of(Span(self._pool[].fields.names)).origin
     ]:
+        """Borrow the mate’s reference name."""
         ref m = self._pool[].index[self._index]
         return ByteRange(Int(m.mate_start), Int(m.names)).text(
             Span(self._pool[].fields.names)
@@ -499,6 +550,7 @@ struct DecodedAlignmentView[o: ImmOrigin](ImplicitlyCopyable, _ParsedScalars):
     ](ref[b] self) -> AlignmentSequence[
         type_of(Span(self._pool[].fields.bases)).origin, SAM
     ]:
+        """Borrow decoded query bases without copying."""
         ref pool = self._pool[]
         var start = Int(pool.index[self._index - 1].bases)
         var end = Int(pool.index[self._index].bases)
@@ -509,6 +561,7 @@ struct DecodedAlignmentView[o: ImmOrigin](ImplicitlyCopyable, _ParsedScalars):
     ](ref[b] self) -> AlignmentQuality[
         type_of(Span(self._pool[].fields.scores)).origin, False
     ]:
+        """Borrow decoded Phred scores in query order."""
         ref pool = self._pool[]
         var start = Int(pool.index[self._index - 1].scores)
         var end = Int(pool.index[self._index].scores)
@@ -519,6 +572,7 @@ struct DecodedAlignmentView[o: ImmOrigin](ImplicitlyCopyable, _ParsedScalars):
     ](ref[b] self) -> DecodedCigar[
         type_of(Span(self._pool[].fields.ops)).origin
     ]:
+        """Borrow decoded operations in alignment order."""
         ref pool = self._pool[]
         ref m = pool.index[self._index]
         var start = Int(pool.index[self._index - 1].ops)
@@ -530,6 +584,7 @@ struct DecodedAlignmentView[o: ImmOrigin](ImplicitlyCopyable, _ParsedScalars):
     def tags[
         b: ImmOrigin
     ](ref[b] self) -> DecodedTags[origin_of(self._pool[].fields.tags)]:
+        """Borrow the auxiliary fields on this row."""
         ref pool = self._pool[]
         var start = Int(pool.index[self._index - 1].tags)
         var end = Int(pool.index[self._index].tags)
@@ -558,6 +613,7 @@ struct DecodedAlignmentBatch(Movable, Sized):
     var _groups: List[_DecodedPool]
 
     def __init__(out self):
+        """Create an empty batch ready to receive alignment records."""
         self._groups = List[_DecodedPool]()
 
     def __getitem__(self, i: Int) raises -> type_of(self._row(0, 0)):
@@ -575,9 +631,11 @@ struct DecodedAlignmentBatch(Movable, Sized):
         return self._row(lo, i - (self._groups[lo - 1].end if lo else 0))
 
     def __iter__(ref[_] self) -> _DecodedRows[origin_of(self)]:
+        """Iterate over borrowed rows in input order."""
         return _DecodedRows(Pointer(to=self), 0, 0)
 
     def __len__(self) -> Int:
+        """Count alignment records in the batch."""
         return self._groups[len(self._groups) - 1].end if len(
             self._groups
         ) else 0
@@ -691,6 +749,7 @@ struct _DecodedRows[o: ImmOrigin](Movable):
     def __next__(
         mut self,
     ) raises StopIteration -> type_of(self.batch[]._row(0, 0)):
+        """Return the next borrowed row or raise StopIteration at the end."""
         if self.group == len(self.batch[]._groups) or not len(
             self.batch[]._groups[self.group]
         ):

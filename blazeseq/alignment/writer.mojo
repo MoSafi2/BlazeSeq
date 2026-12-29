@@ -235,6 +235,9 @@ struct AlignmentWriter[S: WriterBackend](Movable):
         level: Int,
         var sidecar: Optional[_Sidecar],
     ) raises:
+        """Initialize output with the supplied header, encoding, compression
+        settings and optional index. Prefer SamWriter or BamWriter.
+        """
         self._scope = BufferedWriter(
             _Stream(sink^, bgzf, workers, level, sidecar^)
         )
@@ -242,6 +245,7 @@ struct AlignmentWriter[S: WriterBackend](Movable):
         self._bam = binary
 
     def __enter__(mut self) raises -> AlignmentWriterHandle[Self.S]:
+        """Borrow a handle for writing records within this scope."""
         var out_stream = self._scope.__enter__()
         ref h = self._header[]
         var data = List[Byte]()
@@ -264,6 +268,9 @@ struct AlignmentWriter[S: WriterBackend](Movable):
         )
 
     def __exit__(mut self) raises:
+        """Finish pending output when the scope ends and propagate write
+        failures.
+        """
         var out_stream = WriterHandle(self._scope._state.copy())
         try:
             _ = _drain_download(out_stream, self._header[])
@@ -273,6 +280,9 @@ struct AlignmentWriter[S: WriterBackend](Movable):
         self._scope.__exit__()
 
     def __exit__[E: Movable](mut self, err: E) -> Bool:
+        """Attempt to finish pending output while preserving the original
+        exception.
+        """
         try:
             self.__exit__()
         except:
@@ -298,6 +308,7 @@ struct AlignmentWriterHandle[S: WriterBackend](Movable):
             self._spare = _drain_download(self._out, self._header[])
 
     def flush(mut self) raises:
+        """Drain pending output and propagate errors before continuing."""
         self._drain()
         self._out.flush()
 
@@ -390,9 +401,15 @@ struct AlignmentWriterHandle[S: WriterBackend](Movable):
         _write_framed(self._out, self._header[], batch)
 
     def write_raw(mut self, row: SamRecord) raises:
+        """Validate and write an owned SAM record, preserving its original
+        fields with one trailing line feed. Requires SAM output.
+        """
         self.write_raw(row.view())
 
     def write_raw(mut self, row: BamRecord) raises:
+        """Validate and write an owned BAM payload with a new length prefix.
+        Requires BAM output.
+        """
         self.write_raw(row.view())
 
     def write_raw[o: ImmOrigin](mut self, row: SamView[o]) raises:
@@ -472,12 +489,19 @@ struct _DeviceOutput[S: WriterBackend, w: MutOrigin](Movable):
     var ctx: DeviceContext.Unknown
 
     def __enter__(mut self) -> _DeviceSink[Self.S, Self.w, origin_of(self)]:
+        """Borrow a handle for writing records within this scope."""
         return _DeviceSink(Pointer(to=self))
 
     def __exit__(mut self) raises:
+        """Finish pending output when the scope ends and propagate write
+        failures.
+        """
         self.writer[]._drain()
 
     def __exit__[E: Movable](mut self, err: E) -> Bool:
+        """Attempt to finish pending output while preserving the original
+        exception.
+        """
         try:
             self.writer[]._drain()
         except:
@@ -490,9 +514,13 @@ struct _DeviceSink[S: WriterBackend, w: MutOrigin, o: MutOrigin](Movable):
     var scope: Pointer[_DeviceOutput[Self.S, Self.w], Self.o]
 
     def write_raw(mut self, batch: DeviceBamBatch) raises:
+        """Write encoded rows directly. The input format and reference
+        dictionary must match the output.
+        """
         self.scope[].writer[].write_raw(batch, self.scope[].ctx)
 
     def flush(mut self) raises:
+        """Drain pending output and propagate errors before continuing."""
         self.scope[].writer[].flush()
 
 
@@ -527,7 +555,21 @@ def BamWriter(
     index: Bool = False,
     index_format: IndexFormat = .auto,
 ) raises -> AlignmentWriter[FileWriter]:
-    """Open BGZF BAM with optional coordinate-sorted BAI or CSI output."""
+    """Write a BGZF-compressed BAM file using the supplied reference dictionary.
+
+    Use write() to convert SAM or decoded records. Use write_raw() for
+    compatible encoded BAM. For coordinate-sorted data, index=True requests
+    a sidecar. Leave the with block to finish compression and report errors.
+
+    ```mojo
+    from blazeseq import SamReader, BamWriter
+
+    var reader = SamReader("reads.sam")
+    with BamWriter("reads.bam", reader.header()) as writer:
+        while case .some(row) = reader.next_view():
+            writer.write(row)
+    ```
+    """
     return _path(path, header, True, True, workers, level, index, index_format)
 
 
@@ -540,7 +582,21 @@ def SamWriter(
     index: Bool = False,
     index_format: IndexFormat = .auto,
 ) raises -> AlignmentWriter[FileWriter]:
-    """Open SAM with BGZF compression for .gz and .bgz filenames."""
+    """Write SAM text, selecting BGZF for .gz and .bgz filenames.
+
+    Use write() for format conversion. To preserve SAM fields from an
+    encoded SAM input, use write_raw(). Normal scope exit reports deferred
+    write failures.
+
+    ```mojo
+    from blazeseq import BamReader, SamWriter
+
+    var reader = BamReader("reads.bam")
+    with SamWriter("reads.sam", reader.header()) as writer:
+        while case .some(row) = reader.next_view():
+            writer.write(row)
+    ```
+    """
     return _path(
         path,
         header,
@@ -562,6 +618,9 @@ def BamWriter(
     index: Bool = False,
     index_format: IndexFormat = .auto,
 ) raises -> AlignmentWriter[FileWriter]:
+    """Open BGZF-compressed BAM at a filesystem path. For coordinate-sorted
+    input, enable index to produce a BAI or CSI sidecar.
+    """
     return BamWriter(
         String(path),
         header,
@@ -579,6 +638,9 @@ def BamWriter(
     workers: Int = 1,
     level: Int = 6,
 ) raises -> AlignmentWriter[_BorrowedFile[origin_of(dst)]]:
+    """Write BGZF-compressed BAM to a borrowed file handle. The caller
+    retains the file.
+    """
     return AlignmentWriter(
         _BorrowedFile(Pointer(to=dst)), header, True, True, workers, level, None
     )
@@ -591,6 +653,9 @@ def BamWriter(
     workers: Int = 1,
     level: Int = 6,
 ) raises -> AlignmentWriter[_Memory[origin_of(dst)]]:
+    """Write BGZF-compressed BAM into the supplied byte list. Finish the
+    writer before reading the result.
+    """
     return AlignmentWriter(
         _Memory(Pointer(to=dst)), header, True, True, workers, level, None
     )
@@ -605,6 +670,9 @@ def SamWriter(
     index: Bool = False,
     index_format: IndexFormat = .auto,
 ) raises -> AlignmentWriter[FileWriter]:
+    """Open SAM at a filesystem path. Suffixes .gz and .bgz select BGZF
+    compression. Indexing requires compressed, coordinate-sorted output.
+    """
     return SamWriter(
         String(path),
         header,
@@ -623,6 +691,9 @@ def SamWriter(
     level: Int = 6,
     bgzf: Bool = False,
 ) raises -> AlignmentWriter[_BorrowedFile[origin_of(dst)]]:
+    """Write SAM to a borrowed file handle. Enable bgzf to compress the
+    output.
+    """
     return AlignmentWriter(
         _BorrowedFile(Pointer(to=dst)),
         header,
@@ -642,6 +713,9 @@ def SamWriter(
     level: Int = 6,
     bgzf: Bool = False,
 ) raises -> AlignmentWriter[_Memory[origin_of(dst)]]:
+    """Write SAM into a borrowed byte list, optionally compressed with BGZF.
+    Finish the writer before reading the result.
+    """
     return AlignmentWriter(
         _Memory(Pointer(to=dst)), header, False, bgzf, workers, level, None
     )

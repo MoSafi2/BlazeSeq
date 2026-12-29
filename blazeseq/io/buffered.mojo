@@ -52,7 +52,6 @@ def memmove[
 
 
 @fieldwise_init
-@doc_hidden
 struct LineIteratorError(
     Copyable,
     Deinitable,
@@ -69,17 +68,26 @@ struct LineIteratorError(
     """
 
     var value: Int8
+    """Numeric line scanner status."""
     comptime EOF = Self(0)
+    """No further input is available."""
     comptime INCOMPLETE_LINE = Self(1)
+    """The buffered line has no terminator yet."""
     comptime BUFFER_TOO_SMALL = Self(2)
+    """A full buffer cannot hold the current line."""
     comptime OTHER = Self(3)
+    """An unclassified line read failure."""
     comptime EMPTY_BUFFER = Self(4)
+    """No buffered bytes are available to scan."""
     comptime SUCCESS = Self(5)
+    """The line was read successfully."""
 
     def __eq__(self, other: Self) -> Bool:
+        """Compare numeric scanner statuses."""
         return self.value == other.value
 
     def write_to(self, mut writer: Some[Writer]):
+        """Write the name of this scanner status."""
         var msg: String
         if self.value == 0:
             msg = "LineIteratorError: EOF"
@@ -103,6 +111,7 @@ struct EOFError(TrivialRegisterPassable, Writable):
     """
 
     def write_to(self, mut writer: Some[Writer]):
+        """Write the end-of-input diagnostic."""
         writer.write(EOF)
 
 
@@ -119,6 +128,7 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
     o"""
 
     var source: Self.R
+    """Underlying reader used to refill the buffer."""
     var _storage: ManagedAllocation[Byte]
     var _len: Int  # Buffer capacity
     var _head: Int
@@ -244,18 +254,22 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
         self._is_eof = False
 
     def view(self) -> type_of(self._prefix()):
+        """Borrow all currently buffered unread bytes without refilling."""
         return self._prefix()[self._head :]
 
     def take(mut self, count: Int) -> type_of(self.view()):
+        """Consume bytes from the front and borrow the consumed range."""
         var start = self._head
         _ = self.consume(count)
         return self._prefix()[start : self._head]
 
     def write_to[w: Writer](self, mut writer: w):
+        """Write the unread buffer as UTF-8 without consuming it."""
         writer.write_string(StringSpan(unsafe_from_utf8=self.view()))
 
     @inline(.always)
     def peek(self, amt: Int) -> type_of(self.view()):
+        """Borrow up to amt unread bytes without advancing or refilling."""
         return self.view()[: max(0, min(amt, len(self)))]
 
     @inline(.always)
@@ -345,12 +359,15 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
         return True
 
     def __len__(self) -> Int:
+        """Count unread buffered bytes, excluding data still in the source."""
         return self._end - self._head
 
     def __getitem__(self, index: Int) -> Byte:
+        """Read a byte relative to the unread head without consuming it."""
         return self.view()[index]
 
     def __getitem__(self, sl: ContiguousSlice) -> type_of(self.view()):
+        """Borrow a contiguous range relative to the unread head."""
         return self.view()[sl]
 
 
@@ -370,6 +387,7 @@ struct LineIterator[R: Reader](Movable):
     """
 
     var buffer: BufferedReader[Self.R]
+    """Input storage backing borrowed line views."""
     var _limit_failed: Bool
     var _growth_enabled: Bool
     var _max_capacity: Int
@@ -443,6 +461,9 @@ struct LineIterator[R: Reader](Movable):
 
     @inline(.always)
     def next_line(mut self) raises -> type_of(self.buffer.view()):
+        """Borrow the next line without its terminator. Raise EOFError at end
+        of input.
+        """
         if case .some(line) = self.read_line():
             return line
         raise EOFError()
@@ -456,6 +477,9 @@ struct LineIterator[R: Reader](Movable):
         return self.buffer.take(at + 1)[:end]
 
     def read_line(mut self) raises -> Optional[type_of(self.buffer.view())]:
+        """Borrow the next line without its terminator. Return None at EOF,
+        preserving empty lines as empty spans.
+        """
         return self._read_line[False]()
 
     def _read_line[
@@ -608,6 +632,9 @@ struct LineIterator[R: Reader](Movable):
 
     @inline(.always)
     def __iter__(mut self) -> _LineIteratorIter[Self.R, origin_of(self)]:
+        """Iterate over borrowed lines. Use read_line() to handle read errors
+        directly.
+        """
         return _LineIteratorIter(Pointer(to=self))
 
 
@@ -618,6 +645,7 @@ struct _LineIteratorIter[R: Reader, o: MutOrigin](Movable):
     def __next__(
         mut self,
     ) raises StopIteration -> type_of(self.src[].buffer.view()):
+        """Return the next borrowed line or raise StopIteration at the end."""
         try:
             if case .some(line) = self.src[].read_line():
                 return line

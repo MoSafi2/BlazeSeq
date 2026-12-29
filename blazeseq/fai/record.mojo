@@ -13,9 +13,12 @@ struct FaiView[O: ImmOrigin](Copyable, Movable):
     """Borrowed index entry. Numeric access checks the signed 64-bit range."""
 
     var row: DelimitedView[Self.O, 6]
+    """Borrowed tab-separated fields and their source location."""
     var strict: Bool
+    """Whether to enforce the format’s stricter validation rules."""
 
     def name(self) raises ParseError -> StringSpan[origin=Self.O]:
+        """Reference sequence identifier."""
         var raw = self.row.get_span(0)
         if not len(raw):
             raise field_error(self.row.ctx, "Missing FAI name")
@@ -32,18 +35,25 @@ struct FaiView[O: ImmOrigin](Copyable, Movable):
         )
 
     def length(self) raises ParseError -> Int64:
+        """Sequence length in bases."""
         return self._number(1)
 
     def offset(self) raises ParseError -> Int64:
+        """Byte offset of the first sequence base in the indexed data."""
         return self._number(2)
 
     def line_bases(self) raises ParseError -> Int64:
+        """Bases per full sequence line, excluding line endings."""
         return self._number(3)
 
     def line_width(self) raises ParseError -> Int64:
+        """Bytes per full sequence line, including line endings."""
         return self._number(4)
 
     def qual_offset(self) raises ParseError -> Optional[Int64]:
+        """Byte offset of the first quality character for FASTQ, absent for
+        FASTA.
+        """
         if len(self.row) == 6:
             return self._number(5)
         return None
@@ -64,9 +74,13 @@ struct FaiView[O: ImmOrigin](Copyable, Movable):
         return n, self.offset(), bases, width, self.qual_offset()
 
     def validate(self) raises ParseError:
+        """Check the row and raise ParseError with source context for invalid
+        data.
+        """
         _ = self._values()
 
     def replace(self, mut record: FaiRecord) raises ParseError:
+        """Parse this row into the supplied record, reusing its storage."""
         var (n, offset, bases, width, qual) = self._values()
         record.Name.clear()
         record.Name.extend(self.row.get_span(0))
@@ -77,6 +91,9 @@ struct FaiView[O: ImmOrigin](Copyable, Movable):
         record.QualOffset = qual
 
     def to_record(self) raises ParseError -> FaiRecord:
+        """Parse and copy the fields so they remain available after the
+        reader advances.
+        """
         var (n, offset, bases, width, qual) = self._values()
         return FaiRecord(
             BString(self.row.get_span(0)), n, offset, bases, width, qual
@@ -98,37 +115,56 @@ struct FaiRecord(Copyable, Movable, Sized, Writable):
     """
 
     var Name: BString
+    """Reference sequence identifier."""
     var Length: Int64
+    """Sequence length in bases."""
     var Offset: Int64
+    """Byte offset of the first sequence base in the indexed data."""
     var LineBases: Int64
+    """Bases per full sequence line, excluding line endings."""
     var LineWidth: Int64
+    """Bytes per full sequence line, including line endings."""
     var QualOffset: Optional[Int64]
+    """Byte offset of the first quality character for FASTQ, absent for
+    FASTA.
+    """
 
     def __init__(out self):
+        """Create an empty destination for read_into() or a view’s replace()
+        method.
+        """
         self = Self(BString(), 0, 0, 0, 0, None)
 
     @inline(.always)
     def name(ref[_] self) -> String:
+        """Reference sequence identifier."""
         return self.Name.to_string()
 
     @inline(.always)
     def length(self) -> Int64:
+        """Sequence length in bases."""
         return self.Length
 
     @inline(.always)
     def offset(self) -> Int64:
+        """Byte offset of the first sequence base in the indexed data."""
         return self.Offset
 
     @inline(.always)
     def line_bases(self) -> Int64:
+        """Bases per full sequence line, excluding line endings."""
         return self.LineBases
 
     @inline(.always)
     def line_width(self) -> Int64:
+        """Bytes per full sequence line, including line endings."""
         return self.LineWidth
 
     @inline(.always)
     def qual_offset(self) -> Optional[Int64]:
+        """Byte offset of the first quality character for FASTQ, absent for
+        FASTA.
+        """
         return self.QualOffset
 
     @inline(.always)

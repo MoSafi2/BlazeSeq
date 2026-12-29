@@ -12,11 +12,17 @@ from blazeseq.errors import _report_diagnostic
 struct QualitySchema(
     Copyable, ImplicitlyCopyable, Movable, TrivialRegisterPassable, Writable
 ):
+    """ASCII quality range, score offset and scoring convention for FASTQ."""
     var SCHEMA: StringSpan[ImmStaticOrigin]
+    """Human-readable name of the encoding."""
     var LOWER: UInt8
+    """Lowest accepted quality byte, inclusive."""
     var UPPER: UInt8
+    """Highest accepted quality byte, inclusive."""
     var OFFSET: UInt8
+    """ASCII value corresponding to a score of zero."""
     var is_solexa: Bool
+    """Whether scores use Solexa log odds and need conversion to Phred."""
 
     def __init__(
         out self,
@@ -25,9 +31,13 @@ struct QualitySchema(
         upper: Byte,
         offset: Byte,
     ):
+        """Define a Phred encoding by its name, inclusive byte range and
+        ASCII offset.
+        """
         self = Self(name, lower, upper, offset, False)
 
     def write_to[w: Writer](self, mut writer: w) -> None:
+        """Describe the schema name, byte range and offset."""
         writer.write("Quality schema: ")
         writer.write(self.SCHEMA)
         writer.write("\nLower: ")
@@ -39,11 +49,17 @@ struct QualitySchema(
 
 
 comptime generic_schema = QualitySchema("Generic", 33, 126, 33)
+"""Default FASTQ range, ASCII 33 through 126 with offset 33."""
 comptime sanger_schema = QualitySchema("Sanger", 33, 126, 33)
+"""Sanger Phred+33 quality encoding."""
 comptime solexa_schema = QualitySchema("Solexa", 59, 126, 64, True)
+"""Solexa log odds from ASCII 59 through 126, offset 64."""
 comptime illumina_1_3_schema = QualitySchema("Illumina v1.3", 64, 126, 64)
+"""Illumina 1.3 Phred+64, starting at ASCII 64."""
 comptime illumina_1_5_schema = QualitySchema("Illumina v1.5", 66, 126, 64)
+"""Illumina 1.5 Phred+64, starting at ASCII 66."""
 comptime illumina_1_8_schema = QualitySchema("Illumina v1.8", 33, 126, 33)
+"""Illumina 1.8 Phred+33 quality encoding."""
 
 
 @inline(.always)

@@ -26,12 +26,15 @@ struct GtfAttributes(Copyable, Movable, Sized, Writable):
     """
 
     var gene_id: BString
+    """Gene identifier from the attributes column."""
     var transcript_id: BString
+    """Transcript identifier from the attributes column."""
     var _has_gene: Bool
     var _has_transcript: Bool
     var _extras: List[Tuple[BString, BString]]
 
     def __init__(out self, var gene_id: BString, var transcript_id: BString):
+        """Take ownership of the gene and transcript identifiers."""
         self.gene_id = gene_id^
         self.transcript_id = transcript_id^
         self._has_gene = len(self.gene_id) > 0
@@ -39,6 +42,9 @@ struct GtfAttributes(Copyable, Movable, Sized, Writable):
         self._extras = List[Tuple[BString, BString]]()
 
     def __init__(out self, *, copy: Self):
+        """Copy the identifiers and additional attributes into independent
+        storage.
+        """
         self.gene_id = copy.gene_id.copy()
         self.transcript_id = copy.transcript_id.copy()
         self._has_gene = copy._has_gene
@@ -162,19 +168,27 @@ struct GtfAttributeView[O: ImmOrigin](Copyable, Movable):
     """Attribute lookup only scans as far as the first matching value."""
 
     var raw: Span[Byte, Self.O]
+    """Borrowed bytes of the attributes column."""
     var ctx: ParseContext
+    """Location used to report malformed attributes."""
 
     def items(self) -> AttributeItems[Self.O, True]:
+        """Scan key and value pairs in source order."""
         return {self.raw, self.ctx, 0}
 
     def get_all(self, var key: String) -> AttributeValues[Self.O, True]:
+        """Scan matching values lazily. Use next_value() to distinguish
+        malformed input from exhaustion.
+        """
         return {self.items(), key^, self.raw[:0], 1}
 
     def get(self, var key: String) raises ParseError -> Optional[BString]:
+        """Decode the first matching value, or return None for an absent key."""
         var values = self.get_all(key^)
         return values.next_value()
 
     def to_owned(self) raises ParseError -> AttributeIndex:
+        """Parse the column into an independent index for repeated lookups."""
         return AttributeIndex(self.items())
 
     def _materialize(self) raises ParseError -> GtfAttributes:
@@ -200,4 +214,5 @@ struct GtfAttributeView[O: ImmOrigin](Copyable, Movable):
 
 
 def parse_gtf_attributes(span: Span[Byte, _]) raises -> GtfAttributes:
+    """Parse a GTF attributes column into owned values."""
     return GtfAttributeView(span, ParseContext(0, 0, 0))._materialize()

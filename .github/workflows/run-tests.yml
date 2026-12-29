@@ -22,6 +22,9 @@ jobs:
       with:
         cache: true
 
+    - name: Check public Mojo docstrings and compile inline examples
+      run: pixi run check-api-docs
+
     - name: Build docs
       run: pixi run -e docs docs
 

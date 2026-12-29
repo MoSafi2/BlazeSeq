@@ -16,11 +16,10 @@ before advancing the reader.
 ```mojo
 from blazeseq import FastqReader, open_writer
 
-def main() raises:
-    var reader = FastqReader("input.fastq")
-    with open_writer("output.fastq.gz") as writer:
-        while case .some(row) = reader.next_view():
-            writer.write(row)
+var reader = FastqReader("input.fastq")
+with open_writer("output.fastq.gz") as writer:
+    while case .some(row) = reader.next_view():
+        writer.write(row)
 ```
 """
 

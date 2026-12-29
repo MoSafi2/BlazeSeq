@@ -14,11 +14,17 @@ enum FundamentalBase(Equatable, TrivialRegisterPassable):
     """Original MM base, preserved even when U and T match the same sequence."""
 
     case A
+    """Select adenine as the fundamental base of a modification group."""
     case C
+    """Select cytosine as the fundamental base of a modification group."""
     case G
+    """Select guanine as the fundamental base of a modification group."""
     case T
+    """Select thymine as the fundamental base of a modification group."""
     case U
+    """Select uracil as the fundamental base of a modification group."""
     case N
+    """Match any base in a modification group."""
 
     def _target(self, reverse: Bool) -> Byte:
         # Match in the stored orientation. BAM has no distinct U encoding.
@@ -41,7 +47,9 @@ enum ModificationStrand(Equatable, TrivialRegisterPassable):
     """Strand relative to the original sequenced strand."""
 
     case plus
+    """Modification on the strand represented by the sequence."""
     case minus
+    """Modification on the opposite strand."""
 
 
 enum ModificationStatus(Equatable, TrivialRegisterPassable):
@@ -59,19 +67,33 @@ enum ModificationErrorKind(Equatable, TrivialRegisterPassable):
     """Machine-readable reason why an MM value could not be decoded."""
 
     case tag_access
+    """An auxiliary modification tag could not be read."""
     case invalid_tag_type
+    """A modification tag uses an incompatible value type."""
     case invalid_base
+    """Unrecognized fundamental base in a modification group."""
     case invalid_strand
+    """Expected a plus or minus strand indicator."""
     case invalid_codes
+    """Malformed modification code or code list."""
     case invalid_status
+    """Invalid marker for the status of skipped bases."""
     case invalid_delta
+    """Malformed count of skipped fundamental bases."""
     case numeric_overflow
+    """A numeric component exceeds its representable range."""
     case invalid_terminator
+    """Missing or malformed end of a modification group."""
     case invalid_sequence
+    """Sequence cannot be interpreted for modification decoding."""
     case missing_sequence
+    """Modification positions require a sequence but none was supplied."""
     case position_out_of_range
+    """A modification delta extends beyond the available sequence."""
     case invalid_mn
+    """Malformed MN sequence-length tag."""
     case sequence_length_mismatch
+    """The MN length disagrees with the sequence length."""
 
     def _message(self) -> StaticString:
         match self:
@@ -109,7 +131,9 @@ union ModificationCodes(Copyable):
     """A group contains either letter codes or a single numeric identifier."""
 
     case letters(ModificationLetters)
+    """One or more letter codes in the order given by the MM group."""
     case chebi(UInt32)
+    """A single numeric ChEBI identifier for this modification."""
 
     def __init__(out self, letters: StringSpan) raises:
         """Construct the letter alternative from nonempty ASCII letters."""

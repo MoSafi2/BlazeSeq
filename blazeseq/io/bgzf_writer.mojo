@@ -7,6 +7,7 @@ from .writers import WriterBackend, _complete
 
 # Leave space for the BGZF wrapper and worst-case stored DEFLATE blocks.
 comptime BLOCK = 65280
+"""Maximum uncompressed payload per BGZF block in bytes."""
 
 
 struct _Block(_Task):
@@ -80,16 +81,26 @@ struct BgzfEncoder[S: WriterBackend](WriterBackend):
     """Overlap compression with serialization using a bounded ring of blocks."""
 
     var sink: Self.S
+    """Destination for completed blocks in input order."""
     var blocks: List[_Block]
+    """Reusable block buffers awaiting compression or output."""
     var pool: _Pool
+    """Workers used to compress queued blocks."""
     var head: Int
+    """Slot containing the oldest pending block."""
     var used: Int
+    """Uncompressed bytes currently queued."""
     var written: Int
+    """Number of compressed bytes emitted so far."""
     var starts: List[Int]
+    """Compressed block offsets recorded for indexing."""
 
     def __init__(
         out self, var sink: Self.S, *, workers: Int = 1, level: Int = 6
     ) raises:
+        """Take an output sink and configure BGZF compression level and
+        worker count.
+        """
         if workers < 1 or workers > 64 or level < 0 or level > 12:
             raise Error("Expected 1..64 workers and compression level 0..12")
         self.sink = sink^
@@ -104,6 +115,9 @@ struct BgzfEncoder[S: WriterBackend](WriterBackend):
         self.starts = List[Int]()
 
     def __deinit__(deinit self):
+        """Release compressor resources. Call close() explicitly to report
+        output failures.
+        """
         # Borrow the whole owner through the join. Mojo can destroy unused
         # fields at their last use, even on entry to a destructor.
         self._stop()
@@ -113,6 +127,9 @@ struct BgzfEncoder[S: WriterBackend](WriterBackend):
         self.blocks.clear()
 
     def write_once(mut self, data: Span[Byte, _]) raises -> Int:
+        """Accept up to the remaining space in a block and return the byte
+        count. Retry with any unconsumed suffix.
+        """
         var slots = len(self.blocks)
         var i = (self.head + self.used // BLOCK) % slots
         var n = min(len(data), BLOCK - self.used % BLOCK)
@@ -149,6 +166,9 @@ struct BgzfEncoder[S: WriterBackend](WriterBackend):
         self.head = (i + 1) % len(self.blocks)
 
     def drain(mut self) raises:
+        """Finish pending blocks and emit them in order without writing the
+        EOF marker.
+        """
         if not self.used:
             return
         if self.used % BLOCK:
@@ -161,10 +181,12 @@ struct BgzfEncoder[S: WriterBackend](WriterBackend):
         self.starts.append(self.written)
 
     def flush(mut self) raises:
+        """Drain pending blocks and flush the underlying sink."""
         self.drain()
         self.sink.flush()
 
     def close(mut self) raises:
+        """Finish pending blocks, stop workers and write the BGZF EOF marker."""
         self.drain()
         self.pool.close()
         var eof: Array[Byte, 28] = [

@@ -15,4 +15,6 @@ struct Definition(Copyable, Movable):
     """
 
     var Id: BString
+    """First token of the header."""
     var Description: Optional[BString]
+    """Remaining description after the identifier, when present."""

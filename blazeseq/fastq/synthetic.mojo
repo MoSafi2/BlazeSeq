@@ -209,7 +209,7 @@ def generate_synthetic_fastq_buffer(
 ) raises -> List[Byte]:
     """Generate a contiguous in-memory FASTQ buffer with configurable read length and quality distribution.
 
-    Read lengths are chosen deterministically in [min_length, max_length] (inclusive).
+    Read lengths are chosen deterministically from min_length through max_length.
     Per-base Phred scores follow a positional decay model (high quality at 5' end, degrading
     toward 3' end), mimicking real Illumina quality profiles. Base composition follows a
     configurable GC content model with pseudorandom distribution.
@@ -221,11 +221,11 @@ def generate_synthetic_fastq_buffer(
         min_phred: Minimum Phred score per base (inclusive) — used as the floor for 3' end quality.
         max_phred: Maximum Phred score per base (inclusive) — used as the ceiling for 5' end quality.
         quality_schema: Schema name (e.g. "sanger", "solexa", "illumina_1.8", "generic").
-        gc_bias: Target GC fraction in [0.0, 1.0]. Default 0.5 (50% GC).
+        gc_bias: Target GC fraction from 0.0 through 1.0. Default 0.5 (50% GC).
                  Values above 0.5 increase G/C frequency; below 0.5 increase A/T frequency.
 
     Returns:
-        List[Byte] containing valid 4-line FASTQ data; pass to MemoryReader for parsing.
+        Four-line FASTQ records as bytes ready for MemoryReader.
 
     Raises:
         Error: If num_reads < 0, min_length > max_length, or min_phred > max_phred.

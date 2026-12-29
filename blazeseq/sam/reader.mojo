@@ -31,6 +31,7 @@ from .scan import add_header_line, scan
 comptime SamQuery[
     R: Reader, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan
 ] where _indexed[R] = _Query[SamReader[R], o, P]
+"""Cursor for indexed SAM regions that borrows a seekable reader."""
 
 
 struct SamReader[R: Reader = GzipReader[FileReader]](
@@ -40,15 +41,31 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
     _IndexSource where _positioned[R],
     _QuerySource where _indexed[R],
 ):
-    """Read SAM with checked mandatory fields and deferred auxiliary values.
+    """Read SAM text as borrowed rows, owned records or batches.
 
-    Decoded reads always validate the complete record.
+    Mandatory fields are checked on read. Auxiliary values are checked on
+    access. Decoded reads validate the entire alignment.
+
+    Use next_view() to inspect a row, next_record() to keep its original
+    encoding or next_decoded() to edit it. Use open_bgzf() for indexed
+    access to BGZF-compressed SAM. Batch traversal consumes the reader.
+
+    ```mojo
+    from blazeseq import SamReader
+
+    var reader = SamReader("reads.sam")
+    while case .some(row) = reader.next_view():
+        print(row.qname(), row.flags())
+    ```
     """
 
     # Compile-time members
     comptime encoding = SAM
+    """SAM text encoding used by generic alignment consumers."""
     comptime Record = SamRecord
+    """Owned record type returned by next_record()."""
     comptime Position = VirtualOffset
+    """Offset type for positioned input."""
     comptime _Source = downcast[Self.R, _BgzfSource]
     comptime _Row[o: MutOrigin] = SamView[
         type_of(Span[Self, o]()[0]._lines.buffer.view()).origin
@@ -73,7 +90,18 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         max_header_bytes: Int = MAX_CAPACITY,
         require_dictionary: Bool = False,
     ) raises:
-        """Read plain SAM from a byte source. Require named references to resolve with require_dictionary=True.
+        """Take ownership of a byte source for SAM input.
+
+        Args:
+            reader: Input stream positioned at the first byte.
+            capacity: Initial input buffer size in bytes.
+            max_capacity: Buffer growth limit in bytes.
+            max_header_bytes: Upper bound on the SAM header size.
+            require_dictionary: Require named references to resolve against
+                the sequence dictionary.
+
+        Raises:
+            Error: Invalid settings or failure to initialize the input stream.
         """
         if capacity <= 0 or max_capacity < capacity or max_header_bytes < 0:
             raise Error("Invalid SAM capacity")
@@ -120,7 +148,19 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         max_header_bytes: Int = MAX_CAPACITY,
         require_dictionary: Bool = False,
     ) raises:
-        """Open plain or gzip SAM by path. Named references must match a supplied dictionary.
+        """Open a plain or gzip-compressed SAM file.
+
+        Args:
+            path: Input filename. Compression is detected from the contents.
+            threads: Decompression budget. One selects serial input.
+            capacity: Initial input buffer size in bytes.
+            max_capacity: Buffer growth limit in bytes.
+            max_header_bytes: Upper bound on the SAM header size.
+            require_dictionary: Require named references to resolve against
+                the sequence dictionary.
+
+        Raises:
+            Error: Invalid settings or failure to initialize the input stream.
         """
         self = type_of(self)(
             GzipReader[FileReader](path, threads=threads),
@@ -226,7 +266,20 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
     def batches(
         var self, *, max_records: Int = 4096
     ) raises -> _RowBatches[Self, False]:
-        """Consume the remaining rows in order as native batches."""
+        """Consume the remaining SAM rows in order as native text batches.
+
+        Each row borrows its batch. Use decoded_batches() for decoded fields.
+        The final batch may be shorter than max_records.
+
+        ```mojo
+        from blazeseq import SamReader
+
+        var reader = SamReader("reads.sam")
+        var stream = reader^.batches(max_records=512)
+        while case .some(batch) = stream.next_batch():
+            print(len(batch), batch.encoded_size())
+        ```
+        """
         var h = self.header().copy()
         return _RowBatches[Self, False](self^, h^, max_records)
 
@@ -238,12 +291,15 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         return _RowBatches[Self, True](self^, h^, max_records)
 
     def backend(self) -> BgzfBackend where conforms_to(Self.R, _BgzfSource):
+        """Report which BGZF decompression backend is active."""
         return self._lines.buffer.source.backend()
 
     def workers(self) -> Int where conforms_to(Self.R, _BgzfSource):
+        """Return the worker count used by the BGZF source."""
         return self._lines.buffer.source.workers()
 
     def missing_eof_marker(self) -> Bool where conforms_to(Self.R, _BgzfSource):
+        """Report whether the BGZF source reached EOF without a terminator."""
         return (
             not self._failed and self._lines.buffer.source.missing_eof_marker()
         )
