@@ -24,9 +24,15 @@ def _native_fd(handle: FileHandle) -> Int32:
 
 def seekable(handle: FileHandle) raises -> Bool:
     """Test whether the file handle supports repositioning."""
-    # Match FileHandle.seek on Mojo 1.3 LP64. Mixed declarations of lseek
-    # in the same module cause a conflicting LLVM signature.
-    if external_call["lseek", Int](_native_fd(handle), Int(0), Int(1)) >= 0:
+    # Mojo 1.3's FileHandle.seek lowers the descriptor to i64 on Darwin
+    # and i32 on Linux. Both calls must emit the same LLVM declaration.
+    var fd = _native_fd(handle)
+    var offset: Int
+    comptime if CompilationTarget.is_macos():
+        offset = external_call["lseek", Int](Int(fd), Int(0), Int(1))
+    else:
+        offset = external_call["lseek", Int](fd, Int(0), Int(1))
+    if offset >= 0:
         return True
     var code: Int32
     comptime if CompilationTarget.is_linux():
