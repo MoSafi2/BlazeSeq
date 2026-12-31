@@ -45,6 +45,8 @@ struct _Slot(Movable):
                 first + 16,
                 " pinned bytes, slot has ",
                 limit,
+                ". Call increase_pinned_limit() with at least twice "
+                "the required slot size and retry on this cursor.",
             )
         var count = min(rows, 1 + (limit - first - 16) // 44)
         var bytes = limit - (count + 1) * 8
@@ -230,7 +232,15 @@ struct _GpuWindows(Movable):
 struct BamDeviceBatches[
     R: Reader, target: CompilationTarget = DeviceContext.Unknown.target
 ](Movable):
-    """Single-pass device uploads. Use the same context for downstream work."""
+    """Upload successive BAM batches on one device context.
+
+    The total pinned budget is shared between two staging slots. If a
+    row needs 700 KiB per slot, a 1 MiB total is too small. When memory
+    permits, call `stream.increase_pinned_limit(2 * 1024 * 1024)` and
+    retry `stream.next_batch()` on the same cursor. The row stays pending.
+    This retry applies to capacity errors only.
+    With GPU framing enabled, allow extra space for framing metadata.
+    """
 
     var _src: _Batches[Self.R, False]
     var _ctx: DeviceContext[Self.target]
@@ -255,7 +265,10 @@ struct BamDeviceBatches[
         Use BamReader.device_batches() to create this stream.
         """
         if limit < 2 or rows < 1:
-            raise Error("Invalid BAM staging limits")
+            raise Error(
+                "Invalid BAM staging limits. "
+                "Use a positive batch size and at least two pinned bytes."
+            )
         self._gpu = None
         if gpu_framing:
             self._gpu = _GpuWindows()
@@ -285,16 +298,21 @@ struct BamDeviceBatches[
         return self._src.header()
 
     def missing_eof_marker(self) -> Bool where conforms_to(Self.R, _BgzfSource):
-        """Report whether the BGZF stream ended without its expected EOF
-        block.
+        """Report clean exhaustion without a terminal empty BGZF member. Check
+        after reading to EOF. False earlier cannot confirm a terminator. Decode
+        errors propagate separately.
         """
         return self._src.missing_eof_marker()
 
     def increase_pinned_limit(mut self, pinned_bytes: Int) raises:
-        """Retry an oversized pending row on this adapter after increasing the budget.
+        """Set a strictly larger total pinned byte limit. Pass the new total, not
+        the increment. Retry the pending row on this same cursor.
         """
         if pinned_bytes <= self._limit:
-            raise Error("Expected a larger pinned byte limit")
+            raise Error(
+                "Expected a larger pinned byte limit. "
+                "Pass the new total in bytes, not the increment."
+            )
         self._limit = pinned_bytes
 
     def _fill(mut self) raises -> Bool:
@@ -372,7 +390,10 @@ struct BamDeviceBatches[
         # The three result words share the pinned budget with both windows.
         var cap = min(MAX_CAPACITY + 4, (self._limit - 24) // 2)
         if cap < 36:
-            raise Error("Insufficient pinned bytes for GPU framing")
+            raise Error(
+                "Insufficient pinned bytes for GPU framing. "
+                "Set a total budget of at least 96 bytes for two windows."
+            )
         gpu.prepare(ctx, cap, self._index)
         # Bound over-read for small row limits. Grow only when the first
         # record cannot fit in this initial target.
@@ -449,11 +470,16 @@ struct BamDeviceBatches[
             if gpu.eof:
                 raise Error("Truncated BAM input")
             if n == cap:
-                raise Error("BAM record requires more pinned bytes")
+                raise Error(
+                    "BAM record requires more pinned bytes. "
+                    "Call increase_pinned_limit() and retry on this cursor."
+                )
             goal = min(cap, n * 2)
 
     def next_batch(mut self) raises -> Optional[DeviceBamBatch]:
-        """Return independent device storage, or None at clean EOF."""
+        """Return an independently owned device batch or None at clean EOF. Use
+        `read_into()` to reuse buffers when prior results are no longer needed.
+        """
         if self._gpu:
             var batch = DeviceBamBatch(
                 self._ctx.enqueue_create_buffer[.uint8](1),
@@ -526,8 +552,9 @@ struct BamDeviceBatches[
         return self^
 
     def __next__(mut self) raises StopIteration -> DeviceBamBatch:
-        """Return the next uploaded batch or stop iteration. Use next_batch()
-        to propagate failures.
+        """Yield an uploaded batch. Iteration stops at EOF or after reporting an
+        error. Use `next_batch()` for explicit error handling and capacity
+        retries.
         """
         try:
             if case .some(var batch) = self.next_batch():

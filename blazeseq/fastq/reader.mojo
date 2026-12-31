@@ -25,7 +25,10 @@ def _validate_limits(
     capacity: Int, max_capacity: Int, batch_size: Int = DEFAULT_BATCH_SIZE
 ) raises:
     if capacity <= 0 or max_capacity < capacity or batch_size <= 0:
-        raise Error("Invalid FASTQ capacity, maximum or batch size")
+        raise Error(
+            "Invalid FASTQ capacity, maximum or batch size. "
+            "Require 0 < capacity <= max_capacity and batch_size > 0."
+        )
 
 
 struct FastqReader[
@@ -72,6 +75,9 @@ struct FastqReader[
     ) raises:
         """Take ownership of an input reader and start at its current position.
 
+        Select the schema from the input’s provenance. Enable `check_quality`
+        to reject out-of-range bytes during reading.
+
         Args:
             reader: Byte source already prepared for FASTQ parsing.
             schema: Quality encoding. Unknown names warn and use generic Phred+33.
@@ -102,6 +108,9 @@ struct FastqReader[
         batch_size: Int = DEFAULT_BATCH_SIZE,
     ) raises:
         """Open a plain or gzip FASTQ file. Records are parsed on demand.
+
+        Select the schema from the input’s provenance. Enable `check_quality`
+        to reject out-of-range bytes during reading.
 
         Args:
             path: Input file to open.
@@ -552,15 +561,14 @@ struct _Batches[R: Reader, a: Bool, q: Bool, o: MutOrigin](
         return self.cursor.src[].next_batch(self.limit)
 
     def read_into(mut self, mut dst: FastqBatch) raises ParseError -> Bool:
-        """Refill dst up to this cursor’s row limit. Return True even for a
-        short batch, or False at EOF. Finish using any borrowed rows
-        before refilling.
+        """Reuse dst up to the cursor’s row limit. Finish borrowed access first.
+        True includes a short final batch. False at EOF leaves old rows in dst.
         """
         return self.cursor.src[].read_into(dst, self.limit)
 
     def __next__(mut self) raises StopIteration -> FastqBatch:
-        """Return the next batch of records or raise StopIteration at the
-        end.
+        """Yield a batch or stop at EOF. Iteration reports errors and stops. Call
+        `next_batch()` to handle errors yourself.
         """
         try:
             var batch = self.next_batch()

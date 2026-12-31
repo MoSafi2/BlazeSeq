@@ -30,8 +30,8 @@ struct GzipEncoder[S: WriterBackend](WriterBackend):
     def __init__(
         out self, var destination: Self.S, *, level: Optional[Int] = None
     ) raises:
-        """Take the output sink and select a gzip compression level or leave
-        it at the default.
+        """Take ownership of the output sink. Omit the compression level to use
+        the gzip default. Finish the stream before consuming the output.
         """
         _validate_level(level)
         self._dst = destination^

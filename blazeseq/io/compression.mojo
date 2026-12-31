@@ -8,7 +8,12 @@ from blazeseq.io.buffered import BufferedReader
 
 
 struct GzipReader[R: Reader](Reader):
-    """Streaming inflate with pass-through for uncompressed inputs."""
+    """Detect gzip by its leading bytes and stream plain input unchanged.
+
+    Use `enable()` on eligible file input to request parallel gzip decoding. If
+    the optional backend is absent, decoding continues serially. Use BgzfReader
+    for BGZF virtual offsets and seeking.
+    """
 
     comptime requires_init = Self.R.requires_init
     """Whether the destination must contain initialized bytes before a read."""
@@ -26,8 +31,8 @@ struct GzipReader[R: Reader](Reader):
     """Whether decoding is between gzip members."""
 
     def __init__(out self, var source: Self.R, chunk: Int = 65536) raises:
-        """Wrap a source with automatic gzip detection. The input chunk size
-        is measured in bytes.
+        """Take the source and buffer its prefix for gzip detection. The chunk
+        size counts input bytes, not decompressed output bytes.
         """
         if chunk < 2:
             raise Error("Compressed buffer requires two bytes")
@@ -63,8 +68,8 @@ struct GzipReader[R: Reader](Reader):
         )
 
     def enable(mut self, workers: Int) raises where Self.R == FileReader:
-        """Try to enable parallel decompression when more than one worker is
-        requested.
+        """Request parallel decoding for a file with more than one worker. A
+        missing parallel backend leaves serial decoding active.
         """
         if workers > 1:
             self.multi = open_parallel(

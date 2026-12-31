@@ -34,16 +34,22 @@ def _complete(
 
 
 struct FileWriter(WriterBackend):
-    """Owned file backend. Opening a path truncates its contents."""
+    """Own a file opened for output. Opening an existing path truncates it
+    immediately, even before the first write.
+    """
 
     var _file: Optional[FileHandle]
 
     def __init__(out self, path: String) raises:
-        """Open the named file for output using a string path."""
+        """Open a string path for output, truncating any existing contents. Use a
+        borrowed file overload of `open_writer()` to control opening yourself.
+        """
         self._file = open(path, "w")
 
     def __init__(out self, path: Path) raises:
-        """Open the supplied filesystem path for output."""
+        """Open a filesystem path for output. Existing contents are truncated on
+        open.
+        """
         self = Self(String(path))
 
     def write_once(mut self, data: Span[Byte, _]) raises -> Int:
@@ -159,6 +165,9 @@ struct WriterHandle[S: WriterBackend](Movable):
     A write may only fill the buffer. Check for success after scope exit,
     when the backend has accepted the final bytes. After the first output
     failure, writes and flushes raise that error without retrying.
+
+    A successful flush drains current buffered data. Scope exit still needs to
+    finish the backend and can fail.
     """
 
     var _state: ArcPointer[_State[Self.S]]
@@ -190,7 +199,10 @@ struct WriterHandle[S: WriterBackend](Movable):
         self._state[].flush()
 
     def bytes_written(self) -> Int:
-        """Source bytes acknowledged by the backend, excluding pending bytes."""
+        """Count uncompressed source bytes acknowledged by the backend. Pending
+        buffered bytes are excluded. This count can differ from the compressed
+        file size.
+        """
         return self._state[].acknowledged
 
     def capacity(self) -> Int:
@@ -209,6 +221,20 @@ struct BufferedWriter[S: WriterBackend](Movable):
     pending bytes and closes the backend. A body exception also triggers
     completion if the writer is healthy. It remains the primary error.
     An output failure stops all further attempts to send bytes.
+
+    A write can succeed before reaching the backend. Flush when an
+    intermediate result must reach it. Scope exit completes the stream.
+
+    ```mojo
+    from blazeseq import open_writer
+
+    var output = List[UInt8]()
+    with open_writer(output) as writer:
+        writer.write("AC")
+        writer.flush()
+        writer.write("GT")
+    print(len(output))  # 4
+    ```
     """
 
     # A moved-out handle must observe closure without dereferencing a dead scope.
@@ -217,7 +243,9 @@ struct BufferedWriter[S: WriterBackend](Movable):
     def __init__(
         out self, var backend: Self.S, *, capacity: Int = DEFAULT_CAPACITY
     ) raises:
-        """Take a backend and reserve capacity bytes for buffered writes."""
+        """Transfer the backend to this single-use scope. Capacity counts buffered
+        bytes. A successful write can remain pending until flush or scope exit.
+        """
         if capacity <= 0:
             raise Error("Writer capacity must be positive")
         self._state = ArcPointer(_State(backend^, capacity))

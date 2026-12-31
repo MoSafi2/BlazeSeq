@@ -45,6 +45,9 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
 ):
     """Read native BAM records from BGZF input.
 
+    For example, a row with an invalid CIGAR opcode can have valid field
+    boundaries. Call `row.validate()` before accepting the entire row.
+
     Use `next_view()` to inspect one row before advancing. Encoded rows
     check field bounds and defer content checks to accessors. Use
     `decoded_batches()` for fully decoded rows or `device_batches()` for
@@ -288,7 +291,10 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         )
 
     def missing_eof_marker(self) -> Bool where conforms_to(Self.R, _BgzfSource):
-        """Report clean exhaustion without a terminal empty BGZF member."""
+        """Report clean exhaustion without a terminal empty BGZF member. Check
+        after reading to EOF. False earlier cannot confirm a terminator. Decode
+        errors propagate separately.
+        """
         return not self._failed and self._buffer.source.missing_eof_marker()
 
     def batches(
@@ -314,10 +320,8 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
     def decoded_batches(
         var self, *, max_records: Int = 4096
     ) raises -> _Batches[Self.R, True]:
-        """Consume the reader and decode ordered batches with at most
-        `max_records` rows. Rows borrow their batch. Keep the batch alive or
-        copy individual rows into owned alignments. Use `batches()` instead
-        to retain the original encoded records.
+        """Consume the remaining input as validated, decoded batches in file
+        order. Retain the batch to keep its borrowed rows available.
         """
         return _Batches[Self.R, True](self^, max_records)
 

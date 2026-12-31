@@ -89,9 +89,9 @@ trait _AlignmentReader(Deinitable, Movable):
     def read_into(
         mut self, mut record: DecodedAlignment
     ) raises ParseError -> Bool:
-        """Decode into reusable alignment storage after validation. Return
-        True on success. EOF returns False and errors raise ParseError.
-        Both leave the previous record intact.
+        """Validate and decode into reusable storage. True replaces the previous
+        row. False at EOF and a raised ParseError both preserve it, so process
+        the destination only on success.
         """
         # Validate before query filtering and reuse the checked fields when decoding.
         var checked = Optional[_Layout]()
@@ -117,7 +117,10 @@ trait _AlignmentReader(Deinitable, Movable):
     def next_record(
         mut self,
     ) raises ParseError -> Optional[Self.Record]:
-        """Read an independent encoded owner, returning None at clean EOF."""
+        """Return an independent encoded row or None at clean EOF. Field access
+        can still fail. Choose `next_decoded()` for a fully checked, editable
+        record.
+        """
         if case .some(row) = self.next_view():
             comptime assert Self.Record == type_of(row).Record
             var result = Optional(row.to_record())

@@ -24,7 +24,9 @@ comptime GtfStrand = Strand
 
 @fieldwise_init
 struct GtfView[O: ImmOrigin](Copyable, Movable):
-    """Borrowed nine-column feature with checked field access."""
+    """Borrow the nine fields until the reader advances. Use `validate()` for full
+    checks or `to_record()` to retain the parsed feature.
+    """
 
     var row: DelimitedView[Self.O, 9]
     """Borrowed tab-separated fields and their source location."""
@@ -66,7 +68,9 @@ struct GtfView[O: ImmOrigin](Copyable, Movable):
         return _coordinate(self.row.get_span(4), self.row.ctx)
 
     def score(self) raises ParseError -> Optional[Float64]:
-        """Return the numeric score when present."""
+        """Parse a numeric score. A dot returns None and a malformed numeric token
+        raises ParseError.
+        """
         return feature_score(self.row.get_span(5), self.row.ctx)
 
     def strand(self) raises ParseError -> Optional[GtfStrand]:
@@ -74,7 +78,9 @@ struct GtfView[O: ImmOrigin](Copyable, Movable):
         return _strand[False](self.row.get_span(6), self.row.ctx)
 
     def phase(self) raises ParseError -> Optional[Byte]:
-        """Coding offset in bases, when supplied."""
+        """Return a frame of 0, 1 or 2. A dot gives None unless strict frame
+        checks require a value for this coding feature.
+        """
         var data = self.row.get_span(7)
         if len(data) == 1:
             if data[0] == 46:
@@ -92,7 +98,9 @@ struct GtfView[O: ImmOrigin](Copyable, Movable):
         raise field_error(self.row.ctx, "Invalid phase")
 
     def interval(self) raises ParseError -> Interval:
-        """Return zero-based bounds with an exclusive end."""
+        """Convert one-based inclusive coordinates to half-open bounds. A feature
+        spanning bases 1 through 3 becomes [0, 3).
+        """
         return _closed_interval(self.start(), self.end(), self.row.ctx)
 
     def to_region(self) raises ParseError -> Region:
@@ -158,7 +166,9 @@ struct GtfView[O: ImmOrigin](Copyable, Movable):
             raise field_error(self.row.ctx, "transcript_id missing")
 
     def replace(self, mut record: GtfRecord) raises ParseError:
-        """Parse this row into the supplied record, reusing its storage."""
+        """Parse the borrowed row into an existing owner. Reuse its storage when
+        the previous record is no longer needed.
+        """
         var bounds = self.interval()
         var score = self.score()
         var strand = self.strand()
@@ -177,8 +187,8 @@ struct GtfView[O: ImmOrigin](Copyable, Movable):
         record.Attributes = attrs^
 
     def to_record(self) raises ParseError -> GtfRecord:
-        """Parse and copy the fields so they remain available after the
-        reader advances.
+        """Parse and copy the row before advancing. Malformed fields can still
+        raise during conversion. Use `replace()` to reuse an existing owner.
         """
         var bounds = self.interval()
         return GtfRecord(
@@ -194,7 +204,9 @@ struct GtfView[O: ImmOrigin](Copyable, Movable):
 
 @fieldwise_init
 struct GtfRecord(Copyable, Movable, Writable):
-    """Single GTF2.2 feature (owned). Coordinates 1-based inclusive."""
+    """Own a GTF feature and its attributes independently of the reader. Stored
+    start and end positions are one-based and inclusive.
+    """
 
     var region: Region
     """Reference name and zero-based, half-open bounds."""

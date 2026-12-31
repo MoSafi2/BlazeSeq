@@ -43,6 +43,9 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
 ):
     """Read SAM text as borrowed rows, owned records or batches.
 
+    A malformed optional tag can pass `next_record()` and then raise during
+    `tag()` or `validate()`.
+
     Mandatory fields are checked on read. Auxiliary values are checked on
     access. Decoded reads validate the entire alignment.
 
@@ -182,7 +185,21 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         max_header_bytes: Int = MAX_CAPACITY,
         require_dictionary: Bool = False,
     ) raises -> SamReader[BgzfReader[FileReader]]:
-        """Open BGZF SAM with virtual offsets and explicit decoder settings."""
+        """Open BGZF-compressed SAM with virtual offsets for indexed queries.
+
+        Use a matching sidecar built for this exact compressed file.
+        For plain SAM or ordinary gzip, use SamReader for sequential reading.
+
+        ```mojo
+        from blazeseq import SamReader, Index, Region
+
+        var reader = SamReader.open_bgzf("reads.sam.gz")
+        var index = Index.discover("reads.sam.gz")
+        var hits = reader.query(index, Region("chr1", 0, 100))
+        while case .some(row) = hits.next_view():
+            print(row.qname())
+        ```
+        """
         return SamReader(
             BgzfReader(
                 FileReader(Path(path)), backend=backend, workers=workers
@@ -286,7 +303,9 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
     def decoded_batches(
         var self, *, max_records: Int = 4096
     ) raises -> _RowBatches[Self, True]:
-        """Consume the remaining rows in order as decoded batches."""
+        """Consume the remaining input as validated, decoded batches in file
+        order. Retain the batch to keep its borrowed rows available.
+        """
         var h = self.header().copy()
         return _RowBatches[Self, True](self^, h^, max_records)
 
@@ -299,7 +318,10 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         return self._lines.buffer.source.workers()
 
     def missing_eof_marker(self) -> Bool where conforms_to(Self.R, _BgzfSource):
-        """Report whether the BGZF source reached EOF without a terminator."""
+        """Report clean exhaustion without a terminal empty BGZF member. Check
+        after reading to EOF. False earlier cannot confirm a terminator. Decode
+        errors propagate separately.
+        """
         return (
             not self._failed and self._lines.buffer.source.missing_eof_marker()
         )

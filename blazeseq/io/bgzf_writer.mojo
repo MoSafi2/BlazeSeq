@@ -98,8 +98,8 @@ struct BgzfEncoder[S: WriterBackend](WriterBackend):
     def __init__(
         out self, var sink: Self.S, *, workers: Int = 1, level: Int = 6
     ) raises:
-        """Take an output sink and configure BGZF compression level and
-        worker count.
+        """Take ownership of the sink. Choose 1 through 64 workers and a
+        compression level from 0 through 12.
         """
         if workers < 1 or workers > 64 or level < 0 or level > 12:
             raise Error("Expected 1..64 workers and compression level 0..12")
@@ -166,8 +166,8 @@ struct BgzfEncoder[S: WriterBackend](WriterBackend):
         self.head = (i + 1) % len(self.blocks)
 
     def drain(mut self) raises:
-        """Finish pending blocks and emit them in order without writing the
-        EOF marker.
+        """Emit pending blocks in order and leave the stream open. Call `close()`
+        to write the terminal EOF marker.
         """
         if not self.used:
             return

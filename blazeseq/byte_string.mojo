@@ -8,7 +8,10 @@ from blazeseq.utils import memchr
 
 
 struct BString(Copyable, Equatable, Movable, Sized, Writable):
-    """ByteString is a mutable sequence of bytes. it does not ensure any encoding of the bytes.
+    """Own mutable bytes with no encoding guarantee. Capacity reserves storage.
+    Only the live length is available to read. Initialize newly exposed bytes
+    after growth and establish valid UTF-8 before interpreting arbitrary input
+    as text.
     """
 
     # TODO: add address_space
@@ -110,8 +113,9 @@ struct BString(Copyable, Equatable, Movable, Sized, Writable):
     # TODO: rename offset
     @inline(.always)
     def addr[I: Indexer](mut self, i: I) -> Pointer[UInt8, MutUntrackedOrigin]:
-        """Return an untracked mutable pointer at byte i. Keep the allocation
-        alive and avoid reallocation while using it.
+        """Borrow an untracked mutable pointer at byte i. Use a valid zero-based
+        index and keep the allocation alive and stable until the last pointer
+        access.
         """
         return self.ptr.unsafe_offset(i)
 
@@ -147,8 +151,8 @@ struct BString(Copyable, Equatable, Movable, Sized, Writable):
 
     @inline(.always)
     def resize(mut self, size: UInt32):
-        """Set the byte length. Initialize any newly exposed bytes before
-        reading them.
+        """Change the live byte length. Growth can invalidate pointers. Initialize
+        newly exposed bytes before reading them.
         """
         var old_size = self.size
         self.size = size

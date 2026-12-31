@@ -18,7 +18,9 @@ from blazeseq.io import ByteRange
 
 @fieldwise_init
 struct SamView[o: ImmOrigin](_ParsedScalars, _ReaderRow):
-    """Borrow a parsed SAM line. Retain it with to_record() before advancing."""
+    """Borrow a parsed SAM line until the next read. Auxiliary fields still need
+    validation. Call `to_record()` to retain the encoded row.
+    """
 
     comptime Record = SamRecord
     """Owned record type for retaining this row."""
@@ -125,7 +127,9 @@ struct SamView[o: ImmOrigin](_ParsedScalars, _ReaderRow):
         record._replace[SAM](self._data, self._data, layout)
 
     def to_record(self) -> SamRecord:
-        """Copy the row into independent storage."""
+        """Copy the SAM line and parsed fields into independent storage. Deferred
+        auxiliary checks still apply.
+        """
         return SamRecord(self)
 
     # Public methods
@@ -148,7 +152,10 @@ struct SamView[o: ImmOrigin](_ParsedScalars, _ReaderRow):
 
 
 struct SamRecord(_EncodedRecord, _ParsedScalars):
-    """Own the SAM line, parsed numbers and ranges into the line."""
+    """Keep an encoded SAM line, parsed numbers and field ranges after the reader
+    advances. Auxiliary fields can still fail on access. Use `validate()` to
+    check them or read with `next_decoded()` for editable fields.
+    """
 
     comptime _DataOrigin[borrow: ImmOrigin] = origin_of(
         Span[Self, borrow]()[0]._data[0]

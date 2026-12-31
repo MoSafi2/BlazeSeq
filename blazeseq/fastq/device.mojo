@@ -69,7 +69,9 @@ struct _Buffers[e: Int](Movable):
 
 
 struct Seq[e: Int = Encoding.raw](_Projection):
-    """Sequences and logical base endpoints."""
+    """Upload sequences alone. Row endpoints count logical bases even when storage
+    is packed. Choose Both when qualities are also needed.
+    """
 
     comptime View = SeqView[Self.e]
     """Kernel argument type borrowing the selected columns."""
@@ -151,7 +153,9 @@ struct Seq[e: Int = Encoding.raw](_Projection):
 
 
 struct Qual(_Projection):
-    """Raw qualities and logical base endpoints."""
+    """Upload encoded quality bytes and row endpoints without IDs or bases. Use
+    the encoding metadata to interpret scores.
+    """
 
     comptime View = QualView
     """Kernel argument type borrowing the selected columns."""
@@ -246,7 +250,9 @@ struct Qual(_Projection):
 
 
 struct Both[e: Int = Encoding.raw](_Projection):
-    """Sequences and qualities with shared logical endpoints."""
+    """Upload sequences and encoded qualities without IDs. Shared endpoints count
+    logical bases even when the sequence is packed.
+    """
 
     comptime View = BothView[Self.e]
     """Kernel argument type borrowing the selected columns."""
@@ -326,7 +332,9 @@ struct Both[e: Int = Encoding.raw](_Projection):
     def copy_columns_to_host[
         P: _Projection = Both[Self.e]
     ](self, ctx: DeviceContext) raises -> P.Host:
-        """Download a matching projection without decoding packed bases."""
+        """Download Seq, Qual or Both. Match the sequence encoding for projections
+        containing bases. Packed bases stay packed.
+        """
         return _download[P](
             ctx,
             self._buffers(),

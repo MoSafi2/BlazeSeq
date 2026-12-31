@@ -56,7 +56,9 @@ trait _ColumnView(DevicePassable, Sized, TrivialRegisterPassable):
 
 @fieldwise_init
 struct SeqView[e: Int](DevicePassable, Sized, TrivialRegisterPassable):
-    """Index a packed or raw sequence column by logical read number."""
+    """Index by zero-based read number. Row boundaries count logical bases for
+    both packed and raw data.
+    """
 
     comptime device_type = Self
     """Representation passed to a device kernel."""
@@ -117,7 +119,9 @@ struct SeqView[e: Int](DevicePassable, Sized, TrivialRegisterPassable):
 struct SequenceQualityView[e: Int, a: ImmOrigin, b: ImmOrigin](
     Sized, TrivialRegisterPassable
 ):
-    """Borrow one sequence and its quality bytes."""
+    """Borrow one sequence and its encoded qualities. The same logical offset
+    selects a base and its quality.
+    """
 
     var _seq: _Read[Self.e, Self.a]
     var _qual: Span[Byte, Self.b]
@@ -137,7 +141,9 @@ struct SequenceQualityView[e: Int, a: ImmOrigin, b: ImmOrigin](
 
 @fieldwise_init
 struct FastqRowView[e: Int](Sized, TrivialRegisterPassable):
-    """Borrow one complete FASTQ row in a kernel."""
+    """Borrow ID, sequence and encoded qualities inside a kernel. Keep the full
+    device batch alive until the kernel completes.
+    """
 
     var _seq: _Read[Self.e, ImmUntrackedOrigin]
     var _qual: Span[Byte, ImmUntrackedOrigin]
@@ -162,7 +168,9 @@ struct FastqRowView[e: Int](Sized, TrivialRegisterPassable):
 
 @fieldwise_init
 struct QualView(_ColumnView):
-    """Borrow raw quality bytes, preserving their encoding metadata."""
+    """Borrow encoded quality bytes. Interpret each byte using the batch’s quality
+    encoding.
+    """
 
     comptime encoding = Encoding.raw
     """Compile-time sequence representation for this layout."""
@@ -193,7 +201,9 @@ struct QualView(_ColumnView):
 
 @fieldwise_init
 struct BothView[e: Int](_ColumnView):
-    """Borrow matched sequence and quality slices on the device."""
+    """Borrow sequence and quality slices for the same read. Packed sequence
+    offsets still count bases.
+    """
 
     comptime encoding = Self.e
     """Compile-time sequence representation for this layout."""
@@ -232,7 +242,9 @@ struct BothView[e: Int](_ColumnView):
 
 @fieldwise_init
 struct FastqBatchView[e: Int](_ColumnView):
-    """Index complete FASTQ rows on the device."""
+    """Borrow complete device rows by zero-based read index. Bound the kernel’s
+    index by the live read count.
+    """
 
     comptime encoding = Self.e
     """Compile-time sequence representation for this layout."""

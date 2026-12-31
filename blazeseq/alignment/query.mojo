@@ -34,7 +34,10 @@ enum _QueryMode(Equatable, ImplicitlyCopyable):
 
 @fieldwise_init
 struct AlignmentQueryPlan(_PlanStorage):
-    """Reusable selection for one indexed file. Owns no reader or index."""
+    """Reuse a selection on the exact indexed file that produced it. Each
+    `reader.execute(plan)` reads the matches again. The plan owns neither
+    reader nor index. Compatible dictionary sizes cannot prove file identity.
+    """
 
     var _windows: List[_ResolvedRegion]
     var _chunks: List[_PlannedChunk]

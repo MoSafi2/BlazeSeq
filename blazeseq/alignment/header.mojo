@@ -162,7 +162,13 @@ struct AlignmentReference[o: ImmOrigin](ImplicitlyCopyable, Writable):
 
 
 struct AlignmentHeader(Movable, Writable):
-    """Own contiguous header bytes and index records and names by offset."""
+    """Own header records and the ordered reference dictionary.
+
+    For references chr1 and chr2 in that order, chr2 has ID 1. Removing
+    chr1 changes that ID to 0. Header edits do not rewrite encoded rows.
+    Keep the original dictionary for decoding and resolve output IDs against
+    the edited header. Reacquire borrowed names and lines after an edit.
+    """
 
     # Fields
     var _lines: List[ByteRange]
@@ -213,7 +219,18 @@ struct AlignmentHeader(Movable, Writable):
     # Public methods
     @staticmethod
     def parse(text: StringSpan) raises -> Self:
-        """Parse SAM header text, rejecting alignment rows."""
+        """Parse SAM header text, rejecting alignment rows.
+
+        Pass only the header prefix. A data line after the last header record
+        is an error. For a complete file, let SamReader locate the first row.
+
+        ```mojo
+        from blazeseq import AlignmentHeader
+
+        var header = AlignmentHeader.parse("@SQ\tSN:chr1\tLN:1000\n")
+        print(header.reference_count())
+        ```
+        """
         return Self._parse_bytes(text.as_bytes())
 
     @staticmethod
@@ -242,7 +259,9 @@ struct AlignmentHeader(Movable, Writable):
         return result^
 
     def sam_bytes(self) raises -> List[Byte]:
-        """Emit ordered header records, including binary-only references."""
+        """Emit SAM header bytes in record order, synthesizing @SQ lines for
+        binary-only references.
+        """
         var data = List[Byte]()
         if self.info():
             data.extend(self.line(0))
@@ -296,17 +315,23 @@ struct AlignmentHeader(Movable, Writable):
         self = Self._parse_bytes(Span(data))
 
     def replace_line(mut self, index: Int, line: StringSpan) raises:
-        """Replace one complete record by zero-based line index."""
+        """Replace a zero-based line without its terminator. A failed edit leaves
+        the header intact. After success, reacquire borrowed lines and names.
+        """
         if not line:
             raise Error("Empty header record")
         self._edit(index, line, False)
 
     def remove_line(mut self, index: Int) raises:
-        """Remove a record and rebuild the ordered dictionary."""
+        """Remove a zero-based line and rebuild the dictionary. Removing an @SQ
+        line shifts later reference IDs.
+        """
         self._edit(index, "", False)
 
     def add_line(mut self, line: StringSpan) raises:
-        """Append a checked record, including optional and custom fields."""
+        """Append one checked header record without a line terminator. Include its
+        record marker and tab-separated fields.
+        """
         if not line:
             raise Error("Empty header record")
         self._edit(self.line_count(), line, True)
@@ -314,7 +339,9 @@ struct AlignmentHeader(Movable, Writable):
     def set_field(
         mut self, index: Int, key: StringSpan, value: StringSpan
     ) raises:
-        """Set a field, or remove it with an empty value."""
+        """Set a field on an existing line. An empty value requests removal and
+        can invalidate a required field.
+        """
         _header_value(key)
         _header_value(value)
         if key.byte_length() != 2 or not _valid_tag_name(
@@ -335,7 +362,9 @@ struct AlignmentHeader(Movable, Writable):
     def set_reference_field(
         mut self, name: StringSpan, key: StringSpan, value: StringSpan
     ) raises:
-        """Edit an @SQ field by reference name, including SN and LN."""
+        """Select an @SQ record by its current name. Changing SN also changes the
+        name used for subsequent lookups.
+        """
         guard case .some(id) = self.reference_id(name) else:
             raise Error("Unknown reference")
         if not len(self._sequences):
@@ -346,7 +375,9 @@ struct AlignmentHeader(Movable, Writable):
             self.set_field(self._sequences[id], key, value)
 
     def remove_reference(mut self, name: StringSpan) raises:
-        """Remove an @SQ entry. The caller must update affected record IDs."""
+        """Remove an @SQ entry by name. Removing ID 0 shifts ID 1 to 0. Remap both
+        reference and mate IDs in existing records.
+        """
         guard case .some(id) = self.reference_id(name) else:
             raise Error("Unknown reference")
         if not len(self._sequences):
@@ -357,8 +388,8 @@ struct AlignmentHeader(Movable, Writable):
             self.remove_line(self._sequences[id])
 
     def set_version(mut self, major: Int, minor: Int) raises:
-        """Set the SAM format version in the header using major and minor
-        numbers.
+        """Set the SAM version using separate major and minor numbers, for example
+        1 and 6 for VN:1.6.
         """
         var version = String(t"{major}.{minor}")
         if self.info():
@@ -367,8 +398,8 @@ struct AlignmentHeader(Movable, Writable):
             self._edit(0, String(t"@HD\tVN:{version}"), True)
 
     def add_reference(mut self, name: StringSpan, length: Int) raises:
-        """Add a named reference and its length in bases. Dictionary order
-        determines numeric reference IDs.
+        """Append a reference of the given length in bases. Its zero-based ID
+        follows the existing dictionary entries.
         """
         _header_value(name)
         if self.reference_count() and not len(self._sequences):
@@ -381,8 +412,8 @@ struct AlignmentHeader(Movable, Writable):
     def add_read_group(
         mut self, id: StringSpan, *, sample: StringSpan = ""
     ) raises:
-        """Add a read group entry to the header using its identifier and
-        supplied metadata.
+        """Add a read group using the supplied identifier and metadata. Use the
+        same identifier in the records’ RG tags.
         """
         _header_value(id)
         _header_value(sample)
@@ -394,7 +425,9 @@ struct AlignmentHeader(Movable, Writable):
     def add_program(
         mut self, id: StringSpan, *, version: StringSpan = ""
     ) raises:
-        """Add a program entry describing a processing step."""
+        """Add a program entry for a processing step. Supply the program ID
+        and optionally its version.
+        """
         _header_value(id)
         _header_value(version)
         var line = String(t"@PG\tID:{id}")
@@ -403,7 +436,8 @@ struct AlignmentHeader(Movable, Writable):
         self.add_line(line)
 
     def add_comment(mut self, text: StringSpan) raises:
-        """Add a SAM comment line using the supplied text."""
+        """Add a comment from its text alone. The header supplies the @CO marker.
+        """
         self.add_line(String(t"@CO\t{text}"))
 
     def raw_text(self) -> Span[Byte, type_of(Span(self._bytes)).origin]:
@@ -420,7 +454,9 @@ struct AlignmentHeader(Movable, Writable):
     def line(
         self, i: Int
     ) raises -> Span[Byte, type_of(Span(self._bytes)).origin]:
-        """Borrow a zero-based header line without its terminator."""
+        """Borrow a zero-based line without its terminator. Copy the text before
+        editing the header if it must survive the edit.
+        """
         if i < 0 or i >= self.line_count():
             raise Error("Invalid header line index")
         return self._lines[i].get(Span(self._bytes))

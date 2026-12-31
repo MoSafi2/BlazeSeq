@@ -93,6 +93,9 @@ struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
 ):
     """Read GFF3 features and inspect their attributes on demand.
 
+    Sequence-region directives are collected as input advances. Read through
+    EOF for a complete list.
+
     Views borrow the current row. A malformed field can raise ParseError
     when accessed. Use validate() to check a row and next_record() to retain
     an owned feature. Use interval() to convert inclusive feature positions
@@ -209,13 +212,30 @@ struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         return False
 
     def sequence_regions(ref self) -> List[Region]:
-        """Copy sequence regions from directives encountered so far."""
+        """Copy sequence regions from directives encountered so far.
+
+        A snapshot taken before the first read can be empty. It stays unchanged
+        as more directives are encountered. For a temporary lookup, use
+        `sequence_regions_ref()` between reads.
+
+        ```mojo
+        from blazeseq import Gff3Reader
+
+        var reader = Gff3Reader("features.gff3")
+        var before = reader.sequence_regions()
+        while case .some(row) = reader.next_view():
+            print(row.seqid())
+        print(len(before), len(reader.sequence_regions_ref()))
+        ```
+        """
         return self._rows.policy.regions.copy()
 
     def sequence_regions_ref(
         ref self,
     ) -> ref[self._rows.policy.regions] List[Region]:
-        """Borrow the currently known sequence regions without copying."""
+        """Borrow directives seen so far. End the borrow before advancing the
+        reader and query again for newly encountered regions.
+        """
         return self._rows.policy.regions
 
     def views(mut self) -> _Gff3Views[Self.R, Self.strict, origin_of(self)]:

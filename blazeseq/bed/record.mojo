@@ -62,7 +62,10 @@ def _list(
 
 @fieldwise_init
 struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
-    """The first N fields are standard. All remaining fields are opaque."""
+    """Borrow the current BED row. Only the first N columns use BED semantics. For
+    BED5 a score of 1001 can pass row framing and then raise on `score()` or
+    `validate()`. Extra columns stay opaque.
+    """
 
     var row: DelimitedView[Self.O, 32]
     """Borrowed tab-separated fields and their source location."""
@@ -74,7 +77,9 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
         return len(self.row)
 
     def chrom(self) raises ParseError -> StringSpan[origin=Self.O]:
-        """Return the chromosome or contig name."""
+        """Borrow the chromosome or contig name. A missing chromosome raises
+        ParseError.
+        """
         var raw = self.row.get_span(0)
         if not len(raw):
             raise field_error(self.row.ctx, "Missing BED chromosome")
@@ -102,7 +107,9 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
             return None
 
     def score(self) raises ParseError -> Optional[UInt16]:
-        """Return the numeric score when present."""
+        """For BED5 and wider layouts, parse a score from 0 through 1000. Narrower
+        layouts return None even with extra columns.
+        """
         comptime if Self.N >= 5:
             var value = unsigned(self.row.get_span(4), self.row.ctx)
             if value > 1000:
@@ -119,15 +126,17 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
             return None
 
     def thick_start(self) raises ParseError -> Optional[UInt64]:
-        """Return the start of the thick display segment when present."""
+        """Return the zero-based start of the thick display segment for BED7 and
+        wider layouts, otherwise None.
+        """
         comptime if Self.N >= 7:
             return unsigned(self.row.get_span(6), self.row.ctx)
         else:
             return None
 
     def thick_end(self) raises ParseError -> Optional[UInt64]:
-        """Return the exclusive end of the thick display segment when
-        present.
+        """Return the exclusive end of the thick display segment for BED8 and
+        wider layouts, otherwise None.
         """
         comptime if Self.N >= 8:
             return unsigned(self.row.get_span(7), self.row.ctx)
@@ -135,7 +144,9 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
             return None
 
     def item_rgb(self) raises ParseError -> Optional[ItemRgb]:
-        """Return the optional display color."""
+        """Read the BED9 color as three byte components. A single 0 denotes black.
+        Narrower layouts return None.
+        """
         comptime if Self.N >= 9:
             var rgb = self.row.get_span(8)
             if len(rgb) == 1 and rgb[0] == 48:
@@ -154,8 +165,8 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
             return None
 
     def block_count(self) raises ParseError -> Optional[Int]:
-        """Return the number of blocks specified for this feature, if
-        present.
+        """Return the declared BED12 block count, or None in narrower layouts. Use
+        `blocks()` to check the lists.
         """
         comptime if Self.N == 12:
             var count = Int(
@@ -172,7 +183,9 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
     def blocks(
         self,
     ) raises ParseError -> Tuple[List[UInt64], List[UInt64]] where Self.N == 12:
-        """Read block sizes and offsets relative to chrom_start."""
+        """Return BED12 sizes and starts in bases. Add chrom_start to each
+        relative start to obtain its genomic offset.
+        """
         var n = self.block_count().value()
         var sizes = _list(self.row.get_span(10), self.row.ctx)
         var starts = _list(self.row.get_span(11), self.row.ctx)
@@ -249,8 +262,9 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
             return Interval(start.value(), _validated_end=end.value())
 
     def validate(self) raises ParseError:
-        """Check the row and raise ParseError with source context for invalid
-        data.
+        """Check the selected standard columns, including interval and applicable
+        block constraints. Invalid fields raise ParseError with source context.
+        Extra columns are opaque.
         """
         _ = self.chrom()
         var bounds = self.interval()
@@ -274,7 +288,9 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
         return start, end
 
     def replace(self, mut record: BedRecord) raises ParseError:
-        """Parse this row into the supplied record, reusing its storage."""
+        """Parse the borrowed row into an existing owner. Reuse its storage when
+        the previous record is no longer needed.
+        """
         _ = self.chrom()
         var bounds = self.interval()
         var score = self.score()
@@ -310,8 +326,8 @@ struct BedView[O: ImmOrigin, N: Int = 3](Copyable, Movable):
             record.OtherFields = None
 
     def to_record(self) raises ParseError -> BedRecord:
-        """Parse and copy the fields so they remain available after the
-        reader advances.
+        """Parse and copy the row before advancing. Malformed fields can still
+        raise during conversion. Use `replace()` to reuse an existing owner.
         """
         comptime if Self.N == 3:
             if len(self.row) == 3:

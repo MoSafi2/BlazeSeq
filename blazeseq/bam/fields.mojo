@@ -63,7 +63,9 @@ struct _BamQuality[o: ImmOrigin](ImplicitlyCopyable, QualityScores):
             writer.write(t"<invalid quality: {e}>")
 
     def __getitem__(self, i: Int) raises -> Byte:
-        """Read the numeric Phred score at a zero-based query offset."""
+        """Read one numeric Phred score at a zero-based query offset. Check the
+        field length first when qualities may be absent.
+        """
         if i < 0 or i >= len(self._data):
             raise Error("Missing quality or invalid quality index")
         var q = self._data[i]
@@ -109,7 +111,9 @@ struct _Ops[o: ImmOrigin](CigarCursor):
 
     @inline(.always)
     def next_op(mut self) raises AlignmentFieldError -> Optional[CigarOp]:
-        """Check opcodes on consumption and query length at exhaustion."""
+        """Decode one operation at a time. Advance through exhaustion to check the
+        total query length.
+        """
         if self._i == len(self._data) // 4:
             if self._i and self._expected and self._query != self._expected:
                 raise AlignmentFieldError(
@@ -146,7 +150,9 @@ struct _BamCigar[o: ImmOrigin](CigarOperations, ImplicitlyCopyable):
             writer.write(t"<invalid CIGAR: {e}>")
 
     def __getitem__(self, i: Int) raises -> CigarOp:
-        """Decode the operation at the given zero-based index."""
+        """Read a packed operation at a zero-based operation index. Use checked
+        traversal for whole-field validation.
+        """
         if i < 0 or i >= len(self):
             raise Error("Invalid CIGAR index")
         return _op(self._data, i)
@@ -177,8 +183,8 @@ struct _BamCigar[o: ImmOrigin](CigarOperations, ImplicitlyCopyable):
         return Self.Cursor(self._data, self._expected, 0, 0)
 
     def decode_into(self, mut dst: List[CigarOp]) raises:
-        """Replace the destination with decoded operations in alignment
-        order.
+        """Decode operations into reusable storage in alignment order. Use a
+        cursor to process them without materializing a list.
         """
         self.checked().decode_into(dst)
 

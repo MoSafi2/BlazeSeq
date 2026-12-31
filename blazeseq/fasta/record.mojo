@@ -14,14 +14,19 @@ struct FastaRecord(
     Sized,
     Writable,
 ):
-    """A single FASTA record (two logical parts: >id, sequence).
+    """Own a FASTA identifier and the sequence joined across input lines.
 
-    Multi-line sequences are stored as a single logical line (no embedded newlines).
-    Owned representation; safe to store in collections and reuse.
+    Equality and hashing use sequence bytes alone. Compare IDs separately
+    when distinguishing records from different references.
 
-    Attributes:
-        id: Read identifier (id line content after the '>'; stored without leading '>').
-        sequence: Sequence line (normalized to a single line, no '\\n' or '\\r').
+    ```mojo
+    from blazeseq import FastaRecord
+
+    var a = FastaRecord("chr1", "AC")
+    var b = FastaRecord("chr2", "AC")
+    print(a == b)  # True
+    print(a.id() == b.id())  # False
+    ```
     """
 
     var _id: BString
@@ -33,7 +38,9 @@ struct FastaRecord(
         id: String,
         sequence: String,
     ) raises:
-        """Build from id and sequence strings."""
+        """Copy an identifier without the leading > and the sequence text. Supply
+        the bases as one logical line.
+        """
         self._id = BString(id)
         self._sequence = BString(sequence)
 
@@ -43,7 +50,9 @@ struct FastaRecord(
         id: Span[Byte, _],
         sequence: Span[Byte, _],
     ) raises:
-        """Copy header and sequence bytes into independent storage."""
+        """Copy marker-free header bytes and sequence bytes. The source buffers
+        can be reused after construction.
+        """
         self._id = BString(id)
         self._sequence = BString(sequence)
 

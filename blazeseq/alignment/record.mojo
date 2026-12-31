@@ -41,7 +41,32 @@ def _write_field(mut writer: Some[Writer], field: Some[Writable & Sized]):
 
 
 trait Alignment(Writable):
-    """Common operations on borrowed and owned alignments."""
+    """Inspect SAM and BAM alignments through the same field accessors.
+
+    Use `next_view()` for a short-lived borrow, `next_record()` to keep
+    the encoded row, or `next_decoded()` to validate and edit its fields.
+    A successful read of an encoded row can still be followed by a field
+    decoding error.
+
+    `start()` uses zero-based offsets. `start_position()` gives the
+    one-based SAM coordinate. Use `interval()` for the mapped reference
+    span and `overlap_interval()` for index-style overlap tests. An
+    insertion-only
+    CIGAR at offset 20 has an empty span but overlaps [20, 21).
+
+    Query offsets follow the stored sequence. A deletion or reference skip
+    has a reference offset but no query base. Insertions and soft clips
+    have query offsets but no reference base.
+
+    ```mojo
+    from blazeseq import SamReader
+
+    var reader = SamReader("reads.sam")
+    while case .some(row) = reader.next_view():
+        if case .some(bounds) = row.interval():
+            print(row.qname(), bounds.start(), bounds.end())
+    ```
+    """
 
     # Compile-time members
     comptime Name[borrow: ImmOrigin]: Writable & ImplicitlyCopyable & Deinitable
@@ -65,17 +90,22 @@ trait Alignment(Writable):
     def reference_name[
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
-        """Borrow the resolved reference name."""
+        """Borrow the resolved reference name. An empty name denotes a missing
+        reference.
+        """
         ...
 
     def mate_reference_name[
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
-        """Borrow the resolved mate reference name."""
+        """Borrow the resolved mate name. SAM `=` resolves to the current
+        reference name.
+        """
         ...
 
     def tags[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Tags[borrow]:
-        """Validate any deferred auxiliary data and borrow the whole collection.
+        """Check deferred auxiliary data and borrow the collection. Malformed
+        fields can raise even when the row was read successfully.
         """
         ...
 
@@ -90,7 +120,9 @@ trait Alignment(Writable):
         ...
 
     def cigar[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Cigar[borrow]:
-        """Borrow the logical CIGAR for typed iteration and formatting."""
+        """Borrow logical operations in alignment order. Use `checked()` to
+        validate the entire field before repeated access.
+        """
         ...
 
     def flags(self) -> AlignmentFlags:
@@ -127,7 +159,9 @@ trait Alignment(Writable):
 
     # Default implementations
     def validate(self) raises:
-        """Finish deferred validation."""
+        """Complete deferred checks on the encoded row without creating an
+        editable copy.
+        """
         ...
 
     def _append_native_tags(self, mut dst: List[Byte], binary: Bool) -> Bool:
@@ -177,7 +211,20 @@ trait Alignment(Writable):
     ](ref[borrow] self, name: StringSpan) raises -> Optional[
         Self.Tags[borrow].Element
     ]:
-        """Look up a two-character auxiliary key."""
+        """Look up a two-character auxiliary key.
+
+        A missing key returns None. Malformed auxiliary fields can raise during
+        lookup. Conversion also raises if the stored type is incompatible.
+
+        ```mojo
+        from blazeseq import BamReader
+
+        var reader = BamReader("reads.bam")
+        if case .some(row) = reader.next_view():
+            if case .some(tag) = row.tag("NM"):
+                print(tag.as_int())
+        ```
+        """
         return self.tags().get(name)
 
     def base_modifications(
@@ -219,7 +266,9 @@ trait Alignment(Writable):
         return None
 
     def phred(self, index: Int) raises -> Byte:
-        """Read a numeric Phred score by zero-based index."""
+        """Return the numeric Phred score at a zero-based query offset in stored
+        sequence order.
+        """
         return self.quality()[index]
 
     def query_length(self) raises -> Int:
@@ -241,7 +290,9 @@ trait Alignment(Writable):
     def aligned_blocks[
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> _Blocks[Self.Cigar[borrow].Iter]:
-        """Visit each M, = or X run in stored order, preserving boundaries."""
+        """Visit M, = and X runs separately. For `2M1D3M` this yields two blocks
+        separated by one reference base. Unmapped rows yield none.
+        """
         var start = (
             -1 if self.flags().is_unmapped() else self.start().or_else(-1)
         )
@@ -250,12 +301,19 @@ trait Alignment(Writable):
         )
 
     def project_reference(self, position: Int) raises -> Optional[AlignedPair]:
-        """Resolve a reference base, preserving deletions and reference skips.
+        """Project a zero-based reference offset onto the stored query. For `2M1D`
+        starting at 10, offset 12 yields a pair with no query base and 13
+        yields None. Invalid positions or CIGARs can raise.
         """
         return self.aligned_blocks().project(position, from_query=False)
 
     def project_query(self, position: Int) raises -> Optional[AlignedPair]:
-        """Resolve a stored query offset, preserving insertions and soft clips.
+        """Map a zero-based offset in the stored sequence to the reference.
+
+        An insertion or soft clip returns a pair whose `reference` is None.
+        A position outside the query or an unplaced alignment returns None
+        instead of a pair. Use `project_reference()` for the inverse lookup.
+        Invalid alignment positions or CIGAR data can raise an error.
         """
         return self.aligned_blocks().project(position, from_query=True)
 
@@ -264,7 +322,31 @@ trait Alignment(Writable):
     ](ref[borrow] self, *, include_gaps: Bool = False) raises -> _Pairs[
         Self.Cigar[borrow].Iter
     ]:
-        """Visit paired bases lazily. Include I, S, D and N when requested."""
+        """Walk query and reference offsets one base at a time in CIGAR order.
+
+        By default, only M, = and X contribute pairs. Use `aligned_blocks()`
+        to visit whole runs instead. Unmapped rows and rows without a start
+        yield no pairs.
+
+        Args:
+            include_gaps: Also yield insertions, soft clips, deletions and skips.
+
+        Returns:
+            A lazy iterator borrowing the alignment.
+
+        Raises:
+            Error: The alignment position or CIGAR cannot be decoded.
+
+        ```mojo
+        from blazeseq import BamReader
+
+        var reader = BamReader("reads.bam")
+        if case .some(row) = reader.next_view():
+            for pair in row.aligned_pairs(include_gaps=True):
+                if not pair.query:
+                    print("Deletion or skip at", pair.reference.value())
+        ```
+        """
         return _Pairs(self.aligned_blocks(), include_gaps, 0)
 
     def start_position(self) raises -> Optional[Position]:
@@ -298,11 +380,9 @@ trait Alignment(Writable):
         )
 
     def overlap_interval(self) raises -> Optional[Interval]:
-        """Return the half-open interval for overlap tests, using at least one base.
-
-        Returns:
-            None without a position. Placed unmapped rows and zero-span
-            rows occupy one base. Other rows use the exact alignment end.
+        """Return half-open overlap bounds or None without a position. Placed
+        unmapped and zero-span rows occupy one base. Use `interval()` for the
+        aligned span.
         """
         guard case .some(start) = self.start() else:
             return None

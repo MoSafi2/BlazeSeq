@@ -17,7 +17,9 @@ comptime _PAIRS = _base_pairs()
 
 
 trait ScoreIterator(Deinitable, Movable):
-    """Iterate over numeric quality scores in query order."""
+    """Iterate over numeric scores in stored query order. Use a score cursor for
+    incremental validation.
+    """
     def __next__(mut self) raises StopIteration -> Byte:
         """Return the next numeric Phred score or raise StopIteration at the
         end.
@@ -26,7 +28,9 @@ trait ScoreIterator(Deinitable, Movable):
 
 
 trait ScoreCursor(Deinitable, Movable):
-    """Consume scores incrementally. Only clean exhaustion returns None."""
+    """Check individual scores as you advance. Only clean exhaustion returns None.
+    Stopping early leaves later scores unchecked.
+    """
 
     def next_score(mut self) raises AlignmentFieldError -> Optional[Byte]:
         """Read one numeric quality score. Return None at the end and
@@ -36,7 +40,13 @@ trait ScoreCursor(Deinitable, Movable):
 
 
 trait QualityScores(Deinitable, Sized, Writable):
-    """Numeric Phred scores with checked and incremental traversal."""
+    """Read numeric Phred scores in stored query order.
+
+    Missing qualities have no scores. Check the length before indexing.
+    A Phred+33 FASTQ character `I` corresponds to the numeric value 40 here.
+    Indexing checks one value. Use `checked()` for repeated access to the
+    entire validated field or `cursor()` to check scores as you consume them.
+    """
 
     comptime Iter: ScoreIterator
     """Iterator over numeric Phred scores."""
@@ -46,7 +56,9 @@ trait QualityScores(Deinitable, Sized, Writable):
     """Quality representation available after successful validation."""
 
     def __getitem__(self, i: Int) raises -> Byte:
-        """Read the numeric Phred score at a zero-based query offset."""
+        """Read one numeric Phred score at a zero-based query offset. Check the
+        field length first when qualities may be absent.
+        """
         ...
 
     def __iter__(self) raises -> Self.Iter:
@@ -54,7 +66,9 @@ trait QualityScores(Deinitable, Sized, Writable):
         ...
 
     def checked(self) raises -> Self.Checked:
-        """Check the entire field once and return a reusable borrow."""
+        """Validate every score and borrow the result for repeated access without
+        rescanning the original encoding.
+        """
         ...
 
     def cursor(self) -> Self.Cursor:
@@ -68,7 +82,9 @@ trait QualityScores(Deinitable, Sized, Writable):
         ...
 
     def values(self) raises -> Self.Iter:
-        """Validate once for use with enumerate or zip."""
+        """Validate the full field before yielding numeric scores to `enumerate`
+        or `zip`.
+        """
         return self.__iter__()
 
 
@@ -76,7 +92,9 @@ trait AlignmentBytes(Deinitable, ImplicitlyCopyable, Sized, Writable):
     """Read an ASCII base or a numeric Phred score by index."""
 
     def __getitem__(self, i: Int) raises -> Byte:
-        """Read one byte by zero-based index, raising for missing positions."""
+        """Read one byte at a zero-based offset. An index outside the stored bytes
+        raises an error.
+        """
         ...
 
     def _byte_at(self, i: Int) -> Byte:
@@ -102,7 +120,9 @@ trait AlignmentBases(AlignmentBytes):
 
 
 trait CigarIterator(Deinitable, Movable):
-    """An iterator yielding typed CIGAR operations."""
+    """Yield typed operations in CIGAR order. One iteration step covers a whole
+    run, regardless of its length.
+    """
 
     def __next__(mut self) raises StopIteration -> CigarOp:
         """Read the next operation.
@@ -117,7 +137,9 @@ trait CigarIterator(Deinitable, Movable):
 
 
 trait CigarCursor(Deinitable, Movable):
-    """Incremental operation decoding with a final query-length check."""
+    """Decode operations incrementally. Advance to exhaustion to check the total
+    query length against the sequence.
+    """
 
     def next_op(mut self) raises AlignmentFieldError -> Optional[CigarOp]:
         """Decode one CIGAR operation. Return None at the end and propagate
@@ -127,7 +149,13 @@ trait CigarCursor(Deinitable, Movable):
 
 
 trait CigarOperations(Deinitable, Sized, Writable):
-    """Logical CIGAR operations available to generic alignment consumers."""
+    """Logical CIGAR operations available to generic alignment consumers.
+
+    For `3M2I` there are two operations, five query bases and three reference
+    bases. Use `checked()` for validated statistics. A cursor can yield a
+    valid prefix before encountering an invalid operation or a final
+    query-length mismatch.
+    """
 
     comptime Iter: CigarIterator
     """Iterator over logical CIGAR operations."""
@@ -137,7 +165,9 @@ trait CigarOperations(Deinitable, Sized, Writable):
     """Representation available after CIGAR validation."""
 
     def __getitem__(self, i: Int) raises -> CigarOp:
-        """Access a logical operation. Text SAM requires a scan."""
+        """Index by operation number starting at zero. SAM text requires a scan,
+        so iterate for sequential access.
+        """
         ...
 
     def __iter__(self) raises -> Self.Iter:
@@ -145,7 +175,9 @@ trait CigarOperations(Deinitable, Sized, Writable):
         ...
 
     def checked(self) raises -> Self.Checked:
-        """Validate once and retain the operation statistics."""
+        """Validate the whole CIGAR and keep its statistics for repeated queries
+        on the same row.
+        """
         ...
 
     def cursor(self) -> Self.Cursor:
@@ -153,7 +185,9 @@ trait CigarOperations(Deinitable, Sized, Writable):
         ...
 
     def decode_into(self, mut dst: List[CigarOp]) raises:
-        """Replace dst only after validating the entire CIGAR."""
+        """Replace dst with validated operations. On failure dst still contains
+        its previous values.
+        """
         ...
 
     def query_length(self) raises -> Int:
@@ -165,7 +199,9 @@ trait CigarOperations(Deinitable, Sized, Writable):
         ...
 
     def values(self) raises -> Self.Iter:
-        """Validate once for use with enumerate or zip."""
+        """Validate the whole CIGAR before yielding operations to `enumerate` or
+        `zip`.
+        """
         return self.__iter__()
 
 
@@ -229,7 +265,9 @@ struct AlignmentSequence[o: ImmOrigin, encoding: Int](
     var _size: Int
 
     def __getitem__(self, i: Int) raises -> Byte:
-        """Read one byte by zero-based index, raising for missing positions."""
+        """Read one byte at a zero-based offset. An index outside the stored bytes
+        raises an error.
+        """
         if i < 0 or i >= self._size:
             raise Error("Invalid base index")
         return self._byte_at(i)
@@ -297,7 +335,9 @@ struct AlignmentQuality[o: ImmOrigin, phred33: Bool](
         return Self.Iter(self, 0)
 
     def __getitem__(self, i: Int) raises -> Byte:
-        """Read one byte by zero-based index, raising for missing positions."""
+        """Read a numeric Phred score at a zero-based query offset. Missing
+        qualities and invalid offsets raise.
+        """
         if i < 0 or i >= len(self):
             raise Error("Missing quality or invalid quality index")
         return self._byte_at(i)
@@ -483,7 +523,9 @@ struct AlignmentCigar[o: ImmOrigin, packed: Bool](
 
     # Operators
     def __getitem__(self, i: Int) raises -> CigarOp:
-        """Index packed words directly or walk the variable-width SAM text."""
+        """Index by zero-based operation number. Packed words support direct
+        access. Repeated indexing scans variable-width SAM text repeatedly.
+        """
         if i < 0 or i >= len(self):
             raise Error("Invalid CIGAR index")
         comptime if Self.packed:

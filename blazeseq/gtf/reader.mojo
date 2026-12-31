@@ -24,6 +24,11 @@ struct GtfReader[R: Reader = GzipReader[FileReader], strict: Bool = False](
 ):
     """Read GTF features and inspect their attributes on demand.
 
+    Enable `strict_mandatory_attrs` to require gene_id and transcript_id during
+    validation. Full `strict` mode also requires a frame for CDS, start_codon
+    and stop_codon. A CDS with both IDs and a dot for its frame illustrates the
+    difference.
+
     Views borrow the current row. A malformed field can raise ParseError
     when accessed. Use validate() to check a row and next_record() to retain
     an owned feature. Use interval() to convert inclusive feature positions

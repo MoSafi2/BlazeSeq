@@ -11,7 +11,9 @@ comptime _Owner[e: Int] = BamRecord if e == BAM else SamRecord
 
 @fieldwise_init
 struct PileupEntry[o: ImmOrigin, e: Int](ImplicitlyCopyable):
-    """One alignment covering a column. Borrowed until the next advance."""
+    """Borrow one alignment until the next column advance. A deletion or skip
+    covers the column without supplying a query base.
+    """
 
     var _slot: Pointer[_Active[Self.e], Self.o]
     var _position: Int
@@ -67,11 +69,15 @@ struct PileupEntry[o: ImmOrigin, e: Int](ImplicitlyCopyable):
         return self._position + 1 == self._slot[].end
 
     def indel(self) -> Int:
-        """Length immediately after this base, positive for I, negative for D."""
+        """Report the indel immediately after this base. A two-base insertion
+        gives 2 and a two-base deletion gives -2.
+        """
         return self._slot[].indel(self._position)
 
     def insertion_start(self) -> Optional[Int]:
-        """Query offset of the following insertion, including after D or N."""
+        """Return the query offset of a following insertion, including after D or
+        N. The offset indexes stored SEQ.
+        """
         if self.indel() > 0:
             var run = self._slot[].run
             return run.query + (
@@ -84,7 +90,9 @@ struct PileupEntry[o: ImmOrigin, e: Int](ImplicitlyCopyable):
 struct PileupColumn[o: ImmOrigin, a: ImmOrigin, e: Int](
     ImplicitlyCopyable, Iterator, Sized
 ):
-    """Entries in file order at one zero-based reference coordinate."""
+    """Borrow entries in file order at one zero-based reference coordinate. Column
+    length includes deletions and reference skips.
+    """
 
     comptime Element = PileupEntry[Self.o, Self.e]
     """Type of a single read’s contribution to the column."""
@@ -116,7 +124,26 @@ struct PileupColumn[o: ImmOrigin, a: ImmOrigin, e: Int](
 
 
 struct Pileup[R: _AlignmentReader](Movable):
-    """Stream covered reference columns with one lookahead and reusable slots."""
+    """Stream covered reference columns with one lookahead and reusable slots.
+
+    Supply coordinate-sorted input. A deletion spans reference columns
+    without contributing a query base. An insertion follows a column and
+    does not create an extra reference position. Entries borrow reusable
+    storage, so finish the inner loop before advancing.
+
+    ```mojo
+    from blazeseq import BamReader
+
+    var reader = BamReader("reads.bam")
+    var pileup = reader^.pileup()
+    while case .some(column) = pileup.next_column():
+        var depth = 0
+        for entry in column:
+            if entry.base():
+                depth += 1
+        print(depth)
+    ```
+    """
 
     # Compile-time members
     comptime e = Self.R.encoding
@@ -167,7 +194,10 @@ struct Pileup[R: _AlignmentReader](Movable):
             Self.e,
         ]
     ]:
-        """Borrow a column. EOF returns None. Read and sorting errors propagate."""
+        """Borrow the next column or return None at EOF. Count entries with a base
+        for base depth. Finish the column before advancing. Read and sort
+        errors propagate.
+        """
         if self._failed:
             raise Error("Cannot resume pileup after an input error")
         self._failed = True

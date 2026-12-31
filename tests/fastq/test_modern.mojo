@@ -391,3 +391,16 @@ def test_checked_batch_cursor_error() raises:
     var batches = reader.batches()
     with assert_raises():
         _ = batches.next_batch()
+
+
+def test_batch_offset_diagnostic_and_recovery() raises:
+    from blazeseq.fastq.quality_schema import illumina_1_3_schema
+
+    var read = FastqRecord("r", "AC", "@A", illumina_1_3_schema)
+    var batch = FastqBatch()
+    with assert_raises(contains="Batch expects 33, read uses 64"):
+        batch.add(read)
+    assert_equal(len(batch), 0)
+    var matching = FastqBatch(quality_offset=64)
+    matching.add(read)
+    assert_equal(matching.get_record(0).phred_scores(), read.phred_scores())

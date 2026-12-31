@@ -4,7 +4,13 @@ from std.memory import pack_bits
 
 
 struct Encoding:
-    """Uppercase ACGT uses two planes. DNA2N adds an unknown-base mask."""
+    """Choose how device batches store sequence bytes.
+
+    Use `dna2` for uppercase ACGT and `dna2n` when N is also possible.
+    Neither accepts lowercase bases or ambiguity codes such as R. Use
+    `raw` to preserve the original bytes. Packed rows use logical base
+    offsets even when adjacent reads share a storage word.
+    """
 
     comptime raw = 0
     """Store one unmodified byte per base."""
@@ -12,6 +18,12 @@ struct Encoding:
     """Pack A, C, G and T into two bits per base."""
     comptime dna2n = 2
     """Pack two-bit bases with an additional mask to preserve N."""
+
+
+comptime _INVALID_BASE = (
+    "Unsupported base for selected DNA encoding. Use dna2n for uppercase "
+    "ACGTN or raw to preserve lowercase and other ambiguity codes."
+)
 
 
 comptime _planes[e: Int] = 3 if e == Encoding.dna2n else 2
@@ -26,7 +38,8 @@ def _elements[e: Int](bases: Int) -> Int:
 
 
 struct PackedDnaView[e: Int, o: ImmOrigin](Sized, TrivialRegisterPassable):
-    """Borrow packed UInt32 words. Record boundaries are logical base offsets.
+    """Borrow packed UInt32 words. Row boundaries count logical bases and can fall
+    inside a word.
     """
 
     var words: Span[UInt32, Self.o]
@@ -65,7 +78,9 @@ struct PackedDnaView[e: Int, o: ImmOrigin](Sized, TrivialRegisterPassable):
             return False
 
     def code(self, i: Int) -> Byte:
-        """Return A=0, C=1, G=2, T=3 or N=4."""
+        """Read a zero-based logical base as A=0, C=1, G=2, T=3 or N=4. Only dna2n
+        can return 4.
+        """
         if self.is_unknown(i):
             return 4
         var pos = self._start + i

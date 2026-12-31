@@ -34,7 +34,9 @@ def unsigned[
 def feature_score(
     data: Span[Byte, _], ctx: ParseContext
 ) raises ParseError -> Optional[Float64]:
-    """Accept a complete decimal token, with optional sign and exponent."""
+    """Return None for a dot. Otherwise parse the entire signed decimal or
+    exponent token. Trailing characters raise ParseError.
+    """
     if len(data) == 1 and data[0] == 46:
         return None
     var i = 0

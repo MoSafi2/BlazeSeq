@@ -32,7 +32,26 @@ enum IndexFormat(Equatable, TrivialRegisterPassable):
 
 
 struct Index(Movable, Sized):
-    """An independent index in reference dictionary order."""
+    """Locate alignments by reference and range using a BAI or CSI index.
+
+    Use `Index.discover(path)` to look beside an alignment file,
+    `Index(index_path)` for an explicit sidecar, or `Index.build(path)`
+    to scan a coordinate-sorted input. Building returns an in-memory
+    index. Call `write()` to save it.
+
+    Keep the index paired with the file it describes. A matching set of
+    reference names alone cannot establish that byte offsets still match.
+
+    ```mojo
+    from blazeseq import BamReader, Index
+
+    var reader = BamReader("reads.bam")
+    var index = Index("reads.bam.bai")
+    var hits = reader.query(index, "chr1", 0, 100)
+    while case .some(row) = hits.next_view():
+        print(row.qname())
+    ```
+    """
 
     # Fields
     var _refs: List[_Reference]
@@ -59,12 +78,16 @@ struct Index(Movable, Sized):
     def __init__(
         out self, path: String, *, max_bytes: Int = 512 * 1024 * 1024
     ) raises:
-        """Load a raw or BGZF-wrapped index with bounded decoded size."""
+        """Load a raw or BGZF-wrapped sidecar with bounded decoded size. Pass the
+        index path, or use `discover()` with the data path.
+        """
         var data = _read_index(path, max_bytes)
         self = Self(Span(data))
 
     def __init__(out self, data: Span[Byte, _]) raises:
-        """Parse raw CSI or BAI without retaining the source."""
+        """Parse raw CSI or BAI bytes without retaining the source. Use the path
+        overload for a BGZF-wrapped sidecar.
+        """
         var c = _Cursor(data, 0)
         var magic = c.word()
         self = Self(_csi=magic == 0x01495343)
@@ -159,10 +182,37 @@ struct Index(Movable, Sized):
     def build[
         S: _IndexSource
     ](mut reader: S, *, format: IndexFormat = .auto) raises -> Self:
-        """Scan from the first alignment to EOF, including forward-only BGZF."""
+        """Scan a reader from its first alignment through EOF to build an index.
+
+        The @HD line must declare SO:coordinate. To reuse a seekable reader,
+        save `reader.tell()` before building and call `reader.seek(start)` with
+        that saved offset after the scan.
+
+        Call this before reading any rows. The scan advances the reader,
+        including on forward-only BGZF input. To leave your current reader
+        untouched, use the path overload.
+
+        Parameters:
+            S: Alignment source that reports BGZF virtual offsets.
+
+        Args:
+            reader: Coordinate-sorted input at the first alignment.
+            format: Binning scheme. Automatic selection uses CSI when the
+                declared references exceed BAI limits.
+
+        Returns:
+            An independent index in memory.
+
+        Raises:
+            Error: The reader has advanced, a record cannot be read or the
+                input cannot be represented in the requested index.
+        """
         var start = reader.tell()
         if start != reader._first_offset():
-            raise Error("Index construction must start at the first alignment")
+            raise Error(
+                "Index construction must start at the first alignment. "
+                "Reopen the input or use Index.build(path)."
+            )
         var builder = IndexBuilder(reader.header(), format=format)
         while case .some(row) = reader.next_view():
             var end = reader.tell()
@@ -172,7 +222,31 @@ struct Index(Movable, Sized):
 
     @staticmethod
     def build(path: String, *, format: IndexFormat = .auto) raises -> Self:
-        """Build independently from a BGZF path, detecting BAM by its magic."""
+        """Build an in-memory index without moving an existing reader.
+
+        The @HD line must declare SO:coordinate even if the rows are sorted.
+
+        The input must be BGZF-compressed and coordinate sorted. The reader
+        detects BAM by its decompressed signature. SAM input needs a reference
+        dictionary for resolving named references.
+
+        Args:
+            path: Alignment file to scan, distinct from the output index.
+            format: Select BAI or CSI explicitly or let the dictionary decide.
+
+        Returns:
+            An index ready to query or write to a sidecar.
+
+        Raises:
+            Error: The input cannot be opened, decoded or indexed.
+
+        ```mojo
+        from blazeseq import Index, IndexFormat
+
+        var index = Index.build("reads.bam", format=IndexFormat.csi)
+        index.write("reads.bam.csi")
+        ```
+        """
         from blazeseq.bam.reader import BamReader
         from blazeseq.sam.reader import SamReader
 
@@ -275,7 +349,10 @@ struct Index(Movable, Sized):
     def plan(
         self, header: AlignmentHeader, region: Region
     ) raises -> AlignmentQueryPlan:
-        """Resolve a single region without retaining the header or index."""
+        """Resolve a single region against the indexed file’s header. The plan
+        retains neither header nor index and can be executed repeatedly on that
+        file.
+        """
         return self._plan_one(
             header, region.name.as_string_slice(), region.bounds
         )
@@ -283,7 +360,39 @@ struct Index(Movable, Sized):
     def plan(
         self, header: AlignmentHeader, regions: List[Region]
     ) raises -> AlignmentQueryPlan:
-        """Plan the union of half-open intervals in file order."""
+        """Resolve multiple regions once for repeated queries of the same file.
+
+        For a single traversal use `reader.query_many()`. A saved plan avoids
+        repeating name resolution and interval merging. It does not contain
+        the matching records. Each `execute()` reads the file again.
+
+        Args:
+            header: Reference dictionary from the indexed file.
+            regions: Named, zero-based half-open intervals. Overlapping
+                intervals contribute their union.
+
+        Returns:
+            An independent plan. Each query visits matching rows once in
+            file order and borrows the plan until the cursor is finished.
+
+        Raises:
+            Error: An unknown reference, incompatible header or invalid
+                index prevents planning.
+
+        ```mojo
+        from blazeseq import BamReader, Index, Region
+
+        var reader = BamReader("reads.bam")
+        var index = Index.discover("reads.bam")
+        var regions: List[Region] = [
+            Region("chr1", 0, 100), Region("chr1", 90, 150)
+        ]
+        var plan = index.plan(reader.header(), regions)
+        var hits = reader.execute(plan)
+        while case .some(row) = hits.next_view():
+            print(row.qname())
+        ```
+        """
         self._check(header)
         var windows = List[_ResolvedRegion](capacity=len(regions))
         var id = -1
@@ -299,7 +408,9 @@ struct Index(Movable, Sized):
     def plan_unmapped(
         self, *, include_placed: Bool = False
     ) -> AlignmentQueryPlan:
-        """Plan the unplaced tail or all flag-unmapped records."""
+        """Select the unplaced tail by default. Set `include_placed=True` to
+        include flag-unmapped rows with coordinates as well.
+        """
         var chunks = List[_PlannedChunk]()
         chunks.append(
             _PlannedChunk(
@@ -382,7 +493,13 @@ struct Index(Movable, Sized):
 
 
 struct IndexBuilder(Movable):
-    """Incrementally index a complete, coordinate-sorted alignment stream."""
+    """Incrementally index a complete, coordinate-sorted alignment stream.
+
+    Save `start = reader.tell()` before the first row and `end = reader.tell()`
+    after reading it. Pass both offsets to `add()` and use that end as the
+    next start. After the last row, `builder^.finish()` returns an in-memory
+    index. Call `index.write(path)` separately to save a sidecar.
+    """
 
     # Fields
     var _index: Index
@@ -396,14 +513,18 @@ struct IndexBuilder(Movable):
     def __init__(
         out self, header: AlignmentHeader, *, format: IndexFormat = .auto
     ) raises:
-        """Require SO:coordinate and resolve the requested scheme before scanning.
+        """Require @HD SO:coordinate and select the index format from the
+        dictionary before adding any rows.
         """
         var sorted = False
         if case .some(info) = header.info():
             if case .some(order) = info.get("SO"):
                 sorted = order == "coordinate"
         if not sorted:
-            raise Error("Alignment indexing requires @HD SO:coordinate")
+            raise Error(
+                "Alignment indexing requires @HD SO:coordinate. "
+                "Coordinate-sort the input and retain its sort declaration."
+            )
         var longest = 0
         for n in header.lengths:
             longest = max(longest, n)
@@ -434,7 +555,10 @@ struct IndexBuilder(Movable):
     def add[
         A: Alignment
     ](mut self, ref row: A, start: VirtualOffset, end: VirtualOffset) raises:
-        """Add one record and its contiguous half-open virtual offset range."""
+        """Add one row with its start and exclusive end. The next start must equal
+        this end. After a rejected range or out-of-order row, restart with a
+        fresh builder.
+        """
         if self._failed:
             raise Error("Alignment index builder failed")
         self._failed = True

@@ -136,7 +136,12 @@ def open_writer(
     level: Optional[Int] = None,
     capacity: Int = DEFAULT_CAPACITY,
 ) raises -> BufferedWriter[_Output[_BorrowedFile[origin_of(file)]]]:
-    """Borrow a file without closing it. Defaults to plain bytes."""
+    """Borrow an open file and leave it open when the writer finishes.
+
+    Automatic selection writes plain bytes for a file handle. Pass
+    `compression=Compression.gzip` explicitly for gzip. Exit the scope before
+    using the file again so the compressor can finish.
+    """
     var gzip = compression._select(False, level, capacity)
     return BufferedWriter(
         _Output(_BorrowedFile(Pointer(to=file)), gzip, level), capacity=capacity
@@ -150,7 +155,34 @@ def open_writer(
     level: Optional[Int] = None,
     capacity: Int = DEFAULT_CAPACITY,
 ) raises -> BufferedWriter[_Output[_Memory[origin_of(output)]]]:
-    """Append to a borrowed list. Leave the list untouched until exit."""
+    """Append serialized bytes to a list and return control on scope exit.
+
+    The writer borrows the list exclusively. Read the result after the
+    `with` block finishes, when buffered bytes and any gzip trailer have
+    been written. Earlier list contents are preserved.
+
+    Args:
+        output: Destination byte list.
+        compression: Automatic mode uses plain bytes for a list.
+        level: Optional gzip level from 0 to 9.
+        capacity: Positive buffer size in bytes.
+
+    Returns:
+        A buffered writer for use in a `with` block.
+
+    Raises:
+        Error: Invalid settings or encoder initialization failure.
+            Output failures can also surface on scope exit.
+
+    ```mojo
+    from blazeseq import open_writer
+
+    var output = List[UInt8]()
+    with open_writer(output) as writer:
+        writer.write("AC", "GT")
+    print(len(output))  # 4
+    ```
+    """
     var gzip = compression._select(False, level, capacity)
     return BufferedWriter(
         _Output(_Memory(Pointer(to=output)), gzip, level), capacity=capacity

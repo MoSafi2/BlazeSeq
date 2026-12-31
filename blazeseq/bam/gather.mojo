@@ -121,7 +121,13 @@ def _disjoint[
 
 
 struct DeviceBamGather(Movable):
-    """Reusable scratch for up to max_records selected rows per call."""
+    """Gather selected BAM rows into caller-owned device storage.
+
+    Reserve count + 1 offset slots for count selected rows. For example,
+    three rows require four offsets even when the byte buffer is large.
+    Compare the returned byte count with the destination data capacity
+    before using the result.
+    """
 
     var _local: DeviceBuffer[.int64]
     var _tiles: DeviceBuffer[.int64]
@@ -129,8 +135,8 @@ struct DeviceBamGather(Movable):
     var _host: HostBuffer[.int64]
 
     def __init__(out self, ctx: DeviceContext, max_records: Int = 65536) raises:
-        """Allocate reusable gather workspace for up to max_records rows on
-        the supplied device.
+        """Allocate scratch for up to max_records selected rows per call. Allocate
+        destination data and offsets separately.
         """
         if max_records < 1 or max_records > 2147483647:
             raise Error("Invalid BAM gather capacity")
@@ -149,10 +155,16 @@ struct DeviceBamGather(Movable):
         count: Int,
         mut dst: DeviceBamBatch,
     ) raises -> Int:
-        """Gather the first count IDs. Return required bytes after synchronization.
+        """Gather the first count IDs. Return required bytes after
+        synchronization.
 
         If the byte buffer is short, leave dst unchanged. Invalid IDs, framing
-        or insufficient offset slots raise. Use separate, nonoverlapping buffers.
+        or insufficient offset slots raise. Use separate, nonoverlapping
+        buffers.
+
+        If the result exceeds `len(dst.data)`, allocate that many bytes and
+        retry with the same IDs. Supply at least count + 1 offsets on both
+        attempts.
         """
         if count < 0 or count > len(ids) or count > len(self._local):
             raise Error("Invalid BAM gather count")

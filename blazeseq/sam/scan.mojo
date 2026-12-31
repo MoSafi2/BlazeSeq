@@ -86,7 +86,9 @@ def scan[
 def add_header_line(
     mut header: AlignmentHeader, line: Span[Byte, _], offset: Int
 ) raises:
-    """Validate and retain one SAM header line without its terminator."""
+    """Validate and append one SAM header line including the record marker. Strip
+    its line terminator first.
+    """
     if len(line) < 3 or line[0] != 64 or (len(line) > 3 and line[3] != 9):
         raise Error("Invalid SAM header line")
     if line[1] == 67 and line[2] == 79:  # @CO has free-form text

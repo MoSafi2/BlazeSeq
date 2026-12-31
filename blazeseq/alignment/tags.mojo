@@ -44,7 +44,7 @@ trait TagValue(Deinitable, ImplicitlyCopyable, Writable):
         ...
 
     def subtype(self) raises -> Self.Text:
-        """Return the element type code for an array tag."""
+        """Read the element type of a B array, for example `i` in `B:i,1,2`."""
         ...
 
     def _with_z_bytes[
@@ -62,23 +62,27 @@ trait TagValue(Deinitable, ImplicitlyCopyable, Writable):
         ...
 
     def as_hex(self) raises -> Self.Text:
-        """Read the hexadecimal digits of an H tag without decoding them to
-        bytes.
+        """Borrow the hexadecimal digits of an H tag. Two digits represent one
+        byte of payload.
         """
         ...
 
     def as_int(self) raises -> Int:
-        """Read a scalar integer with its stored signedness. Reject other
-        types.
+        """Read a signed or unsigned scalar integer. A string of digits is a Z
+        value and raises here.
         """
         ...
 
     def as_float(self) raises -> Float64:
-        """Read a floating-point value from a compatible tag."""
+        """Read a floating-point tag. Use `as_int()` for integer fields even if
+        the caller needs a float.
+        """
         ...
 
     def as_char(self) raises -> Byte:
-        """Read the single character stored in an A tag."""
+        """Read an A tag as a single character. A one-character Z tag still
+        requires string access.
+        """
         ...
 
     def decode_array_into[d: DType](self, mut dst: List[Scalar[d]]) raises:
@@ -87,7 +91,13 @@ trait TagValue(Deinitable, ImplicitlyCopyable, Writable):
 
 
 trait TagCollection(Deinitable, ImplicitlyCopyable, Writable):
-    """Auxiliary fields with ordered iteration and lookup."""
+    """Auxiliary fields with ordered iteration and lookup.
+
+    Use lookup for the first matching key and iteration to inspect every
+    field in order. A valid missing key returns None. Malformed data can
+    raise before a collection is available. Converting a tag also checks
+    that its type matches the requested accessor.
+    """
 
     def _display_tags(
         self, mut writer: Some[Writer], *, leading_tab: Bool = False
@@ -422,7 +432,9 @@ struct AlignmentTag[o: ImmOrigin](TagValue):
         return StringSpan(unsafe_from_utf8=self._value[:1])
 
     def decode_array_into[d: DType](self, mut dst: List[Scalar[d]]) raises:
-        """Decode a B array into reusable typed storage."""
+        """Decode a B array into reusable storage. Match the destination element
+        type to the array subtype.
+        """
         var values = self.as_array[d]()
         dst.clear()
         values._append_to(dst)
@@ -498,7 +510,8 @@ struct AlignmentTags[o: ImmOrigin](Iterator, TagCollection):
         self.write_to(writer)
 
     def __init__(out self, data: Span[Byte, Self.o], packed: Bool) raises:
-        """Check standalone BAM (packed) or SAM auxiliary bytes before iteration.
+        """Check standalone auxiliary bytes before iteration. Pass True for
+        packed BAM fields and False for SAM text.
         """
         from blazeseq.bam.decode import _check_aux
         from blazeseq.sam.scan import _check_tags
@@ -511,8 +524,8 @@ struct AlignmentTags[o: ImmOrigin](Iterator, TagCollection):
         self = Self(_checked=data, packed=packed)
 
     def __init__(out self, *, _checked: Span[Byte, Self.o], packed: Bool):
-        """Borrow validated tag bytes. Select packed for binary BAM fields
-        and leave it off for SAM text.
+        """Borrow validated tag bytes for iteration. Keep the source alive and
+        select packed only for binary BAM fields.
         """
         self._data = _checked
         self._packed = packed

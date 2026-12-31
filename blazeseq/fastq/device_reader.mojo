@@ -6,7 +6,7 @@ from blazeseq.fastq.device import _Layout, _Buffers
 from blazeseq.fastq.staging import _Slot, _sum
 from blazeseq.fastq.scan import RecordOffsets
 from blazeseq.fastq.record import Validator, _from_record
-from blazeseq.fastq.packed import Encoding, _valid_dna
+from blazeseq.fastq.packed import Encoding, _INVALID_BASE, _valid_dna
 from blazeseq.fastq.sources import BufferedSource
 from blazeseq.fastq.quality_schema import QualitySchema
 from blazeseq.errors import FastxErrorCode
@@ -14,7 +14,13 @@ from blazeseq.io.readers import Reader
 
 
 struct DeviceBatches[B: _Layout, R: Reader, o: MutOrigin](Movable):
-    """Single-pass device batches. Retry capacity failures on this same adapter.
+    """Upload successive FASTQ batches on one device context.
+
+    The total pinned budget is shared between two staging slots. If a
+    row needs 700 KiB per slot, a 1 MiB total is too small. When memory
+    permits, call `stream.increase_pinned_limit(2 * 1024 * 1024)` and
+    retry `stream.next_batch()` on the same cursor. The row stays pending.
+    This retry applies to capacity errors only.
     """
 
     var _src: Pointer[BufferedSource[Self.R], Self.o]
@@ -77,9 +83,14 @@ struct DeviceBatches[B: _Layout, R: Reader, o: MutOrigin](Movable):
                 pass
 
     def increase_pinned_limit(mut self, pinned_bytes: Int) raises:
-        """Increase the total pinned budget without losing the pending row."""
+        """Set a strictly larger total pinned byte limit. Pass the new total, not
+        the increment. Retry the pending row on this same cursor.
+        """
         if pinned_bytes <= self._limit:
-            raise Error("Expected a larger pinned byte limit")
+            raise Error(
+                "Expected a larger pinned byte limit. "
+                "Pass the new total in bytes, not the increment."
+            )
         self._limit = pinned_bytes
 
     def _row(mut self) raises -> Bool:
@@ -102,9 +113,7 @@ struct DeviceBatches[B: _Layout, R: Reader, o: MutOrigin](Movable):
             raise self._src[].error(code.message())
         comptime if Self.B.encoding != Encoding.raw:
             if not _valid_dna[Self.B.encoding](row._sequence_bytes()):
-                raise self._src[].error(
-                    "Unsupported base for selected DNA encoding"
-                )
+                raise self._src[].error(_INVALID_BASE)
         var bases = _sum(slot[].bases, len(row))
         var names = _sum(
             slot[].names, len(row._id_bytes())
@@ -120,6 +129,8 @@ struct DeviceBatches[B: _Layout, R: Reader, o: MutOrigin](Movable):
                         slot[].required(1, bases, names),
                         " pinned bytes, slot has ",
                         limit,
+                        ". Call increase_pinned_limit() with at least twice "
+                        "the required slot size and retry on this cursor.",
                     )
                 return False
         except err:
@@ -189,7 +200,9 @@ struct DeviceBatches[B: _Layout, R: Reader, o: MutOrigin](Movable):
         )
 
     def next_batch(mut self) raises -> Optional[Self.B]:
-        """Return independent device storage, or None at clean EOF."""
+        """Return an independently owned device batch or None at clean EOF. Use
+        `read_into()` to reuse buffers when prior results are no longer needed.
+        """
         if not self._fill():
             return None
         return self._deliver(
@@ -200,8 +213,8 @@ struct DeviceBatches[B: _Layout, R: Reader, o: MutOrigin](Movable):
         """Refill the supplied device batch, reusing its buffers where possible.
 
         Finish prior uses of dst before calling. Return False at clean EOF.
-        Input and transfer errors propagate. Use next_batch() instead if earlier
-        batches must remain live.
+        Input and transfer errors propagate. Use `next_batch()` to keep
+        earlier batches alive.
 
         ```mojo
         from blazeseq import FastqReader, Seq, Encoding
@@ -216,6 +229,9 @@ struct DeviceBatches[B: _Layout, R: Reader, o: MutOrigin](Movable):
                     print(len(batch))
             ctx.synchronize()
         ```
+
+        Wait for any work still using the previous contents before reusing the
+        destination on another stream.
         """
         if not self._fill():
             return False
@@ -227,8 +243,9 @@ struct DeviceBatches[B: _Layout, R: Reader, o: MutOrigin](Movable):
         return self^
 
     def __next__(mut self) raises StopIteration -> Self.B:
-        """Return the next uploaded batch or stop iteration. Use next_batch()
-        to propagate failures.
+        """Yield an uploaded batch. Iteration stops at EOF or after reporting an
+        error. Use `next_batch()` for explicit error handling and capacity
+        retries.
         """
         try:
             var batch = self.next_batch()

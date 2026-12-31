@@ -205,7 +205,9 @@ def _fill_offsets[
 struct DelimitedView[O: ImmOrigin, MAX: Int = 64](
     Copyable, Movable, Sized, Writable
 ):
-    """Borrow row bytes and field boundaries until the reader advances."""
+    """Borrow raw field bytes and boundaries until the reader advances. Copy
+    fields you need to keep or request a DelimitedRecord.
+    """
 
     var _line: Span[Byte, Self.O]
     var _offsets: Span[Int, Self.O]
@@ -222,8 +224,8 @@ struct DelimitedView[O: ImmOrigin, MAX: Int = 64](
 
     @inline(.always)
     def get_span(self, idx: Int) -> Span[Byte, Self.O]:
-        """Borrow field bytes at a valid zero-based index. Use get() if the
-        column may be absent.
+        """Borrow bytes at a known valid zero-based index. Use `get()` for an
+        optional column to distinguish absence from an empty field.
         """
         return self._line[self._offsets[2 * idx] : self._offsets[2 * idx + 1]]
 
@@ -250,7 +252,9 @@ struct DelimitedView[O: ImmOrigin, MAX: Int = 64](
 
 
 struct DelimitedRecord[MAX: Int = 64](Copyable, Movable, Sized, Writable):
-    """Independent row with reusable byte and field storage."""
+    """Own a row independently of the input buffer. Reuse its storage only after
+    finishing all borrowed field access.
+    """
 
     # Small rows need no heap storage. Larger rows reuse both backing lists.
     comptime INLINE_BYTES = 32
@@ -350,6 +354,10 @@ struct DelimitedReader[
     bed_space: Bool = False,
 ](Movable):
     """Read tab-separated rows or choose a single-byte delimiter.
+
+    An empty field is present with length zero. A missing column returns None
+    from `get()`. Quotation marks are ordinary bytes and cannot protect a
+    delimiter.
 
     Fields are unquoted. MAX controls inline storage, not the column count.
 

@@ -60,11 +60,11 @@ struct LineIteratorError(
     TrivialRegisterPassable,
     Writable,
 ):
-    """Error type used by `LineIterator.next_complete_line()` to signal conditions without raising.
+    """Distinguish a split line from EOF and an input failure.
 
-    Values: `EOF` (no more input), `INCOMPLETE_LINE` (no newline in buffer yet),
-    `BUFFER_TOO_SMALL` (line exceeds buffer), `OTHER`. Parser uses these to decide
-    whether to refill buffer or grow before retrying.
+    `next_complete_line()` raises these statuses. For INCOMPLETE_LINE,
+    use `read_line()` to refill without losing the partial line. EOF means
+    traversal is complete. OTHER indicates an input error.
     """
 
     var value: Int8
@@ -97,6 +97,10 @@ struct LineIteratorError(
             msg = "LineIteratorError: BUFFER_TOO_SMALL"
         elif self.value == 3:
             msg = "LineIteratorError: OTHER"
+        elif self.value == 4:
+            msg = "LineIteratorError: EMPTY_BUFFER"
+        elif self.value == 5:
+            msg = "LineIteratorError: SUCCESS"
         else:
             msg = "LineIteratorError: " + String(self.value)
         writer.write(msg)
@@ -116,16 +120,13 @@ struct EOFError(TrivialRegisterPassable, Writable):
 
 
 struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
-    """
-        Buffered reader over a Reader. Fills an internal buffer and exposes
-        `view()`, `consume()`, `stream_position()`, etc. Used by `LineIterator` and
-        thus by FastqReader. Supports buffer growth for long lines when
-        enabled in LineIterator.
+    """Borrow the unread portion of a byte source from a reusable buffer.
 
-        Unsafe, low-level building block: callers must uphold preconditions.
-        Misuse (e.g. capacity <= 0, out-of-bounds index, or reading past EOF)
-        can lead to undefined behavior.
-    o"""
+    Given unread bytes ABCD, `view()` exposes ABCD without advancing. `take(2)`
+    returns AB and leaves CD. Calling `consume(1)` then leaves D. Finish
+    borrowed access before `compact_and_fill()` moves unread data and reads
+    more input.
+    """
 
     var source: Self.R
     """Underlying reader used to refill the buffer."""
@@ -139,7 +140,8 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
     def __init__(
         out self, var reader: Self.R, capacity: Int = DEFAULT_CAPACITY
     ) raises:
-        """Wrap a Reader with a buffer of given capacity. Reads once to fill buffer.
+        """Take the reader and attempt an initial fill. Capacity counts bytes. The
+        first read may provide fewer bytes than requested.
         """
         self.source = reader^
         if capacity < 0:
@@ -160,9 +162,11 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
 
     @inline(.always)
     def consume(mut self, size: Int) -> Int:
-        """
-        Advance read position by `size`. Must not exceed `available()`.
-        Does not compact; caller must call `compact_from()` when needed.
+        """Advance by at most the available bytes and return the actual count.
+
+        With two bytes left, `consume(5)` returns 2. A negative request returns
+        0. This call leaves storage in place. Use `compact_and_fill()` to
+        reclaim space and refill.
         """
         var cons_size = max(0, min(size, self.available()))
         self._head += cons_size
@@ -170,10 +174,9 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
 
     @inline(.always)
     def unconsume(mut self, size: Int):
-        """
-        Unconsume `size` bytes. `_head` tracks position relative to compacted data;
-        must not unconsume past the start (size <= _head). Use debug build with
-        ASSERT=all to catch violations.
+        """Move back within the consumed prefix of the current buffer. Keep size
+        between zero and the current head. Compaction discards earlier history.
+        A debug assertion checks the upper bound.
         """
         debug_assert(size <= self._head, "unconsume exceeds head position")
         self._head -= max(0, min(size, self._head))
@@ -188,7 +191,7 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
 
     @inline(.always)
     def buffer_position(self) -> Int:
-        """Current read offset in the buffer (for parser `compact_from`)."""
+        """Return the next unread byte offset within the current buffer."""
         return self._head
 
     @inline(.always)
@@ -383,7 +386,12 @@ def _trim_trailing_cr(view: Span[Byte, _], end: Int) -> Int:
 
 
 struct LineIterator[R: Reader](Movable):
-    """Borrow one line at a time. Checked reads distinguish empty lines and EOF.
+    """Borrow one line at a time, including blank lines.
+
+    Use `read_line()` for automatic refill and None at EOF. A blank line is an
+    empty span. `next_line()` raises EOFError instead. Use
+    `next_complete_line()` to detect a split line and manage the refill
+    yourself. Finish using the span before advancing.
     """
 
     var buffer: BufferedReader[Self.R]
@@ -430,16 +438,12 @@ struct LineIterator[R: Reader](Movable):
 
     @inline(.always)
     def buffer_position(self) -> Int:
-        """Current read offset in the buffer (for parser `compact_from`)."""
+        """Return the next unread byte offset within the current buffer."""
         return self.buffer.buffer_position()
 
     @inline(.always)
     def get_line_number(self) -> Int:
-        """Return the current line number (1-indexed).
-
-        Returns:
-            The line number of the last line returned by `next_line()`, or 0 if no lines have been read yet.
-        """
+        """Count returned lines, starting at zero before the first read."""
         return self._current_line_number
 
     @inline(.always)
@@ -453,7 +457,8 @@ struct LineIterator[R: Reader](Movable):
 
     @inline(.always)
     def has_more(self) -> Bool:
-        """True if there is at least one more line (data in buffer or more can be read).
+        """Report whether bytes remain buffered or the source might supply more.
+        Use `read_line()` to determine EOF reliably.
         """
         return len(self.buffer) > 0 or not (
             self.buffer.is_eof() or self.buffer.source.exhausted()
@@ -477,8 +482,8 @@ struct LineIterator[R: Reader](Movable):
         return self.buffer.take(at + 1)[:end]
 
     def read_line(mut self) raises -> Optional[type_of(self.buffer.view())]:
-        """Borrow the next line without its terminator. Return None at EOF,
-        preserving empty lines as empty spans.
+        """Refill as needed and borrow a line without its terminator. A blank line
+        yields an empty span. Only EOF yields None.
         """
         return self._read_line[False]()
 
@@ -509,44 +514,48 @@ struct LineIterator[R: Reader](Movable):
                 self._handle_line_exceeds_capacity()
             _ = self.buffer.compact_and_fill()
 
+    def _ensure_line_input(mut self) raises LineIteratorError:
+        if self.buffer.available() > 0:
+            return
+        if not self.buffer.is_eof():
+            try:
+                # A consumed full buffer has no tail space until reset.
+                _ = self.buffer.compact_and_fill()
+            except:
+                raise LineIteratorError.OTHER
+        if self.buffer.is_eof():
+            raise LineIteratorError.EOF
+        if self.buffer.available() == 0:
+            raise LineIteratorError.EMPTY_BUFFER
+
     def next_complete_line(
         mut self,
     ) raises LineIteratorError -> type_of(self.buffer.view()):
-        """
-        Return the next line only if a complete line (ending with newline) is in
-        the current buffer. Does not compact. When the buffer is empty, refills
-        once to distinguish EOF from EMPTY_BUFFER.
-        If no newline is found, raise LineIteratorError.INCOMPLETE_LINE and do not consume;
-        if the buffer is empty after a refill, raise LineIteratorError.EMPTY_BUFFER.
-        Caller can fall back to `next_line()` to refill. Invalidated by next
-        `next_line` or any buffer grow/compact/resize.
-        """
-        if self.buffer.available() == 0:
-            if self.buffer.is_eof():
-                raise LineIteratorError.EOF
-            try:
-                _ = self.buffer._fill_buffer()
-            except err:
-                raise LineIteratorError.OTHER
-            if self.buffer.available() == 0:
-                if self.buffer.is_eof():
-                    raise LineIteratorError.EOF
-                raise LineIteratorError.EMPTY_BUFFER
+        """Borrow a complete line without growing the buffer.
 
+        An empty buffer triggers one refill. A split line stays unconsumed.
+        Once EOF is known, a final unterminated line is returned as well.
+
+        Raises:
+            LineIteratorError: INCOMPLETE_LINE means retry with `read_line()`
+                for automatic refill. EMPTY_BUFFER means a fill produced no
+                bytes without known EOF. EOF ends traversal. OTHER indicates
+                a failed fill.
+        """
+        self._ensure_line_input()
         var view = self.buffer.view()
         var newline_at = memchr(haystack=view, chr=new_line)
 
         if newline_at == -1:
             if self.buffer.is_eof():
+                self._file_position = Int64(self.buffer.stream_position())
                 self._current_line_number += 1
                 var size = len(view)
                 var end = _trim_trailing_cr(view, size)
                 return self.buffer.take(size)[:end]
             raise LineIteratorError.INCOMPLETE_LINE
 
-        var end = _trim_trailing_cr(view, newline_at)
-        self._current_line_number += 1
-        return self.buffer.take(newline_at + 1)[:end]
+        return self._take_buffered_line(newline_at)
 
     def peek(self, amt: Int) raises -> type_of(self.buffer.view()):
         """
@@ -574,32 +583,20 @@ struct LineIterator[R: Reader](Movable):
     def consume_line_scalar(
         mut self,
     ) raises LineIteratorError -> type_of(self.buffer.view()):
-        """
-        Consume the next line (plus line) using scalar memchr to find newline.
-        Validates line starts with '+'. Does not refill; raises INCOMPLETE_LINE if
-        newline not in current buffer. Raises OTHER if line does not start with '+'.
-        """
-        if self.buffer.available() == 0:
-            if self.buffer.is_eof():
-                raise LineIteratorError.EOF
-            try:
-                _ = self.buffer._fill_buffer()
-            except err:
-                raise LineIteratorError.OTHER
-            if self.buffer.available() == 0:
-                if self.buffer.is_eof():
-                    raise LineIteratorError.EOF
-                else:
-                    raise LineIteratorError.INCOMPLETE_LINE
+        """Borrow a newline-terminated FASTQ separator starting with +.
 
+        Refill once when empty. A missing + raises OTHER and a split line
+        raises INCOMPLETE_LINE. Both leave the input unconsumed.
+        """
+        self._ensure_line_input()
         var view = self.buffer.view()
+        if view[0] != Byte(quality_header):
+            raise LineIteratorError.OTHER
         var newline_at = memchr_scalar(haystack=view, chr=new_line)
         if newline_at == -1:
             raise LineIteratorError.INCOMPLETE_LINE
 
-        var end = _trim_trailing_cr(view, newline_at)
-        self._current_line_number += 1
-        return self.buffer.take(newline_at + 1)[:end]
+        return self._take_buffered_line(newline_at)
 
     @inline(.always)
     def _handle_line_exceeds_capacity(mut self) raises:
@@ -645,7 +642,9 @@ struct _LineIteratorIter[R: Reader, o: MutOrigin](Movable):
     def __next__(
         mut self,
     ) raises StopIteration -> type_of(self.src[].buffer.view()):
-        """Return the next borrowed line or raise StopIteration at the end."""
+        """Yield borrowed lines until EOF or a reported read failure. Use
+        `read_line()` to propagate errors.
+        """
         try:
             if case .some(line) = self.src[].read_line():
                 return line

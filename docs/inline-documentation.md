@@ -12,10 +12,40 @@ point to `next_record()` if they need to keep the data.
   For device operations, explain which buffers stay live and when to wait.
 - Keep simple accessors short. Use Mojo’s Parameters, Args, Returns and Raises
   sections when they clarify a choice. Put guidance shared by several methods
-  on the type as well.
+  on the type.
 - Use a fenced `mojo` block for a short example. Include imports, setup and
   a use of the result. The checker supplies the enclosing function. Keep
   complete programs in [examples](../examples/README.md).
+
+## Choosing the depth of a docstring
+
+Consider five questions equally. Use them as editorial guidance and
+give every public operation a useful summary.
+
+| Consideration | Question to ask |
+| --- | --- |
+| Importance | Will a caller need this for a common workflow? |
+| Confusability | Which nearby operation could they choose by mistake? |
+| Novelty | Will a familiar name hide an unfamiliar convention? |
+| Consequence | Could a mistake silently change results or lose data? |
+| Recoverability | How would someone notice the problem and recover? |
+
+Explain shared behavior once on the type. For example, put the equality
+and hashing rules on the record, then keep the operator summaries brief.
+Give common entry points a self-contained example. Show a concrete input
+and result when a convention is easy to miss. For a stateful operation,
+show what remains usable after EOF, an error or a transfer.
+
+For example, `FastqBatch.seq_len()` only needs to say that it counts bases
+across all reads. `get_record()` deserves a snippet showing that the copy
+survives `clear()`. On `Alignment.overlap_interval()`, a single example of
+an insertion-only CIGAR explains why the result can differ from `interval()`.
+
+Two useful references are Mojo’s [List implementation](https://github.com/modular/modular/blob/main/mojo/stdlib/std/collections/list.mojo)
+for operation-specific notes and structured sections, and the noodles
+[BAM reader](https://docs.rs/noodles-bam/0.101.0/noodles_bam/io/struct.Reader.html)
+for examples that show the reader state before a call and how the caller
+uses the result.
 
 ## Checking a change
 

@@ -8,7 +8,9 @@ from .packed import Encoding, PackedDnaView
 
 @fieldwise_init
 struct HostSeq[e: Int](Movable, Sized):
-    """Live sequence data and row ends in pinned host memory."""
+    """Own downloaded sequence data and row ends in pinned memory. Packed
+    downloads retain their encoding.
+    """
 
     var data: HostBuffer[_dtype[Self.e]]
     """Sequence storage in the selected encoding, shared by all rows."""
@@ -45,7 +47,9 @@ struct HostSeq[e: Int](Movable, Sized):
 
 @fieldwise_init
 struct HostQual(Movable, Sized):
-    """Raw quality bytes and the metadata needed to interpret them."""
+    """Own downloaded encoded qualities. Use the stored offset and scoring
+    convention when converting to numeric scores.
+    """
 
     var column: HostSeq[Encoding.raw]
     """Contiguous quality data and its row boundaries."""
@@ -69,7 +73,9 @@ struct HostQual(Movable, Sized):
 
 @fieldwise_init
 struct HostBoth[e: Int](Movable, Sized):
-    """Sequences and qualities sharing one set of row ends."""
+    """Own sequences and encoded qualities with shared logical row ends. Use a
+    full download if identifiers are required.
+    """
 
     var sequences: HostSeq[Self.e]
     """Downloaded sequence column in the requested encoding."""

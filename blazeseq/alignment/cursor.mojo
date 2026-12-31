@@ -54,7 +54,9 @@ trait _QuerySource(_IndexSource):
     def query[
         o: MutOrigin
     ](ref[o] self, index: Index, region: Region) raises -> _Query[Self, o]:
-        """Build a private plan and traverse its matching records."""
+        """Traverse matches for one region. Use `query_many()` for a union or
+        `execute()` to reuse an existing plan.
+        """
         var plan = index.plan(self.header(), region)
         return _Query(Pointer(to=self), plan^)
 
@@ -63,7 +65,10 @@ trait _QuerySource(_IndexSource):
     ](ref[o] self, index: Index, regions: List[Region]) raises -> _Query[
         Self, o
     ]:
-        """Visit the union of intervals in file order, once per record."""
+        """Visit each matching record once in file order. A row overlapping both
+        [0, 100) and [90, 150) appears once. Query each interval separately to
+        count it in both.
+        """
         var plan = index.plan(self.header(), regions)
         return _Query(Pointer(to=self), plan^)
 
@@ -72,7 +77,33 @@ trait _QuerySource(_IndexSource):
     ](
         ref[o] self, index: Index, *, include_placed: Bool = False
     ) raises -> _Query[Self, o]:
-        """Read the unplaced tail or scan all flag-unmapped rows if requested.
+        """Select records without a mapped alignment.
+
+        An unmapped flag and a missing position are different conditions.
+        The default reads the unplaced tail. Include placed reads when you
+        need every row flagged as unmapped, even one stored near its mate.
+
+        Args:
+            index: Index for this exact input.
+            include_placed: Scan the entire file for flag-unmapped records
+                instead of restricting the query to the unplaced tail.
+
+        Returns:
+            A cursor borrowing the reader. Traversal changes its position.
+
+        Raises:
+            Error: The index and reader are incompatible. Reading the
+                returned cursor can also fail during traversal.
+
+        ```mojo
+        from blazeseq import BamReader, Index
+
+        var reader = BamReader("reads.bam")
+        var index = Index.discover("reads.bam")
+        var hits = reader.query_unmapped(index, include_placed=True)
+        while case .some(row) = hits.next_view():
+            print(row.qname())
+        ```
         """
         index._check(self.header())
         var plan = index.plan_unmapped(include_placed=include_placed)
@@ -83,7 +114,9 @@ trait _QuerySource(_IndexSource):
     ](ref[o] self, plan: AlignmentQueryPlan) raises -> _Query[
         Self, o, type_of(plan._view())
     ]:
-        """Borrow a plan built for this exact input and reposition this reader on iteration.
+        """Borrow a plan and reposition the reader during iteration. Use the
+        original indexed file. Matching reference counts alone cannot establish
+        file identity.
         """
         if plan._sam.or_else(self.header()._sam) != self.header()._sam:
             raise Error("Alignment plan format mismatch")

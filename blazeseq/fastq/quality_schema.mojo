@@ -12,7 +12,14 @@ from blazeseq.errors import _report_diagnostic
 struct QualitySchema(
     Copyable, ImplicitlyCopyable, Movable, TrivialRegisterPassable, Writable
 ):
-    """ASCII quality range, score offset and scoring convention for FASTQ."""
+    """ASCII quality range, score offset and scoring convention for FASTQ.
+
+    Reader schemas `generic`, `sanger` and `illumina_1.8` use Phred+33.
+    `illumina_1.3` and `illumina_1.5` use Phred+64. The `solexa` schema
+    uses offset 64 with a different scoring scale. Unknown names warn and
+    fall back to generic. Selecting a schema controls decoding. Enable
+    `check_quality` to enforce its byte range during parsing.
+    """
     var SCHEMA: StringSpan[ImmStaticOrigin]
     """Human-readable name of the encoding."""
     var LOWER: UInt8

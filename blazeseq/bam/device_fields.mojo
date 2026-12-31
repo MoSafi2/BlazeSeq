@@ -31,7 +31,9 @@ struct DeviceBamSequence[o: ImmOrigin](ImplicitlyCopyable, Sized):
         return self._length
 
     def code(self, i: Int) -> Byte:
-        """Return the native four-bit base code at a valid index."""
+        """Read a four-bit BAM code at a valid zero-based query offset. For
+        example, A is 1 and N is 15.
+        """
         assert 0 <= i < self._length
         return (self.packed[i // 2] >> Byte(4 - 4 * (i & 1))) & 15
 
@@ -128,8 +130,9 @@ def _width(c: Byte) -> Int:
 
 @fieldwise_init
 struct DeviceBamView[o: ImmOrigin](ImplicitlyCopyable):
-    """One bounded record body. IDs and zero-based starts retain -1 for missing.
-    Use valid_coordinates() to check them against the dictionary size.
+    """Borrow one bounded device record. IDs and zero-based starts use -1 for
+    missing values. Use `valid_coordinates()` with the source dictionary size
+    before indexing reference data.
     """
 
     var _body: Span[Byte, Self.o]
@@ -326,7 +329,12 @@ struct DeviceBamView[o: ImmOrigin](ImplicitlyCopyable):
 struct DeviceBamBatchView[d: ImmOrigin, o: ImmOrigin](
     ImplicitlyCopyable, Sized
 ):
-    """Kernel-side view over the active data and N + 1 offsets of a batch."""
+    """Borrow live device bytes and N + 1 offsets inside a kernel.
+
+    Bound the thread index by the live row count and unwrap `row(i)`
+    before accessing fields. Success establishes layout through QUAL.
+    Coordinates, CIGAR operations and tags still need their own checks.
+    """
 
     var data: Span[Byte, Self.d]
     """Contiguous encoded BAM records including their length prefixes."""
@@ -338,7 +346,9 @@ struct DeviceBamBatchView[d: ImmOrigin, o: ImmOrigin](
         return max(0, len(self.offsets) - 1)
 
     def row(self, i: Int) -> Optional[DeviceBamView[Self.d]]:
-        """Check the selected interval, length word and layout through QUAL."""
+        """Return None for an invalid index, interval, length prefix or layout
+        through QUAL. Check auxiliary fields separately.
+        """
         if i < 0 or i >= len(self):
             return None
         var begin = Int(self.offsets[i])

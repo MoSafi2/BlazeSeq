@@ -14,8 +14,8 @@ struct BedLinePolicy(LinePolicy, Movable):
     def classify(
         mut self, line: Span[Byte, _], ctx: ParseContext
     ) raises -> LineAction:
-        """Skip blank, comment and recognized directive lines. Yield data
-        lines.
+        """Skip blank, comment and recognized directive lines. Data lines still
+        need field parsing and validation.
         """
         if not len(line) or line[0] == 35:
             return LineAction.SKIP
@@ -60,6 +60,10 @@ struct BedReader[
     strict: Bool = False,
 ](Movable):
     """Read zero-based, half-open BED intervals from plain or gzip input.
+
+    With three standard fields, column four is raw extra data. With four it is
+    the name. With five, an invalid score can surface on field access or
+    validation after `next_view()` succeeds.
 
     Parameters:
         standard_fields: Interpret 3 through 9 or 12 standard columns.

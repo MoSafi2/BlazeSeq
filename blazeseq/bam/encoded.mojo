@@ -42,7 +42,9 @@ struct BamBatchView[d: ImmOrigin, o: ImmOrigin](Sized):
         return len(self._offsets) - 1
 
     def encoded_record(self, i: Int) raises -> Span[Byte, Self.d]:
-        """Borrow one full encoded record, including the length word."""
+        """Borrow the length word and encoded body together. The length word
+        counts only the bytes following it.
+        """
         if i < 0 or i >= len(self):
             raise Error("Invalid BAM batch index")
         return self._data[Int(self._offsets[i]) : Int(self._offsets[i + 1])]
@@ -52,7 +54,9 @@ struct BamBatchView[d: ImmOrigin, o: ImmOrigin](Sized):
     ) raises -> BamView[
         Self.d, origin_of(header._bytes[0], header._locations[0])
     ]:
-        """Resolve numeric IDs against the caller's matching dictionary."""
+        """Resolve numeric IDs with the original reference dictionary. A reordered
+        dictionary can silently assign different names.
+        """
         var body = self.encoded_record(i)[4:]
         var names, locations = header._dictionary()
         return BamView(body, _BamBounds.scan(body), locations, names)

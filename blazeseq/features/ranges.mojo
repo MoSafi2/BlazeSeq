@@ -11,10 +11,8 @@ from blazeseq.io.writers import Writer
 struct Position(
     Comparable, Copyable, Equatable, Hashable, TrivialRegisterPassable
 ):
-    """1-based genomic coordinate (aligned with noodles_core::Position).
-
-    Valid positions are >= 1. Position 0 is invalid.
-    Use Interval for zero-based boundaries.
+    """Represent a one-based genomic position. Position(1) is the first base and
+    zero is invalid. Use Interval for zero-based boundaries.
     """
 
     var _value: UInt64
@@ -85,7 +83,9 @@ struct Interval(Copyable, Equatable, TrivialRegisterPassable):
         return Self(UInt64(start), _validated_end=UInt64(end))
 
     def __init__(out self, start: Position, end: Position) raises:
-        """Convert one-based inclusive positions."""
+        """Convert one-based inclusive endpoints to half-open offsets. Positions 1
+        through 3 become [0, 3).
+        """
         if start > end:
             raise Error("Start position exceeds end position")
         self = Self(start.get() - 1, _validated_end=end.get())
@@ -142,7 +142,12 @@ struct Interval(Copyable, Equatable, TrivialRegisterPassable):
 
 @fieldwise_init
 struct Region(Copyable, Movable):
-    """Owned reference name and zero-based half-open interval."""
+    """Own a reference name and a zero-based half-open interval.
+
+    `Region("chr1", 0, 1)` selects exactly the first base of chr1.
+    That same base has one-based Position(1). Subtract one from an
+    inclusive one-based start and keep the inclusive end unchanged.
+    """
 
     var name: BString
     """Reference sequence name used for overlap comparisons."""

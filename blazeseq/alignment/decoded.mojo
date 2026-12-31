@@ -38,7 +38,9 @@ struct DecodedCigar[o: ImmOrigin](
     var _stats: _CigarStats
 
     def __getitem__(self, i: Int) raises -> CigarOp:
-        """Read a zero-based operation by value."""
+        """Read a zero-based operation by value. For `10M`, index 0 selects the
+        whole run of ten bases.
+        """
         if i < 0 or i >= len(self):
             raise Error("Invalid CIGAR index")
         return self._ops[i]
@@ -87,6 +89,20 @@ struct DecodedAlignment(Movable, _ParsedScalars):
 
     A new owner represents an unmapped read with missing fields. Borrowed
     names, bases, scores, CIGARs and tags expire when the owner is replaced.
+
+    Edit related fields together. Setters check their inputs individually.
+    Call `validate()` when the sequence, scores and CIGAR agree again.
+
+    ```mojo
+    from blazeseq import DecodedAlignment
+
+    var row = DecodedAlignment()
+    row.set_sequence("AC")
+    row.set_quality([30, 31])
+    row.set_cigar("2M")
+    row.validate()
+    print(row.cigar())
+    ```
     """
 
     # Compile-time members
@@ -137,14 +153,18 @@ struct DecodedAlignment(Movable, _ParsedScalars):
         self._stats = _CigarStats(0, 0, 0)
 
     def __init__[o: ImmOrigin](out self, row: SamView[o]) raises:
-        """Materialize an encoded alignment into independent storage."""
+        """Validate and decode a borrowed SAM row, copying its fields before the
+        reader advances.
+        """
         self = Self()
         self.replace(row)
 
     def __init__[
         o: ImmOrigin, h: ImmOrigin
     ](out self, row: BamView[o, h]) raises:
-        """Materialize an encoded alignment into independent storage."""
+        """Validate and unpack a borrowed BAM row, copying its fields before the
+        reader advances.
+        """
         self = Self()
         self.replace(row)
 
@@ -218,12 +238,21 @@ struct DecodedAlignment(Movable, _ParsedScalars):
         return DecodedTags(Pointer(to=self._fields.tags))
 
     def validate(self) raises:
-        """Check relationships deferred during field-by-field editing."""
+        """Check relationships between edited fields. For example, after
+        shortening SEQ to two bases, shorten a present QUAL to two scores and
+        check the CIGAR query length.
+        """
         var n = len(self._fields.bases)
         if len(self._fields.scores) and len(self._fields.scores) != n:
-            raise Error("SEQ and QUAL lengths differ")
+            raise Error(
+                "SEQ and QUAL lengths differ. "
+                "Supply one score per base or an empty list for missing QUAL."
+            )
         if n and self._stats.count and n != self._stats.query:
-            raise Error("CIGAR and SEQ lengths differ")
+            raise Error(
+                "CIGAR and SEQ lengths differ. "
+                "Check the total length of M, I, S, = and X operations."
+            )
 
     def _names(mut self, slot: Int, value: StringSpan):
         var names = List[Byte]()
@@ -242,7 +271,9 @@ struct DecodedAlignment(Movable, _ParsedScalars):
         self._fields.names = names^
 
     def set_qname(mut self, value: StringSpan) raises:
-        """Validate and copy the query name into this alignment."""
+        """Validate and copy the query name alone. Omit the FASTQ header marker
+        when converting a read.
+        """
         if value.byte_length() > 254 or value == "*":
             raise Error("Invalid query name, use empty for missing")
         for c in value.as_bytes():
@@ -251,8 +282,8 @@ struct DecodedAlignment(Movable, _ParsedScalars):
         self._names(0, value)
 
     def set_reference(mut self, header: AlignmentHeader, id: Int) raises:
-        """Set the reference by zero-based dictionary ID, checking it against
-        the supplied header.
+        """Set the reference by zero-based dictionary ID. Use the name overload
+        when moving between differently ordered headers.
         """
         if case .some(r) = header.reference(id):
             self._names(1, r.name)
@@ -263,13 +294,15 @@ struct DecodedAlignment(Movable, _ParsedScalars):
     def set_reference(
         mut self, header: AlignmentHeader, name: StringSpan
     ) raises:
-        """Resolve a reference name against the header and store the matching
-        reference.
+        """Resolve the exact reference name in the header. An unknown name raises
+        an error.
         """
         self.set_reference(header, header.reference_id(name).or_else(-1))
 
     def set_mate_reference(mut self, header: AlignmentHeader, id: Int) raises:
-        """Select the mate reference by its zero-based ID in the header."""
+        """Set the mate reference by zero-based dictionary ID from the supplied
+        header. Set its position separately.
+        """
         if case .some(r) = header.reference(id):
             self._names(2, r.name)
             self._scalars.mate_id = id
@@ -279,7 +312,9 @@ struct DecodedAlignment(Movable, _ParsedScalars):
     def set_mate_reference(
         mut self, header: AlignmentHeader, name: StringSpan
     ) raises:
-        """Resolve and store the mate reference by name using the header."""
+        """Resolve the mate reference by name in the supplied header. An unknown
+        name raises an error.
+        """
         self.set_mate_reference(header, header.reference_id(name).or_else(-1))
 
     def clear_reference(mut self):
@@ -309,17 +344,21 @@ struct DecodedAlignment(Movable, _ParsedScalars):
         self._scalars.mapq = value
 
     def set_position(mut self, value: Optional[Position]) raises:
-        """Set a one-based alignment position or pass None for missing
-        coordinates.
+        """Set the one-based alignment position. Pass None for a missing position,
+        never zero.
         """
         self._scalars.pos = _checked_position(value)
 
     def set_mate_position(mut self, value: Optional[Position]) raises:
-        """Set the mate’s one-based position or pass None to clear it."""
+        """Set the mate’s one-based position independently of this read’s start.
+        Pass None to clear it.
+        """
         self._scalars.mate_pos = _checked_position(value)
 
     def set_sequence(mut self, bases: StringSpan) raises:
-        """Validate and copy sequence characters into owned storage."""
+        """Copy validated bases. After a length change, reconcile QUAL and CIGAR
+        before calling `validate()`.
+        """
         from .fields import _valid_sequence
 
         if not _valid_sequence(bases.as_bytes()):
@@ -328,7 +367,9 @@ struct DecodedAlignment(Movable, _ParsedScalars):
         self._fields.bases.extend(bases.as_bytes())
 
     def set_quality(mut self, scores: List[Byte]) raises:
-        """Copy numeric Phred scores. A score above 93 raises an error."""
+        """Copy numeric Phred scores in query order. Supply 30 for a score of 30,
+        rather than its ASCII encoding. Values above 93 raise.
+        """
         for score in scores:
             if score > 93:
                 raise Error("Invalid Phred score")
@@ -336,8 +377,8 @@ struct DecodedAlignment(Movable, _ParsedScalars):
         self._fields.scores.extend(Span(scores))
 
     def set_cigar(mut self, text: StringSpan) raises:
-        """Parse CIGAR text and replace the operation list and its length
-        statistics.
+        """Parse CIGAR text and recompute length statistics. Check agreement with
+        SEQ using `validate()` after editing.
         """
         from blazeseq.sam.scan import _check_cigar
 
@@ -348,21 +389,27 @@ struct DecodedAlignment(Movable, _ParsedScalars):
             self._fields.ops.append(op)
 
     def set_tag(mut self, key: StringSpan, value: Int) raises:
-        """Add or replace an integer tag with a two-character key."""
+        """Add or replace an integer tag by two-character key, for example
+        `set_tag("NM", 2)`.
+        """
         from .tags import _tag_key
 
         _ = _tag_key(key)
         self.set_tag_field(String(t"{key}:i:{value}"))
 
     def set_tag(mut self, key: StringSpan, value: StringSpan) raises:
-        """Add or replace a string tag with a two-character key."""
+        """Store a string as a Z tag. Use `set_tag_field()` for a typed character
+        or hexadecimal field.
+        """
         from .tags import _tag_key
 
         _ = _tag_key(key)
         self.set_tag_field(String(t"{key}:Z:{value}"))
 
     def set_tag(mut self, key: StringSpan, value: Float32) raises:
-        """Add or replace a floating-point tag with a two-character key."""
+        """Add or replace a floating-point tag. Pass the numeric value without a
+        SAM type prefix.
+        """
         from .tags import _tag_key
 
         _ = _tag_key(key)
@@ -371,7 +418,9 @@ struct DecodedAlignment(Movable, _ParsedScalars):
     def set_tag[
         d: DType
     ](mut self, key: StringSpan, values: List[Scalar[d]]) raises:
-        """Set a typed SAM B array. The element dtype determines its subtype."""
+        """Set a SAM B array. The list element type selects the subtype, for
+        example Int32 for signed 32-bit elements.
+        """
         from .tags import _tag_key, _subtype
 
         _ = _tag_key(key)
@@ -381,7 +430,9 @@ struct DecodedAlignment(Movable, _ParsedScalars):
         self.set_tag_field(field)
 
     def set_tag_field(mut self, field: StringSpan) raises:
-        """Insert or replace a single SAM field, including H, A and B types."""
+        """Parse a complete SAM field such as `XY:A:T`. Include the key and type
+        here, unlike the separate arguments to `set_tag()`.
+        """
         for c in field.as_bytes():
             if c == 9 or c == 10 or c == 13:
                 raise Error("Expected one auxiliary field")
@@ -443,14 +494,18 @@ struct DecodedAlignment(Movable, _ParsedScalars):
             fields.tags._copy_from(tags._store[], i)
 
     def replace[o: ImmOrigin](mut self, row: SamView[o]) raises:
-        """Validate before replacing any field of the previous alignment."""
+        """Validate and decode into this owner. A rejected row leaves all previous
+        fields intact.
+        """
         row.validate()
         row._decode_into(self, row._layout)
 
     def replace[
         o: ImmOrigin, h: ImmOrigin
     ](mut self, row: BamView[o, h]) raises:
-        """Validate before replacing any field of the previous alignment."""
+        """Validate and decode into this owner. A rejected row leaves all previous
+        fields intact.
+        """
         row._decode_into(self, row._checked_layout())
 
     # Private helpers
@@ -472,7 +527,9 @@ struct DecodedAlignment(Movable, _ParsedScalars):
 
 @fieldwise_init
 struct DecodedAlignmentView[o: ImmOrigin](ImplicitlyCopyable, _ParsedScalars):
-    """Read-only decoded alignment borrowing a batch field pool."""
+    """Borrow decoded fields from a batch. Finish using the row before clearing or
+    reusing its pool.
+    """
 
     # Compile-time members
     comptime Name[b: ImmOrigin] = type_of(Span[Self, b]()[0].qname())
@@ -608,7 +665,13 @@ struct _RowEnds(ImplicitlyCopyable):
 
 
 struct DecodedAlignmentBatch(Movable, Sized):
-    """Retainable ordered groups of pooled fields. Rows borrow their group."""
+    """Keep decoded rows in pooled storage for repeated field access.
+
+    Use a native SamBatch or BamBatch to keep the encoded representation.
+    A decoded batch owns its field pools and survives the next batch read.
+    Rows borrow those pools. To retain just one row, append it to another
+    decoded batch before reusing this one.
+    """
 
     var _groups: List[_DecodedPool]
 
@@ -617,7 +680,9 @@ struct DecodedAlignmentBatch(Movable, Sized):
         self._groups = List[_DecodedPool]()
 
     def __getitem__(self, i: Int) raises -> type_of(self._row(0, 0)):
-        """Borrow a zero-based row in logarithmic time in the group count."""
+        """Borrow a zero-based row in logarithmic time in the group count. Keep
+        the batch alive while reading its fields.
+        """
         if i < 0 or i >= len(self):
             raise Error("Invalid decoded batch index")
         var lo = 0
@@ -652,7 +717,9 @@ struct DecodedAlignmentBatch(Movable, Sized):
             pool.index.resize(1, zero)
 
     def append(mut self, row: DecodedAlignment) raises:
-        """Validate an edited record and copy its fields into this batch."""
+        """Validate an edited record and copy its fields into this batch. The
+        caller can then reuse the record.
+        """
         row.validate()
         self._append_fields(
             row._core(),
@@ -666,7 +733,9 @@ struct DecodedAlignmentBatch(Movable, Sized):
         )
 
     def append[o: ImmOrigin](mut self, row: DecodedAlignmentView[o]) raises:
-        """Copy a decoded row without serializing its fields."""
+        """Copy a borrowed decoded row into this pool without re-encoding it. The
+        source batch can then be released.
+        """
         self._append_fields(
             row._core(),
             row.qname(),

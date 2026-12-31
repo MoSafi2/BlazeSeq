@@ -26,8 +26,8 @@ struct BufferedSource[R: Reader](Movable):
     def __init__(
         out self, var reader: Self.R, capacity: Int, maximum: Int
     ) raises:
-        """Take a reader and set the initial and maximum buffer sizes in
-        bytes.
+        """Take a reader at its current position. Both buffer sizes count bytes.
+        Set the maximum at least as large as the initial size.
         """
         self.reader = BufferedReader(reader^, capacity)
         self.maximum = maximum
@@ -103,6 +103,9 @@ struct BufferedSource[R: Reader](Movable):
                 if len(header) and header[len(header) - 1] == 13:
                     header = header[: len(header) - 1]
                 if header != plus:
-                    raise self.error("Repeated description differs from header")
+                    raise self.error(
+                        "Repeated description differs from header. Use a bare "
+                        "+ or repeat the exact header text without its @."
+                    )
         self.failed = False
         return offsets

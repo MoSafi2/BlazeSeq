@@ -219,7 +219,9 @@ struct _Stream[S: WriterBackend](WriterBackend):
 
 
 struct AlignmentWriter[S: WriterBackend](Movable):
-    """Single-use scope. The header snapshot never borrows the input reader."""
+    """Open one output scope using a snapshot of the header. Later edits to the
+    source header do not change the output dictionary.
+    """
 
     var _scope: BufferedWriter[_Stream[Self.S]]
     var _header: ArcPointer[AlignmentHeader]
@@ -293,6 +295,20 @@ struct AlignmentWriter[S: WriterBackend](Movable):
 @fieldwise_init
 struct AlignmentWriterHandle[S: WriterBackend](Movable):
     """Write checked records within the lifetime of an alignment output scope.
+
+    Use `write()` for logical rows and conversion, or `write_raw()` for
+    compatible encoded input. Device downloads can still be pending when a
+    call returns. Check scope exit for deferred failures. A rejected logical
+    row can be fixed and resubmitted. Stop after an I/O or compression error.
+
+    ```mojo
+    from blazeseq import SamReader, BamWriter
+
+    var reader = SamReader("reads.sam")
+    with BamWriter("copy.bam", reader.header()) as writer:
+        while case .some(row) = reader.next_view():
+            writer.write(row)
+    ```
     """
 
     var _out: WriterHandle[_Stream[Self.S]]
@@ -308,7 +324,9 @@ struct AlignmentWriterHandle[S: WriterBackend](Movable):
             self._spare = _drain_download(self._out, self._header[])
 
     def flush(mut self) raises:
-        """Drain pending output and propagate errors before continuing."""
+        """Drain pending output, including deferred work, before continuing. A
+        failed flush ends usable output.
+        """
         self._drain()
         self._out.flush()
 
@@ -328,7 +346,10 @@ struct AlignmentWriterHandle[S: WriterBackend](Movable):
             self.write(row)
 
     def write[A: Alignment](mut self, row: A) raises:
-        """Serialize a logical alignment. Record errors leave output usable."""
+        """Validate and serialize an alignment in the writer’s format. For
+        example, pass a SAM row to a BAM writer for conversion. A rejected
+        record can be corrected and retried. Stop on output failure.
+        """
         self._drain()
         var id, mate = check(row, self._header[])
         if self._bam:
@@ -349,7 +370,35 @@ struct AlignmentWriterHandle[S: WriterBackend](Movable):
     def device_batches(
         mut self, ctx: DeviceContext
     ) raises -> _DeviceOutput[Self.S, origin_of(self)]:
-        """Bind the producing context for a series of native batch writes."""
+        """Write a stream of native device batches to BAM.
+
+        Use this scope to associate a single context with multiple downloads.
+        A write can queue a transfer before the previous batch is written.
+        The scope drains pending work on exit, so handle errors around the
+        entire scope. Use `write()` on host rows for format conversion.
+
+        Args:
+            ctx: Context ordering device writes and subsequent downloads.
+
+        Returns:
+            A scoped output handle accepting `write_raw(batch)`. Reuse device
+            storage on the same stream or flush before unordered reuse.
+
+        Raises:
+            Error: Output is SAM or the writer is unusable.
+
+        ```mojo
+        from blazeseq import BamReader, BamWriter
+        from max.gpu.host import DeviceContext
+
+        with DeviceContext() as ctx:
+            var stream = BamReader("input.bam").device_batches(ctx)
+            with BamWriter("output.bam", stream.header()) as writer:
+                with writer.device_batches(ctx) as sink:
+                    while case .some(batch) = stream.next_batch():
+                        sink.write_raw(batch)
+        ```
+        """
         self._out._state[].check()
         if not self._bam:
             raise Error("Cannot write raw BAM to SAM")
@@ -360,6 +409,9 @@ struct AlignmentWriterHandle[S: WriterBackend](Movable):
 
         Reuse the source on the same stream. Flush before unordered reuse.
         Deferred validation and transfer errors can surface on scope exit.
+
+        Keep the source buffers alive until queued reads complete. Call
+        `flush()` to surface pending failures before leaving the scope.
         """
         self._out._state[].check()
         if not self._bam:
@@ -620,6 +672,9 @@ def BamWriter(
 ) raises -> AlignmentWriter[FileWriter]:
     """Open BGZF-compressed BAM at a filesystem path. For coordinate-sorted
     input, enable index to produce a BAI or CSI sidecar.
+
+    Use the output path for the BAM data. Finish the scope successfully before
+    opening the data and its index.
     """
     return BamWriter(
         String(path),
@@ -638,8 +693,8 @@ def BamWriter(
     workers: Int = 1,
     level: Int = 6,
 ) raises -> AlignmentWriter[_BorrowedFile[origin_of(dst)]]:
-    """Write BGZF-compressed BAM to a borrowed file handle. The caller
-    retains the file.
+    """Write BGZF-compressed BAM to a borrowed file. Finish the writer scope
+    before reusing the still-open file.
     """
     return AlignmentWriter(
         _BorrowedFile(Pointer(to=dst)), header, True, True, workers, level, None
@@ -653,8 +708,8 @@ def BamWriter(
     workers: Int = 1,
     level: Int = 6,
 ) raises -> AlignmentWriter[_Memory[origin_of(dst)]]:
-    """Write BGZF-compressed BAM into the supplied byte list. Finish the
-    writer before reading the result.
+    """Append BGZF-compressed BAM to a byte list. Leave the writer scope to finish
+    the compressed stream before reading it.
     """
     return AlignmentWriter(
         _Memory(Pointer(to=dst)), header, True, True, workers, level, None
@@ -691,8 +746,8 @@ def SamWriter(
     level: Int = 6,
     bgzf: Bool = False,
 ) raises -> AlignmentWriter[_BorrowedFile[origin_of(dst)]]:
-    """Write SAM to a borrowed file handle. Enable bgzf to compress the
-    output.
+    """Write SAM to a borrowed file. Enable bgzf for indexed output. The file
+    remains open after writer completion.
     """
     return AlignmentWriter(
         _BorrowedFile(Pointer(to=dst)),
@@ -713,8 +768,8 @@ def SamWriter(
     level: Int = 6,
     bgzf: Bool = False,
 ) raises -> AlignmentWriter[_Memory[origin_of(dst)]]:
-    """Write SAM into a borrowed byte list, optionally compressed with BGZF.
-    Finish the writer before reading the result.
+    """Write SAM into a borrowed byte list. Enable bgzf for compression and exit
+    the scope before inspecting the final bytes.
     """
     return AlignmentWriter(
         _Memory(Pointer(to=dst)), header, False, bgzf, workers, level, None

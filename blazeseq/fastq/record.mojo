@@ -19,18 +19,12 @@ from blazeseq.io.writers import Writer
 
 
 struct Validator(Copyable):
-    """
-    Validator for optional ASCII and quality checks on FASTQ records.
+    """Check optional FASTQ byte constraints on an existing record or view.
 
-    Structure (@, +, seq/qual length) is validated in the parser hot loop; this
-    validator only runs optional ASCII and quality-range checks when enabled via
-    compile-time flags (check_ascii, check_quality). Used by FastqReader when those flags
-    are True; can also be used standalone on FastqRecord or FastqView.
-
-    Attributes:
-        check_ascii: If True, validate() requires all record bytes to be ASCII.
-        check_quality: If True, validate() checks quality bytes against quality_schema.
-        quality_schema: Bounds (LOWER, UPPER) and OFFSET for quality validation.
+    Use check_ascii for all record bytes and check_quality for the schema’s
+    quality range. FastqReader checks the @ and + markers and matching sequence
+    and quality lengths independently. A standalone validator only applies the
+    enabled byte checks.
     """
 
     var check_ascii: Bool
@@ -204,27 +198,24 @@ struct FastqRecord(
     Sized,
     Writable,
 ):
-    """A single FASTQ record (four lines: @id, sequence, +, quality).
+    """Own the identifier, sequence and encoded qualities of a FASTQ read.
 
-    Owned representation; safe to store in collections and reuse. Use `FastqView`
-    for zero-copy parsing when consuming immediately. The plus line is emitted as "+"
-    when writing; only id, sequence, and quality are stored. `phred_offset` is the
-    Phred offset (33 or 64) used to decode quality scores.
+    The ID excludes the leading @. Output uses a bare + separator. Use
+    FastqView for immediate access or keep an owned record across reads.
 
-    Attributes:
-        id: Read identifier (id line content after the '@'; stored without leading '@').
-        sequence: Sequence line.
-        quality: Quality line (same length as sequence).
-        phred_offset: Phred offset for `phred_scores()` (e.g. 33 for Sanger).
+    Equality and hashing use sequence bytes alone. Reads with different
+    identifiers and qualities can compare equal. Compare those fields
+    explicitly when identifying individual reads.
 
-    Example:
-        ```mojo
-        from blazeseq import FastqRecord
-        from blazeseq.fastq.quality_schema import generic_schema
-        var rec = FastqRecord("read1", "ACGT", "IIII", generic_schema)
-        print(rec.id())
-        print(rec.phred_scores())
-        ```
+    ```mojo
+    from blazeseq import FastqRecord
+
+    var a = FastqRecord("one", "AC", "II")
+    var b = FastqRecord("two", "AC", "!!")
+    print(a == b)  # True
+    print(a.id() == b.id())  # False
+    print(a.phred_scores())
+    ```
     """
 
     var _data: Store[Byte]
@@ -248,8 +239,9 @@ struct FastqRecord(
         quality: String,
         schema: QualitySchema = generic_schema,
     ) raises:
-        """Copy the identifier, sequence and encoded quality strings using
-        the supplied quality schema.
+        """Copy a marker-free ID, bases and encoded quality text. For example,
+        `FastqRecord("r1", "AC", "II")` stores Phred+33 by default. This
+        constructor records the schema without validating the fields.
         """
         self = Self(
             id.as_bytes(),
@@ -266,8 +258,8 @@ struct FastqRecord(
         quality: Span[Byte, _],
         phred_offset: Int8 = 33,
     ):
-        """Copy three byte spans with an explicit Phred offset. The default
-        is Phred+33.
+        """Copy the ID, sequence and encoded quality bytes. The default offset is
+        33. Use the schema overload for Solexa scoring.
         """
         self._data = Store[Byte]._pack(id, sequence, quality)
         self._id_end = len(id)
@@ -276,10 +268,19 @@ struct FastqRecord(
         self._is_solexa = False
 
     def __init__(out self, fast_str: String) raises:
-        """Parse one four-line FASTQ string including its @ and + markers."""
+        """Extract fields from a four-line string for convenience.
+
+        After trimming surrounding whitespace, the input must have four lines.
+        The constructor strips an optional leading @ from the ID, ignores line
+        three and trims the fields. It accepts unequal sequence and quality
+        lengths. Use FastqReader for structural validation.
+        """
         var seqs = fast_str.strip().split("\n")
         if len(seqs) != 4:
-            raise Error("Sequence does not seem to be valid")
+            raise Error(
+                "Sequence does not seem to be valid. "
+                "Expected four FASTQ lines (ID, sequence, +, quality)."
+            )
         # A complete FASTQ string includes the header marker. The field
         # constructors and reader store just the ID, which may itself start with @.
         var header = seqs[0].strip()
@@ -297,14 +298,16 @@ struct FastqRecord(
         var quality: BString,
         phred_offset: Int8,
     ):
-        """Pack the supplied byte strings with the specified Phred offset."""
+        """Pack the supplied byte strings with an explicit ASCII offset. Use the
+        schema overload for Solexa scoring.
+        """
         self = Self(
             id.as_span(), sequence.as_span(), quality.as_span(), phred_offset
         )
 
     def __init__(out self, row: FastqView):
-        """Copy a borrowed row before advancing its reader or reusing its
-        batch.
+        """Copy a borrowed row and its quality encoding before advancing the
+        reader or refilling its batch.
         """
         self = Self(
             row._id_bytes().as_imm(),
@@ -350,8 +353,8 @@ struct FastqRecord(
         return self.view().sequence()
 
     def quality(self) -> type_of(self.view().quality()):
-        """Borrow encoded quality characters. Use phred_scores() for numeric
-        values.
+        """Borrow the encoded quality text. For Phred+33, `I` represents 40. Use
+        `phred_scores()` for numeric values.
         """
         return self.view().quality()
 
@@ -366,8 +369,9 @@ struct FastqRecord(
         return self.view().phred_scores()
 
     def phred_scores(self, offset: UInt8) raises -> List[Byte]:
-        """Subtract the supplied ASCII offset instead of using the stored
-        encoding. A byte below the offset raises an error.
+        """Override the stored encoding by subtracting this ASCII offset. A byte
+        below the offset raises. Use the no-argument overload for schema-aware
+        conversion.
         """
         return self.view().phred_scores(offset)
 
@@ -408,17 +412,7 @@ struct FastqRecord(
         hasher.update(self.view()._sequence_bytes())
 
     def __eq__(self, other: Self) -> Bool:
-        """Compare sequence bytes only. Identifiers and qualities are ignored.
-        Hashing follows the same rule.
-
-        ```mojo
-        from blazeseq import FastqRecord
-
-        var a = FastqRecord("one", "AC", "II")
-        var b = FastqRecord("two", "AC", "!!")
-        print(a == b)  # True
-        ```
-        """
+        """Compare sequence bytes only, ignoring identifiers and qualities."""
         return self.sequence() == other.sequence()
 
     def __ne__(self, other: Self) -> Bool:
@@ -447,26 +441,20 @@ struct _Ranges(TrivialRegisterPassable):
 struct FastqView[mut: Bool, //, origin: Origin[mut=mut]](
     Deinitable, Movable, Sized, TrivialRegisterPassable, Writable
 ):
-    """Zero-copy reference to a FASTQ record inside the parser's buffer.
+    """Borrow a read from its parser, batch or caller-owned byte spans.
 
-    Lifetime: Valid only until the next parser read or buffer mutation. Do not
-    store in collections (e.g. `List`); consume or copy to `FastqRecord` promptly.
-    Not thread-safe. Use for maximum parsing throughput when processing
-    immediately; use `FastqRecord` when you need to store or reuse records.
+    Finish using the fields before the next read or buffer mutation.
+    Copy with `FastqRecord(view)` if the read must survive that change.
+    Quality bytes retain their input encoding.
 
-    Attributes:
-        id, sequence, quality: Spans into the parser buffer (id is identifier without leading '@').
-        phred_offset: Phred offset (33 or 64) for quality decoding.
+    ```mojo
+    from blazeseq import FastqReader, FastqRecord
 
-    Example:
-        ```mojo
-        from blazeseq import FastqReader, FileReader
-        from std.pathlib import Path
-        var parser = FastqReader[FileReader](FileReader(Path("data.fastq")), "generic")
-        for view in parser.views():
-            _ = view.id()
-            _ = view.sequence()
-        ```
+    var reader = FastqReader("reads.fq")
+    if case .some(view) = reader.next_view():
+        var saved = FastqRecord(view)
+        print(saved.id())
+    ```
     """
 
     comptime _Span = Span[Byte, Self.origin]
@@ -487,8 +475,8 @@ struct FastqView[mut: Bool, //, origin: Origin[mut=mut]](
         quality: Span[Byte, Self.origin],
         phred_offset: UInt8 = 33,
     ):
-        """Borrow identifier, sequence and quality bytes. Supply the ASCII
-        score offset if the input uses Phred+64.
+        """Borrow ID, sequence and encoded qualities from caller-owned storage.
+        Keep all three spans live and supply offset 64 for Phred+64 input.
         """
         self._data = id
         self._seq_column = sequence
@@ -575,7 +563,27 @@ struct FastqView[mut: Bool, //, origin: Origin[mut=mut]](
 
     @inline(.always)
     def phred_scores(self) raises -> List[Byte]:
-        """Decode Phred scores, converting Solexa log odds only on request."""
+        """Decode quality characters using the read’s own encoding.
+
+        Use `quality()` to inspect the original text without allocating.
+        This overload converts Solexa log odds to Phred. Passing an explicit
+        offset instead performs simple subtraction.
+
+        Returns:
+            An owned list of numeric scores in sequence order.
+
+        Raises:
+            Error: A byte falls below the Phred offset or outside the
+                supported Solexa range.
+
+        ```mojo
+        from blazeseq import FastqRecord
+
+        var read = FastqRecord("r1", "AC", "!I")
+        var scores = read.view().phred_scores()
+        print(scores[0], scores[1])  # 0 40
+        ```
+        """
         if not self._is_solexa:
             return self.phred_scores(self._phred_offset)
         var scores = self._quality_bytes()
@@ -589,7 +597,18 @@ struct FastqView[mut: Bool, //, origin: Origin[mut=mut]](
 
     @inline(.always)
     def phred_scores(self, offset: UInt8) raises -> List[Byte]:
-        """Return Phred quality scores using the given offset (e.g. 33 or 64).
+        """Subtract a fixed ASCII offset from every quality byte.
+
+        Use the no-argument overload for schema-aware Solexa conversion.
+
+        Args:
+            offset: ASCII value for score zero, commonly 33 or 64.
+
+        Returns:
+            One numeric byte per quality character.
+
+        Raises:
+            Error: A quality byte is smaller than the supplied offset.
         """
         var scores = self._quality_bytes()
         var output = List[Byte](length=len(scores), fill=0)

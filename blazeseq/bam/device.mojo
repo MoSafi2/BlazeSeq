@@ -12,7 +12,13 @@ struct _Spare(Movable):
 
 
 struct DeviceBamBatch(Movable):
-    """Owned device buffers. Numeric reference IDs use the source dictionary."""
+    """Own encoded BAM records and byte boundaries on the device.
+
+    Use num_records and num_bytes for the live prefix. A reused buffer can
+    have spare capacity. Keep the source reference dictionary for resolving
+    IDs after download. Call `copy_to_host(ctx)` and then `view()` on the
+    staging owner to check framing before accessing rows.
+    """
 
     var data: DeviceBuffer[.uint8]
     """Contiguous encoded BAM records including their length prefixes."""
@@ -41,7 +47,34 @@ struct DeviceBamBatch(Movable):
         self.offsets = offsets^
 
     def copy_to_host(self, ctx: DeviceContext) raises -> StagedBamBatch:
-        """Return readable pinned storage. Use view() to check framing."""
+        """Download the live BAM bytes and row boundaries to pinned host memory.
+
+        The transfer completes before return. Call `view()` on the result to
+        check framing and borrow the rows. Keep the staging object alive
+        while using that view. Field decoding remains separate.
+
+        Args:
+            ctx: Context that orders the download after device writes.
+
+        Returns:
+            A `StagedBamBatch` containing encoded BAM records in device order.
+
+        Raises:
+            Error: The live counts exceed the buffers or the transfer fails.
+
+        ```mojo
+        from blazeseq import BamReader
+        from max.gpu.host import DeviceContext
+
+        var reader = BamReader("reads.bam")
+        with DeviceContext() as ctx:
+            var stream = reader^.device_batches(ctx)
+            if case .some(batch) = stream.next_batch():
+                var host = batch.copy_to_host(ctx)
+                var rows = host.view()
+                print(len(rows), len(rows.encoded_record(0)))
+        ```
+        """
         self._check_extents()
         var host = StagedBamBatch(
             ctx.enqueue_create_host_buffer[.uint8](self.num_bytes),
@@ -85,7 +118,9 @@ struct DeviceBamBatch(Movable):
 
 @fieldwise_init
 struct StagedBamBatch(Movable):
-    """Pinned storage for complete records with N + 1 byte offsets."""
+    """Keep complete encoded records in pinned host memory. N records use N + 1
+    offsets, including the exclusive end.
+    """
 
     var data: HostBuffer[.uint8]
     """Contiguous encoded BAM records including their length prefixes."""
@@ -93,7 +128,9 @@ struct StagedBamBatch(Movable):
     """Byte boundaries for each row, including a final exclusive end offset."""
 
     def __init__(out self, batch: BamBatch, ctx: DeviceContext) raises:
-        """Stage a batch without decoding it or completing deferred checks."""
+        """Copy native bytes and offsets into pinned memory. Deferred field errors
+        remain possible after staging.
+        """
         var data = ctx.enqueue_create_host_buffer[.uint8](batch.encoded_size())
         var offsets = ctx.enqueue_create_host_buffer[.int64](len(batch) + 1)
         ctx.synchronize()
@@ -106,7 +143,9 @@ struct StagedBamBatch(Movable):
     ) raises -> type_of(
         BamBatchView(self.data.as_span(), self.offsets.as_span())
     ):
-        """Check boundaries, then borrow the pinned records."""
+        """Check framing and borrow the pinned records. Keep the staging owner
+        alive and validate fields separately.
+        """
         return BamBatchView(self.data.as_span(), self.offsets.as_span())
 
     def to_device(self, ctx: DeviceContext) raises -> DeviceBamBatch:

@@ -10,7 +10,12 @@ from blazeseq.io import Reader, FileReader, GzipReader
 
 @fieldwise_init
 struct PairError(Copyable, Writable):
-    """Failure of a paired read, including the pair number and affected mate."""
+    """Failure of a paired read, including the pair number and affected mate.
+
+    Use kind to distinguish MISMATCH (one mate ended early), READ (inspect side
+    and detail) and INCOMPLETE (iteration stopped early). The number is
+    one-based. A side of zero applies to the pair as a whole.
+    """
     comptime MISMATCH = 1
     """One stream ended before its mate."""
     comptime INCOMPLETE = 2
@@ -33,12 +38,19 @@ struct PairError(Copyable, Writable):
         writer.write(self.detail, " at pair ", self.number)
         if self.side:
             writer.write(" (R", self.side, ")")
+        if self.kind == Self.INCOMPLETE:
+            writer.write(
+                ". Read both mates to EOF or use next_view() for a preview."
+            )
 
 
 struct PairedFastqReader[
     L: Reader = GzipReader[FileReader], R: Reader = GzipReader[FileReader]
 ](Movable):
     """Read two FASTQ streams in lockstep by position. IDs are not compared.
+
+    For example, IDs A,B in R1 and B,A in R2 produce pairs (A,B) and (B,A).
+    Compare normalized identifiers yourself when mate identity matters.
 
     Use next_view() to allow early stopping. A with block checks on normal
     exit that both streams reached EOF. Breaking early raises PairError
@@ -68,8 +80,8 @@ struct PairedFastqReader[
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = FASTQ_MAX_CAPACITY,
     ) raises:
-        """Take two byte readers and apply the same quality schema and buffer
-        limits to both.
+        """Take two byte readers at their current positions. Both mates use the
+        same schema and buffer limits.
         """
         self._left = FastqReader[Self.L](
             left^, schema, capacity=capacity, max_capacity=max_capacity
@@ -93,8 +105,8 @@ struct PairedFastqReader[
         capacity: Int = DEFAULT_CAPACITY,
         max_capacity: Int = FASTQ_MAX_CAPACITY,
     ) raises:
-        """Open mate files with a shared decompression thread budget. Both
-        streams use the same schema.
+        """Open both files with one shared decompression thread budget. Both mates
+        must use the selected quality schema.
         """
         _validate_limits(capacity, max_capacity)
         if threads < 0 or threads > 4294967295:
@@ -134,9 +146,26 @@ struct PairedFastqReader[
             FastqView[origin=type_of(self._right.src.reader.view()).origin],
         ]
     ]:
-        """Borrow the next pair until either stream advances. Return None
-        only at joint EOF. Raise PairError for unequal counts or a read
-        failure.
+        """Borrow a pair of reads at the same ordinal position.
+
+        IDs are not compared. Process both views before the next call.
+        Read until None to check that the files have equal record counts.
+        A single call is useful for previewing a pair without that guarantee.
+
+        Returns:
+            Left and right views, or None when both files end together.
+
+        Raises:
+            PairError: A read failed or only one input ended. The error
+                identifies the pair number and side. Later calls repeat it.
+
+        ```mojo
+        from blazeseq import PairedFastqReader
+
+        var pairs = PairedFastqReader("reads_R1.fq", "reads_R2.fq")
+        if case .some(pair) = pairs.next_view():
+            print(pair[0].id(), pair[1].id())
+        ```
         """
         self.check()
         if self._finished:
@@ -176,8 +205,9 @@ struct PairedFastqReader[
         return False
 
     def __exit__(self) raises PairError:
-        """Report stored errors or incomplete iteration without draining
-        either stream.
+        """On normal exit, raise the stored failure or report incomplete
+        iteration. Use `next_view()` outside a scope for intentional early
+        exit.
         """
         self.check()
         if not self._finished:

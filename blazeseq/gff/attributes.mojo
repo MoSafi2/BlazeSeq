@@ -233,7 +233,9 @@ from blazeseq.io.fields import field_error
 
 @fieldwise_init
 struct Gff3AttributeView[O: ImmOrigin](Copyable, Movable):
-    """Attribute lookup only scans as far as the first matching value."""
+    """Scan only through the first match for a single lookup. A malformed later
+    attribute can still fail full parsing.
+    """
 
     var raw: Span[Byte, Self.O]
     """Borrowed bytes of the attributes column."""
@@ -245,8 +247,28 @@ struct Gff3AttributeView[O: ImmOrigin](Copyable, Movable):
         return {self.raw, self.ctx, 0}
 
     def get_all(self, var key: String) -> AttributeValues[Self.O, False]:
-        """Scan matching values lazily. Use next_value() to distinguish
-        malformed input from exhaustion.
+        """Scan every value for a key without building an attribute index.
+
+        For `Parent=a,b`, this yields two values. An escaped comma inside a
+        value stays part of that value. Use `get()` for the first match or
+        `to_owned()` for repeated lookups after the reader advances.
+
+        Args:
+            key: Attribute name to match after decoding.
+
+        Returns:
+            A cursor borrowing the column. Its `next_value()` returns an owned
+            value, None when exhausted, or raises ParseError on malformed input.
+
+        ```mojo
+        from blazeseq import Gff3Reader
+
+        var reader = Gff3Reader("features.gff3")
+        while case .some(row) = reader.next_view():
+            var parents = row.attributes().get_all("Parent")
+            while case .some(parent) = parents.next_value():
+                print(parent)
+        ```
         """
         return {self.items(), key^, self.raw[:0], 1}
 
@@ -279,5 +301,7 @@ struct Gff3AttributeView[O: ImmOrigin](Copyable, Movable):
 
 
 def parse_gff3_attributes(span: Span[Byte, _]) raises -> Gff3Attributes:
-    """Parse a GFF3 attributes column into owned values."""
+    """Decode the entire GFF3 attributes column into owned values. Use the row’s
+    attribute view for a single lazy lookup.
+    """
     return Gff3AttributeView(span, ParseContext(0, 0, 0))._materialize()

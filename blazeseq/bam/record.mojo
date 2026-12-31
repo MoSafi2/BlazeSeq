@@ -86,6 +86,8 @@ struct BamView[
     Indexing checks the selected score or operation. Ordinary iteration
     checks the whole field first. Use cursor() for incremental checks or
     checked() to reuse a validated field. Use validate() for the entire row.
+
+    Copying preserves the encoding and any deferred checks.
     """
 
     comptime Record = BamRecord
@@ -168,14 +170,18 @@ struct BamView[
     def reference_name[
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
-        """Borrow the reference name, empty when absent."""
+        """Borrow the resolved reference name. An empty name means the reference
+        is absent.
+        """
         var _, name = self._checked_reference(False)
         return name.text(self._references)
 
     def mate_reference_name[
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
-        """Borrow the mate reference name, resolving SAM equals notation."""
+        """Borrow the mate name resolved from its dictionary ID. A mate on the
+        same reference yields that reference’s name.
+        """
         var _, name = self._checked_reference(True)
         return name.text(self._references)
 
@@ -226,7 +232,9 @@ struct BamView[
         record._replace[BAM](self._data, self._references, layout)
 
     def to_record(self) -> BamRecord:
-        """Copy the body and referenced names into an independent owner."""
+        """Copy the encoded body and referenced names before advancing. Call
+        `validate()` separately for deferred checks.
+        """
         return BamRecord(self)
 
     # Public methods
@@ -256,7 +264,10 @@ struct BamView[
 
 
 struct BamRecord(_BamScalars, _EncodedRecord):
-    """Own the BAM body and its reference names in one reusable allocation."""
+    """Own the encoded BAM body and reference names independently of the reader. A
+    retained row can still have malformed fields. Call `validate()` to finish
+    checking it, or use `next_decoded()` on the reader for editable fields.
+    """
 
     comptime _DataOrigin[borrow: ImmOrigin] = origin_of(
         Span[Self, borrow]()[0]._data[0]
@@ -334,14 +345,18 @@ struct BamRecord(_BamScalars, _EncodedRecord):
     def reference_name[
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
-        """Borrow the reference name, empty when absent."""
+        """Borrow the resolved reference name. An empty name means the reference
+        is absent.
+        """
         var _, name = self._checked_reference(False)
         return name.text(Span(self._data))
 
     def mate_reference_name[
         borrow: ImmOrigin
     ](ref[borrow] self) raises -> Self.ReferenceName[borrow]:
-        """Borrow the mate reference name, resolving SAM equals notation."""
+        """Borrow the mate name resolved from its dictionary ID. A mate on the
+        same reference yields that reference’s name.
+        """
         var _, name = self._checked_reference(True)
         return name.text(Span(self._data))
 
@@ -354,7 +369,9 @@ struct BamRecord(_BamScalars, _EncodedRecord):
         return self._layout.quality(self._body())
 
     def cigar[borrow: ImmOrigin](ref[borrow] self) raises -> Self.Cigar[borrow]:
-        """Borrow the logical CIGAR for typed iteration and formatting."""
+        """Borrow logical operations in alignment order. Use `checked()` for
+        whole-field validation before repeated access.
+        """
         return self._layout.cigar_view(self._body())
 
     def _expanded_cigar(self) -> Bool:

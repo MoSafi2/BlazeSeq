@@ -8,8 +8,8 @@ from std.sys.info import CompilationTarget, num_logical_cores
 
 
 def budget(threads: Int) raises -> Int:
-    """Validate a worker count. Zero requests the available logical core
-    count.
+    """Resolve zero to the available logical core count. Positive values request
+    that many workers. Values outside 0 through 4294967295 raise.
     """
     if threads < 0 or threads > 4294967295:
         raise Error("Invalid thread count")
@@ -52,7 +52,9 @@ struct Parallel(Movable):
     def __init__(
         out self, var lib: OwnedDLHandle, file: FileHandle, workers: Int
     ) raises:
-        """Create a parallel decoder for the supplied file and worker count."""
+        """Create a file decoder using the supplied library and worker count. Use
+        `open_parallel()` to handle an unavailable backend.
+        """
         self.lib = lib^
         self.workers = workers
         self.handle = 0

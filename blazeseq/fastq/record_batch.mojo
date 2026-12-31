@@ -7,7 +7,13 @@ from max.gpu.host import DeviceBuffer, DeviceContext, HostBuffer
 
 from .device import _Buffers, _Layout, _Projection, _copy_live, _download
 from .device_view import FastqBatchView, _FastqArg, _dtype
-from .packed import Encoding, PackedDnaView, _elements, _valid_dna
+from .packed import (
+    Encoding,
+    PackedDnaView,
+    _elements,
+    _INVALID_BASE,
+    _valid_dna,
+)
 from .record import FastqRecord, FastqView
 from .staging import _Slot
 from .storage import Store
@@ -25,9 +31,13 @@ bytes.
 struct FastqBatch(Copyable, Deinitable, Sized, Writable):
     """Own a batch of reads in contiguous host columns.
 
-    Indexing and iteration borrow rows until the batch changes. Use get_record()
-    for an independent copy. Refill the same batch to reuse its allocations.
-    The final batch can contain fewer rows than the requested limit.
+    With 1,025 reads and a limit of 1,024, the last successful refill contains
+    one read. The next refill returns False and leaves that read in place. Use
+    the return value to stop.
+
+    Indexing and iteration borrow rows until the batch changes. Use
+    `get_record()` for an independent copy. Refill the same batch to reuse
+    its allocations.
 
     ```mojo
     from blazeseq import FastqReader, FastqBatch
@@ -55,8 +65,10 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         avg_read_length: Int = 160,
         quality_offset: Byte = 33,
     ) raises:
-        """Reserve space for a batch. Capacity counts reads and average
-        lengths estimate bytes per read for the initial allocation.
+        """Reserve initial storage in reads and estimated bytes per field per
+        read. These estimates do not set a maximum batch size. Set
+        `quality_offset=64` before adding Phred+64 or Solexa reads to an
+        empty batch. The default offset is 33.
         """
         var width = max(8, max(avg_id_length, avg_read_length))
         if (
@@ -85,8 +97,9 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
             self.add(record)
 
     def clear(mut self):
-        """Drop all rows while retaining allocated storage for the next
-        batch.
+        """Remove all rows and keep allocations for reuse. Finish borrowed access
+        first or retain a copy with `get_record()`. The configured quality
+        offset is preserved.
         """
         self._id_bytes.used = 0
         self._sequence_bytes.used = 0
@@ -95,23 +108,32 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         self._ends.used = 0
 
     def add(mut self, record: FastqRecord) raises:
-        """Copy a record into the batch. Sequence and quality lengths must
-        match and the quality encoding must be compatible.
+        """Copy an owned read. Its sequence and quality lengths must agree and its
+        encoding must match the batch’s other reads.
         """
         self.add(record.view())
 
     def add(mut self, record: FastqView) raises:
-        """Copy a borrowed row before its source advances. Inconsistent field
-        lengths or quality encoding raise an error.
+        """Copy a borrowed read before advancing its source. Mismatched field
+        lengths or an incompatible batch quality encoding raise.
         """
         # Validate every row before touching lengths, capacities or endpoints.
         var id = record._id_bytes()
         var seq = record._sequence_bytes()
         var qual = record._quality_bytes()
         if len(seq) != len(qual):
-            raise Error("Sequence and quality lengths differ")
+            raise Error(
+                "Sequence and quality lengths differ. "
+                "Supply one encoded quality byte per base."
+            )
         if record._phred_offset != self._quality_offset:
-            raise Error("Quality offset mismatch")
+            raise Error(
+                "Quality offset mismatch. Batch expects ",
+                Int(self._quality_offset),
+                ", read uses ",
+                Int(record._phred_offset),
+                ". Start a new batch with the matching quality_offset.",
+            )
         if (
             len(self) >= Int.max // 8
             or len(id) > Int.max - len(self._id_bytes)
@@ -119,7 +141,10 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         ):
             raise Error("Batch size overflow")
         if len(self) and self._is_solexa != record._is_solexa:
-            raise Error("Quality encoding mismatch")
+            raise Error(
+                "Quality encoding mismatch. "
+                "Keep Solexa and Phred scores in separate batches."
+            )
         self._is_solexa = record._is_solexa
         self._id_bytes.extend(id)
         self._sequence_bytes.extend(seq)
@@ -128,13 +153,40 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         self._ends.push(Int64(len(self._sequence_bytes)))
 
     def to_device(self, ctx: DeviceContext) raises -> DeviceFastqBatch:
-        """Synchronously upload all raw FASTQ fields."""
+        """Upload all three FASTQ fields and wait for the transfer.
+
+        Use this overload when you already have a host batch and need the
+        identifiers on the device. To omit fields, select a layout such as
+        `to_device[Seq[Encoding.raw]](ctx)`. For file input that goes straight
+        to the GPU, start with `FastqReader.device_batches()`.
+
+        Args:
+            ctx: Device context for allocation and transfer.
+
+        Returns:
+            An independent `DeviceFastqBatch` with raw, unpacked sequences.
+
+        Raises:
+            Error: An empty batch cannot be uploaded. Staging and device
+                transfers can also fail.
+
+        ```mojo
+        from blazeseq import FastqReader
+        from max.gpu.host import DeviceContext
+
+        var reader = FastqReader("reads.fq")
+        with DeviceContext() as ctx:
+            if case .some(batch) = reader.next_batch():
+                var device = batch.to_device(ctx)
+                print(len(device), device.seq_len)
+        ```
+        """
         return upload_batch_to_device(self, ctx)
 
     def to_device[B: _Layout](self, ctx: DeviceContext) raises -> B:
         """Upload selected columns and wait until they are ready on the device.
 
-        Choose Seq for bases, Qual for scores or Both to omit identifiers.
+        Use Seq for bases, Qual for encoded qualities or Both to omit IDs.
         The default overload uploads all fields. Empty batches and unsupported
         bases for a packed encoding raise an error. Downloading packed columns
         keeps their encoding. Index a packed read to decode an ASCII base.
@@ -159,7 +211,7 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
             raise Error("Cannot transfer an empty FastqBatch")
         comptime if B.encoding != Encoding.raw:
             if not _valid_dna[B.encoding](self._sequence_bytes.span()):
-                raise Error("Unsupported base for selected DNA encoding")
+                raise Error(_INVALID_BASE)
         # Reserve the exact batch once. Share the stream's packed-block
         # writer and preserve read boundaries across partially filled words.
         var slot = _Slot[B](ctx)
@@ -185,7 +237,12 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         )
 
     def stage(self, ctx: DeviceContext) raises -> StagedFastqBatch:
-        """Copy this batch into owned, pinned host buffers."""
+        """Copy a nonempty batch into owned pinned host buffers.
+
+        Stage separately when preparing host data ahead of upload. The original
+        batch can then be reused. Calling `staged^.to_device(ctx)` consumes the
+        staging owner. Use `to_device(ctx)` directly for an immediate upload.
+        """
         return stage_batch_to_host(self, ctx)
 
     def num_records(self) -> Int:
@@ -219,7 +276,9 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         )
 
     def __getitem__(self, i: Int) raises -> type_of(self._view(0)):
-        """Borrow a zero-based row. Use get_record for an owned copy."""
+        """Borrow a zero-based row until the batch changes. Out-of-range indices
+        raise. Use `get_record()` for an independent copy.
+        """
         return self.get_ref(i)
 
     def __iter__(ref[_] self) -> _FastqRows[origin_of(self)]:
@@ -227,8 +286,30 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
         return _FastqRows(Pointer(to=self), 0)
 
     def get_record(self, index: Int) raises -> FastqRecord:
-        """Copy the zero-based row into independent storage. An invalid index
-        raises an error.
+        """Copy one read so it survives a batch refill.
+
+        Use `batch[index]` to inspect a row without allocating. Copy just the
+        rows you need to keep instead of converting the entire batch with
+        `to_records()`.
+
+        Args:
+            index: Zero-based row number.
+
+        Returns:
+            An owned FASTQ record independent of the batch.
+
+        Raises:
+            Error: The index is negative or outside the live rows.
+
+        ```mojo
+        from blazeseq import FastqReader
+
+        var reader = FastqReader("reads.fq")
+        if case .some(var batch) = reader.next_batch():
+            var first = batch.get_record(0)
+            batch.clear()
+            print(first.id())
+        ```
         """
         return FastqRecord(self.get_ref(index))
 
@@ -292,7 +373,13 @@ struct FastqBatch(Copyable, Deinitable, Sized, Writable):
 
 @fieldwise_init
 struct Fastq[e: Int = Encoding.raw](_Layout):
-    """All FASTQ fields, with optional packed sequence storage."""
+    """Keep identifiers, sequences and encoded qualities together on the device.
+
+    Use `copy_columns_to_host()` to download selected columns with packed bases
+    preserved. Use `copy_to_host()` for a complete FastqBatch with unpacked
+    bases, or `to_records()` for independent records. Projected uploads omit
+    identifiers and cannot reconstruct them.
+    """
 
     comptime View = FastqBatchView[Self.e]
     """Kernel argument type borrowing the selected columns."""
@@ -386,7 +473,36 @@ struct Fastq[e: Int = Encoding.raw](_Layout):
     def copy_columns_to_host[
         P: _Projection
     ](self, ctx: DeviceContext) raises -> P.Host:
-        """Download a matching projection without decoding packed bases."""
+        """Download selected columns and wait until the host can read them.
+
+        Choose this when you only need bases or qualities. Identifiers stay
+        on the device. For full rows with identifiers, use `copy_to_host()`.
+
+        Parameters:
+            P: `Seq`, `Qual` or `Both` projection. A sequence projection
+                must match the device batch’s encoding at compile time.
+
+        Args:
+            ctx: Context ordering the download after earlier writes.
+
+        Returns:
+            Host columns in read order. Packed bases stay packed.
+
+        Raises:
+            Error: Host allocation, transfer or synchronization fails.
+
+        ```mojo
+        from blazeseq import FastqReader, Qual
+        from max.gpu.host import DeviceContext
+
+        var reader = FastqReader("reads.fq")
+        with DeviceContext() as ctx:
+            var stream = reader.device_batches(ctx)
+            if case .some(batch) = stream.next_batch():
+                var qualities = batch.copy_columns_to_host[Qual](ctx)
+                print(qualities.quality_offset, len(qualities[0]))
+        ```
+        """
         return _download[P](
             ctx,
             self._buffers(),
@@ -406,7 +522,32 @@ struct Fastq[e: Int = Encoding.raw](_Layout):
         return out^
 
     def copy_to_host(self, ctx: DeviceContext) raises -> FastqBatch:
-        """Synchronize and reconstruct only the live records, decoding packed bases.
+        """Rebuild a complete host batch, unpacking bases if needed.
+
+        This synchronizes the context. The returned batch owns its storage,
+        so it can outlive the device buffers. Indexing the host batch still
+        borrows a row. Use `get_record()` to keep just that row.
+
+        Args:
+            ctx: Context used to download the live rows.
+
+        Returns:
+            A `FastqBatch` with identifiers, sequences and encoded qualities.
+
+        Raises:
+            Error: Allocation, transfer or synchronization fails.
+
+        ```mojo
+        from blazeseq import FastqReader
+        from max.gpu.host import DeviceContext
+
+        var reader = FastqReader("reads.fq")
+        with DeviceContext() as ctx:
+            var stream = reader.device_batches(ctx)
+            if case .some(batch) = stream.next_batch():
+                var host = batch.copy_to_host(ctx)
+                print(host[0].id(), host[0].sequence())
+        ```
         """
         var n = self.num_records
         var bases = Int(self.seq_len)
@@ -444,15 +585,17 @@ struct Fastq[e: Int = Encoding.raw](_Layout):
         return out^
 
     def to_records(self, ctx: DeviceContext) raises -> List[FastqRecord]:
-        """Download all columns and materialize independent FASTQ records on
-        the host.
+        """Download every field, unpack bases and allocate independent host
+        records. Use `copy_to_host()` for one columnar batch.
         """
         return self.copy_to_host(ctx).to_records()
 
 
 @fieldwise_init
 struct StagedFastqBatch:
-    """Owned pinned host buffers, ready for a synchronized device upload."""
+    """Own pinned copies of the FASTQ columns. Calling `to_device()` consumes this
+    staging owner and waits for upload completion.
+    """
 
     var num_records: Int
     """Live row count, excluding unused capacity."""
@@ -517,7 +660,8 @@ def download_device_batch_to_staged(
 def stage_batch_to_host(
     batch: FastqBatch, ctx: DeviceContext
 ) raises -> StagedFastqBatch:
-    """Copy a nonempty CPU batch into pinned host buffers, retaining metadata.
+    """Copy a nonempty batch and its encoding metadata into pinned host storage.
+    Use `batch.stage(ctx)` for the method form.
     """
     var n = batch.num_records()
     if n == 0:

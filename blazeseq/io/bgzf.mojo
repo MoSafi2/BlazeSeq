@@ -57,7 +57,14 @@ def _block_size(header: Span[Byte, _]) raises -> Int:
 
 
 struct VirtualOffset(Equatable, ImplicitlyCopyable):
-    """BGZF position with a 48-bit compressed address and 16-bit byte offset."""
+    """Identify a byte in BGZF output by compressed member address and offset
+    within the decoded member.
+
+    The upper 48 bits locate the compressed member and the lower 16 select a
+    decoded byte. Save the complete result of `tell()` for `seek()`. Saving
+    only the member address loses the position of rows that start inside a
+    block.
+    """
 
     var packed: UInt64
     """Raw BAI/CSI representation."""
@@ -67,7 +74,9 @@ struct VirtualOffset(Equatable, ImplicitlyCopyable):
         self.packed = packed
 
     def __init__(out self, compressed: Int, within: Int) raises:
-        """Combine a member address and an offset within its output."""
+        """Combine a 48-bit compressed byte address and a 16-bit offset into the
+        decoded member. Out-of-range components raise.
+        """
         if (
             compressed < 0
             or compressed >= 1 << 48
@@ -289,6 +298,10 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
     For P > 1, seekable files and memory use one feeder, P-1 pool workers
     and the caller. At most 2(P-1) groups of up to 128 KiB compressed and
     64 members are in flight. Other sources are read on demand.
+
+    For a seekable source, save `reader.tell()` before reading and pass
+    that VirtualOffset back to `reader.seek()` to repeat the read. Check
+    `missing_eof_marker()` after exhausting the stream and before seeking.
     """
 
     comptime Position = VirtualOffset
@@ -393,7 +406,9 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
     def seek(
         mut self, position: VirtualOffset
     ) raises where _can_seek[Self.R, Int]:
-        """Seek a file or memory source, discarding read-ahead and prior EOF."""
+        """Seek to a saved virtual offset from this file or memory source. This
+        discards read-ahead and resets prior EOF state.
+        """
         var addr = position.compressed()
         self._failed = True
         self._close()
@@ -431,7 +446,10 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
         return self._finished
 
     def missing_eof_marker(self) -> Bool:
-        """True after clean exhaustion without a terminal empty member."""
+        """Report clean exhaustion without a terminal empty BGZF member. Check
+        after reading to EOF. False earlier cannot confirm a terminator. Decode
+        errors propagate separately.
+        """
         return self._finished and not self._last_empty
 
     def _serial(mut self) raises -> Bool:

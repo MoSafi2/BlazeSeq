@@ -105,13 +105,19 @@ def _message_for_code(code: FastxErrorCode) -> String:
         case == FastxErrorCode.ASCII_INVALID:
             return "Non ASCII letters found"
         case == FastxErrorCode.QUALITY_OUT_OF_RANGE:
-            return "Corrupt quality score according to provided schema"
+            return (
+                "Corrupt quality score according to provided schema. "
+                "Check the quality bytes and the reader’s schema setting."
+            )
         case == FastxErrorCode.UNEXPECTED_EOF:
             return "Unexpected end of file in FASTQ record"
         case == FastxErrorCode.BUFFER_EXCEEDED:
             return "FASTQ record exceeds buffer capacity"
         case == FastxErrorCode.BUFFER_AT_MAX:
-            return "FASTQ record exceeds maximum buffer capacity"
+            return (
+                "FASTQ record exceeds maximum buffer capacity. Check the "
+                "record boundaries before increasing max_capacity."
+            )
         case _:
             return "Parse or validation error"
 
@@ -172,7 +178,13 @@ def format_validation_error_from_code(
 
 
 struct ParseError(Writable):
-    """Error raised during FASTQ parsing with contextual information."""
+    """Describe a read or parse failure with the source context available to the
+    format reader.
+
+    Record and line numbers are one-based when known. A zero value can mean
+    unavailable context. The byte position and input excerpt depend on the
+    reader. Use the message even when no location was recorded.
+    """
 
     var message: String
     """Description of the input failure."""
@@ -226,7 +238,9 @@ struct ParseError(Writable):
 
 
 struct ValidationError(Writable):
-    """Error raised during FASTQ record validation."""
+    """Report an optional FASTQ validation failure. Reader-level parsing errors
+    use ParseError with input context.
+    """
 
     var message: String
     """Description of the input failure."""

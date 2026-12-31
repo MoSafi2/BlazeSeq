@@ -60,7 +60,9 @@ struct _Text(Movable, Writer):
 def sam[
     A: Alignment
 ](mut text: _Text, row: A, h: AlignmentHeader, id: Int, mate: Int) raises:
-    """Encode one SAM row using resolved reference IDs and the output header."""
+    """Encode one SAM row. Resolve both IDs against the output header before
+    calling. For file output use `SamWriter`.
+    """
     var name = row.qname()
     comptime assert conforms_to(type_of(name), Boolable)
     _write_name(text, name)
@@ -121,8 +123,8 @@ def sam[
 
 
 def bam_header(mut dst: List[Byte], h: AlignmentHeader) raises:
-    """Append a binary BAM header and reference dictionary to the
-    destination.
+    """Append the BAM header and ordered reference dictionary before any record
+    bodies. Use `BamWriter` for a complete BGZF stream.
     """
     put[4](dst, 0x014D4142)
     var text = h.sam_bytes()
@@ -212,8 +214,8 @@ def _tag[T: TagValue](mut dst: List[Byte], tag: T) raises:
 
 
 def bam[A: Alignment](mut dst: List[Byte], row: A, id: Int, mate: Int) raises:
-    """Append one encoded BAM record using the resolved reference and mate
-    IDs.
+    """Append a BAM record with reference and mate IDs from the output dictionary.
+    Use `BamWriter` for compressed file output.
     """
     var name = String(row.qname())
     var seq = row.sequence()

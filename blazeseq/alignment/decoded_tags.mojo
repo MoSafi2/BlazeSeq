@@ -61,19 +61,21 @@ struct DecodedTag[o: ImmOrigin](TagValue):
         return Self.Text(unsafe_from_utf8=self._header()[2:3])
 
     def subtype(self) raises -> Self.Text:
-        """Return the element code for a B array."""
+        """Read the element type of a B array, for example `i` in `B:i,1,2`."""
         if self._code() != 66:
             raise Error("Expected array tag")
         return Self.Text(unsafe_from_utf8=self._header()[3:])
 
     def as_int(self) raises -> Int:
-        """Return the signed or unsigned integer as a machine integer."""
+        """Read a scalar integer with its stored signedness. A B array of integers
+        requires array access instead.
+        """
         var k = self._code()
         _require_integer(k)
         return self._store[].entries[self._index].value
 
     def as_float(self) raises -> Float64:
-        """Return an f or d value."""
+        """Read an f or d value. Integer tags require `as_int()`."""
         if self._code() != 102 and self._code() != 100:
             raise Error("Expected floating-point tag")
         return bitcast[DType.float64](
@@ -81,7 +83,7 @@ struct DecodedTag[o: ImmOrigin](TagValue):
         )
 
     def as_char(self) raises -> Byte:
-        """Return the ASCII byte for an A tag."""
+        """Return the ASCII byte for an A tag. Use `as_string()` for Z text."""
         if self._code() != 65:
             raise Error("Expected character tag")
         return Byte(self._store[].entries[self._index].value)
@@ -96,7 +98,9 @@ struct DecodedTag[o: ImmOrigin](TagValue):
         return consume(self._payload())
 
     def as_string(self) raises -> Self.Text:
-        """Borrow Z text, validating UTF-8 at text access."""
+        """Borrow Z text and check UTF-8. Invalid text can fail here even after
+        decoding the row.
+        """
         if self._code() != 90:
             raise Error("Expected string tag")
         return Self.Text(from_utf8=self._payload())
@@ -143,7 +147,9 @@ struct DecodedTag[o: ImmOrigin](TagValue):
 
 
 struct DecodedTags[o: ImmOrigin](Iterator, Sized, TagCollection):
-    """Borrow ordered decoded tags until the owner is replaced."""
+    """Borrow decoded tags in input order. Finish lookup and iteration before
+    replacing the owner.
+    """
 
     comptime Element = DecodedTag[Self.o]
     """Type of a single auxiliary tag."""
@@ -182,7 +188,9 @@ struct DecodedTags[o: ImmOrigin](Iterator, Sized, TagCollection):
         return self._end - self._start
 
     def get(self, name: StringSpan) raises -> Optional[DecodedTag[Self.o]]:
-        """Look up a case-sensitive two-character tag."""
+        """Look up a case-sensitive two-character key. A missing tag returns None.
+        Check the value type before conversion.
+        """
         var first, second = _tag_key(name)
         ref entries = self._store[].entries
         for i in range(self._start, self._end):

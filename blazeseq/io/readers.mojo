@@ -70,7 +70,9 @@ trait ByteSink:
     available space and commit bytes as they are written.
     """
     def parallel(mut self, mut stream: Parallel) raises:
-        """Receive a chunk from a parallel decoder."""
+        """Receive a chunk from the parallel decoder within the remaining byte
+        capacity. A chunk may leave space unused.
+        """
         ...
 
     def inflate(
@@ -89,15 +91,21 @@ trait ByteSink:
         ...
 
     def append(mut self, value: Byte) raises:
-        """Write a single byte into available space."""
+        """Append one byte. Ensure at least one byte of capacity remains before
+        calling.
+        """
         ...
 
     def extend(mut self, src: Span[Byte, _]) raises:
-        """Copy bytes into the destination in source order."""
+        """Copy the entire span in order. Ensure the remaining capacity covers its
+        byte length.
+        """
         ...
 
     def generate(mut self, n: Int, f: Some[def(Int) -> Byte]) raises:
-        """Append n bytes produced by the supplied index function."""
+        """Append n bytes using indices 0 through n - 1. Keep n between zero and
+        the remaining byte capacity.
+        """
         ...
 
     def read_from(mut self, h: FileHandle) raises:
@@ -105,7 +113,9 @@ trait ByteSink:
         ...
 
     def decompress(mut self, mut stream: GZFile) raises:
-        """Receive decompressed bytes from the gzip stream."""
+        """Receive decoded gzip bytes up to the remaining capacity. Count output
+        bytes independently of compressed input consumed.
+        """
         ...
 
 

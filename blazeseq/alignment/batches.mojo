@@ -55,8 +55,8 @@ struct _RowBatches[R: _AlignmentReader, decoded: Bool](Movable):
         return self^
 
     def __next__(mut self) raises StopIteration -> Self.Element:
-        """Return the next batch of records or raise StopIteration at the
-        end.
+        """Yield a batch or stop at EOF. Iteration reports errors and stops. Call
+        `next_batch()` to handle errors yourself.
         """
         try:
             if case .some(var batch) = self.next_batch():
@@ -77,7 +77,8 @@ struct _RowBatches[R: _AlignmentReader, decoded: Bool](Movable):
         return self._fill(rebind[Self.Element](dst))
 
     def next_batch(mut self) raises ParseError -> Optional[Self.Element]:
-        """Return a valid prefix before reporting a later error on the next call.
+        """Return the next batch or None at clean EOF. If a later row fails,
+        process the valid prefix and call again to receive the error.
         """
         if self._error:
             raise self._error.take()
@@ -148,7 +149,7 @@ struct _RowBatchIter[R: _AlignmentReader, decoded: Bool, o: MutOrigin](Movable):
     def __next__(
         mut self,
     ) raises StopIteration -> _RowBatches[Self.R, Self.decoded].Element:
-        """Return the next batch of records or raise StopIteration at the
-        end.
+        """Yield a batch or stop at EOF. Iteration reports errors and stops. Call
+        `next_batch()` to handle errors yourself.
         """
         return self.stream[].__next__()

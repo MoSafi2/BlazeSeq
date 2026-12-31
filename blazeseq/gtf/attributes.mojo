@@ -165,7 +165,9 @@ from blazeseq.io.fields import field_error
 
 @fieldwise_init
 struct GtfAttributeView[O: ImmOrigin](Copyable, Movable):
-    """Attribute lookup only scans as far as the first matching value."""
+    """Scan only through the first matching attribute. Use `get_all()` for
+    repeated keys or parse the entire column to check later fields.
+    """
 
     var raw: Span[Byte, Self.O]
     """Borrowed bytes of the attributes column."""
@@ -177,8 +179,8 @@ struct GtfAttributeView[O: ImmOrigin](Copyable, Movable):
         return {self.raw, self.ctx, 0}
 
     def get_all(self, var key: String) -> AttributeValues[Self.O, True]:
-        """Scan matching values lazily. Use next_value() to distinguish
-        malformed input from exhaustion.
+        """Traverse matching values lazily in input order. Call `next_value()`
+        until None to propagate errors after earlier matches.
         """
         return {self.items(), key^, self.raw[:0], 1}
 
@@ -188,7 +190,30 @@ struct GtfAttributeView[O: ImmOrigin](Copyable, Movable):
         return values.next_value()
 
     def to_owned(self) raises ParseError -> AttributeIndex:
-        """Parse the column into an independent index for repeated lookups."""
+        """Decode the attributes once and keep them independently of the row.
+
+        Use `get()` on the view for a single lookup. Build this index when
+        you need multiple keys or want to keep only the attributes.
+
+        Returns:
+            An owned index grouping repeated keys in input order. Its
+            `get_all()` returns an empty list for an absent key.
+
+        Raises:
+            ParseError: Any attribute in the column is malformed, even if a
+                previous lookup found the requested key.
+
+        ```mojo
+        from blazeseq import GtfReader
+
+        var reader = GtfReader("genes.gtf")
+        if case .some(row) = reader.next_view():
+            var attrs = row.attributes().to_owned()
+            print(len(attrs.get_all("tag")))
+            if case .some(gene) = attrs.get("gene_id"):
+                print(gene)
+        ```
+        """
         return AttributeIndex(self.items())
 
     def _materialize(self) raises ParseError -> GtfAttributes:
@@ -214,5 +239,7 @@ struct GtfAttributeView[O: ImmOrigin](Copyable, Movable):
 
 
 def parse_gtf_attributes(span: Span[Byte, _]) raises -> GtfAttributes:
-    """Parse a GTF attributes column into owned values."""
+    """Parse the entire GTF attribute column into owned values. Use the attribute
+    view for a single lazy lookup.
+    """
     return GtfAttributeView(span, ParseContext(0, 0, 0))._materialize()

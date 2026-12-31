@@ -133,7 +133,28 @@ struct FastaReader[
     ) raises ParseError -> Optional[
         StringSpan[origin=ImmOrigin(type_of(Span(self.scratch)).origin)]
     ]:
-        """Begin a record. Consume chunks through None or call skip_sequence."""
+        """Begin a FASTA record without assembling its sequence.
+
+        Finish the sequence with `next_chunk()` through None, or call
+        `skip_sequence()` before requesting another header. Use `next_view()`
+        when the complete sequence fits in the reader’s buffer.
+
+        Returns:
+            Borrowed header text without the leading marker, or None at EOF.
+
+        Raises:
+            ParseError: The previous sequence is still active, the header
+                is invalid or the source fails.
+
+        ```mojo
+        from blazeseq import FastaReader
+
+        var reader = FastaReader("reference.fa")
+        while case .some(header) = reader.next_header():
+            print(header)
+            reader.skip_sequence()
+        ```
+        """
         if self.failed:
             raise self._error("Input previously failed")
         if self.active:
@@ -197,7 +218,18 @@ struct FastaReader[
     def next_chunk(
         mut self,
     ) raises ParseError -> Optional[type_of(self.lines.buffer.view())]:
-        """Borrow sequence bytes up to the next line ending or buffer boundary.
+        """Borrow the next part of the current FASTA sequence.
+
+        Call `next_header()` first. A line ending or a buffer boundary may
+        split the sequence. Consume the bytes before advancing the reader.
+
+        Returns:
+            Sequence bytes without line endings. None ends this sequence.
+            Call `next_header()` to tell whether another record follows.
+
+        Raises:
+            ParseError: No sequence is active, the input fails or sequence
+                validation fails.
         """
         return self._next_chunk(self.limit)
 

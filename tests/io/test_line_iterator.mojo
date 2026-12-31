@@ -845,3 +845,37 @@ def test_exact_limit_file_eof_probe() raises:
     )
     assert_equal(span_to_string(lines.next_line()), "ab")
     assert_false(Bool(lines.read_line()))
+
+
+def test_complete_line_tracks_position_and_refills_at_capacity() raises:
+    var lines = LineIterator(create_memory_reader("a\r\nb\nc\n"), capacity=5)
+    assert_equal(span_to_string(lines.next_complete_line()), "a")
+    assert_equal(span_to_string(lines.next_complete_line()), "b")
+    assert_equal(lines.get_file_position(), 3)
+    assert_equal(span_to_string(lines.next_complete_line()), "c")
+    assert_equal(lines.get_file_position(), 5)
+    assert_equal(lines.get_line_number(), 3)
+    with assert_raises(contains="EOF"):
+        _ = lines.next_complete_line()
+
+
+def test_scalar_separator_checks_before_consuming() raises:
+    var lines = LineIterator(create_memory_reader("x\n+\r\nbad\n"), capacity=5)
+    _ = lines.next_line()
+    assert_equal(span_to_string(lines.consume_line_scalar()), "+")
+    assert_equal(lines.get_file_position(), 2)
+    with assert_raises(contains="OTHER"):
+        _ = lines.consume_line_scalar()
+    assert_equal(lines.get_line_number(), 2)
+    assert_equal(span_to_string(lines.next_line()), "bad")
+
+
+def test_complete_line_handles_known_eof_without_terminator() raises:
+    var lines = LineIterator(create_memory_reader("a\ntail"))
+    _ = lines.next_complete_line()
+    assert_equal(Int(lines.buffer.compact_and_fill()), 0)
+    assert_equal(span_to_string(lines.next_complete_line()), "tail")
+    assert_equal(lines.get_file_position(), 2)
+    assert_equal(lines.get_line_number(), 2)
+    with assert_raises(contains="EOF"):
+        _ = lines.next_complete_line()

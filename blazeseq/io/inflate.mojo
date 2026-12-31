@@ -67,7 +67,9 @@ struct Engine(Movable):
     """Native stream state retained between chunks."""
 
     def __init__(out self) raises:
-        """Load zlib and initialize a gzip decompression stream."""
+        """Load zlib and initialize state for a gzip stream. Reuse the engine with
+        `reset()` between members.
+        """
         comptime assert size_of[Z]() == 112
         comptime if CompilationTarget.is_linux():
             # RTLD_NOW | RTLD_DEEPBIND. LLVM also exports inflateReset.
@@ -90,7 +92,9 @@ struct Engine(Movable):
         _ = self.lib.call["inflateEnd", Int32, type_of(p)](p)
 
     def reset(mut self) raises:
-        """Prepare the inflater to process another compressed member."""
+        """Reset inflate state for the next compressed member. The caller still
+        supplies the remaining input bytes.
+        """
         var p = self.z.unsafe_ptr()
         if self.lib.call["inflateReset", Int32, type_of(p)](p) != 0:
             raise Error("reset")

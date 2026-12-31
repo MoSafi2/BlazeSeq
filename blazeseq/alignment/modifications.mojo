@@ -136,7 +136,9 @@ union ModificationCodes(Copyable):
     """A single numeric ChEBI identifier for this modification."""
 
     def __init__(out self, letters: StringSpan) raises:
-        """Construct the letter alternative from nonempty ASCII letters."""
+        """Construct a nonempty sequence of ASCII modification letters. Use the
+        numeric alternative for a ChEBI identifier.
+        """
         self = Self.letters(ModificationLetters(letters))
 
 
@@ -161,7 +163,13 @@ struct ModificationLetters(Copyable):
 
 @fieldwise_init
 struct BaseModificationGroup(Copyable):
-    """One owned MM group in the original order of the tag."""
+    """One owned MM group in the original order of the tag.
+
+    The strand sign belongs to MM. It is independent of the reverse flag.
+    Positions index stored SEQ from zero and descend on reverse reads.
+    A question mark marks skipped bases as unknown. A dot treats them as
+    unmodified.
+    """
 
     var base: FundamentalBase
     """Fundamental base in the original sequencing orientation."""
@@ -341,6 +349,9 @@ def parse_base_modifications[
     Supply the value without the MM:Z: prefix. Set reverse when the stored
     sequence is reverse complemented (FLAG 0x10). Packed bases stay lazy.
     The returned groups own their codes and zero-based stored positions.
+
+    Use `row.base_modifications()` when the alignment already carries the tag.
+    Supply the orientation explicitly when parsing a separate MM payload.
     """
     return _parse_modifications(mm.as_bytes(), sequence, reverse)
 
@@ -354,6 +365,9 @@ def parse_base_modifications[
 
     Validate the entire sequence using SAM rules. Empty input and a single
     asterisk denote missing SEQ. Groups without positions remain valid.
+
+    Pass the MM value without its SAM prefix. Set reverse from FLAG 0x10 and
+    leave the stored bases in their existing order.
     """
     var missing = len(sequence) == 1 and sequence[0] == 42
     if not missing and not _valid_sequence(sequence):
@@ -367,7 +381,18 @@ def parse_base_modifications[
 def parse_base_modifications(
     mm: StringSpan, sequence: StringSpan, *, reverse: Bool
 ) raises ModificationError -> List[BaseModificationGroup]:
-    """Decode an MM value against SAM sequence text in stored orientation."""
+    """Decode an MM value against SAM sequence text in stored orientation.
+
+    Use the payload without MM:Z:. Here the first C is at stored offset 1.
+    For reverse reads pass reverse=True and leave SEQ in stored order.
+
+    ```mojo
+    from blazeseq import parse_base_modifications
+
+    var groups = parse_base_modifications("C+m,0;", "AC", reverse=False)
+    print(groups[0].positions[0])
+    ```
+    """
     return parse_base_modifications(mm, sequence.as_bytes(), reverse=reverse)
 
 

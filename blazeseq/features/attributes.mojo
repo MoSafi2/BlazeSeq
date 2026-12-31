@@ -150,8 +150,8 @@ struct AttributeItems[O: ImmOrigin, gtf: Bool](Movable):
         return self^
 
     def __next__(mut self) raises StopIteration -> Tuple[BString, BString]:
-        """Return the next decoded attribute pair or raise StopIteration at
-        the end.
+        """Yield decoded pairs in order. Iteration reports a malformed item and
+        stops. Use `next_item()` to propagate ParseError.
         """
         try:
             var item = self.next_item()
@@ -175,8 +175,9 @@ struct AttributeValues[O: ImmOrigin, gtf: Bool](Movable):
     """Offset of the next value within the pending field."""
 
     def next_value(mut self) raises ParseError -> Optional[BString]:
-        """Decode the next matching value or return None when exhausted.
-        Propagate parsing errors.
+        """Decode the next matching value. None means exhaustion. A malformed
+        field raises ParseError even after earlier matches succeeded. Ordinary
+        iteration reports the error and stops.
         """
         while self.pos > len(self.pending):
             var item = self.cursor._next_raw()
@@ -206,8 +207,8 @@ struct AttributeValues[O: ImmOrigin, gtf: Bool](Movable):
         return self^
 
     def __next__(mut self) raises StopIteration -> BString:
-        """Return the next matching attribute value or raise StopIteration at
-        the end.
+        """Yield matching values in order. Call `next_value()` to handle parsing
+        failures separately from exhaustion.
         """
         try:
             var value = self.next_value()
@@ -219,14 +220,22 @@ struct AttributeValues[O: ImmOrigin, gtf: Bool](Movable):
 
 
 struct AttributeIndex(Copyable, Movable, Sized):
-    """Owned lookup index. Repeated values stay in encounter order."""
+    """Own decoded attributes for repeated lookup.
+
+    A lazy lookup may find the first value before a malformed later field.
+    Building an index scans the whole input. Duplicate keys preserve encounter
+    order, so two values for the same key remain available in their original
+    order.
+    """
 
     var _values: Dict[String, List[BString]]
 
     def __init__[
         gtf: Bool
     ](out self, var items: AttributeItems[_, gtf]) raises ParseError:
-        """Consume the item cursor and group decoded values by key."""
+        """Consume the item cursor and group decoded values by key. An error late
+        in the input can fail construction even if the first lookup succeeded.
+        """
         self._values = Dict[String, List[BString]]()
         while case .some(pair) = items._next_raw():
             var key = decode[gtf](pair[0], items.ctx).to_string()

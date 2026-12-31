@@ -18,7 +18,9 @@ struct FaiView[O: ImmOrigin](Copyable, Movable):
     """Whether to enforce the format’s stricter validation rules."""
 
     def name(self) raises ParseError -> StringSpan[origin=Self.O]:
-        """Reference sequence identifier."""
+        """Borrow the sequence identifier used for reference lookup. Copy it
+        before advancing the FAI reader.
+        """
         var raw = self.row.get_span(0)
         if not len(raw):
             raise field_error(self.row.ctx, "Missing FAI name")
@@ -80,7 +82,9 @@ struct FaiView[O: ImmOrigin](Copyable, Movable):
         _ = self._values()
 
     def replace(self, mut record: FaiRecord) raises ParseError:
-        """Parse this row into the supplied record, reusing its storage."""
+        """Parse the borrowed row into an existing owner. Reuse its storage when
+        the previous record is no longer needed.
+        """
         var (n, offset, bases, width, qual) = self._values()
         record.Name.clear()
         record.Name.extend(self.row.get_span(0))
@@ -91,8 +95,8 @@ struct FaiView[O: ImmOrigin](Copyable, Movable):
         record.QualOffset = qual
 
     def to_record(self) raises ParseError -> FaiRecord:
-        """Parse and copy the fields so they remain available after the
-        reader advances.
+        """Parse and copy the row before advancing. Malformed fields can still
+        raise during conversion. Use `replace()` to reuse an existing owner.
         """
         var (n, offset, bases, width, qual) = self._values()
         return FaiRecord(

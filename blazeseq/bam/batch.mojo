@@ -39,14 +39,22 @@ comptime _CACHE_SLOTS = 16
 
 @fieldwise_init
 struct BamBatch(Movable, Sized):
-    """Retainable encoded BAM rows. Views borrow this batch."""
+    """Retain native BAM rows without unpacking their fields.
+
+    A retained batch survives subsequent reads but keeps its backing window
+    alive, even for a small slice. Copy an individual row with `to_record()`
+    to release the window sooner. Use `decoded_batches()` for fully checked,
+    unpacked fields.
+    """
 
     var _window: ArcPointer[_Window]
     var _start: Int
     var _end: Int
 
     def __getitem__(self, i: Int) raises -> type_of(self._at(0)):
-        """Borrow one row using a zero-based index."""
+        """Borrow a zero-based encoded row. Call `to_record()` to keep it
+        independently of this batch.
+        """
         if i < 0 or i >= len(self):
             raise Error("Invalid alignment batch index")
         return self._at(i)
@@ -60,7 +68,9 @@ struct BamBatch(Movable, Sized):
         return self._end - self._start
 
     def slice(self, start: Int, count: Int) raises -> Self:
-        """Retain a zero-based range without copying its window."""
+        """Retain a zero-based range without copying. Even a small slice can keep
+        the entire backing window alive.
+        """
         if (
             start < 0
             or count < 0
@@ -83,7 +93,9 @@ struct BamBatch(Movable, Sized):
         return result^
 
     def decode_into(self, mut dst: DecodedAlignmentBatch) raises:
-        """Reuse the destination pool. On error it holds the valid prefix."""
+        """Decode into a reusable pool. After an error it contains only the
+        successfully decoded prefix of this batch.
+        """
         dst.clear()
         for row in self:
             dst._decode(row)
@@ -468,8 +480,8 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
         return self^
 
     def __next__(mut self) raises StopIteration -> Self.Element:
-        """Return the next batch of records or raise StopIteration at the
-        end.
+        """Yield a batch or stop at EOF. Iteration reports errors and stops. Call
+        `next_batch()` to handle errors yourself.
         """
         try:
             if case .some(var batch) = self.next_batch():
@@ -488,7 +500,9 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
         return self._done and self._src.missing_eof_marker()
 
     def next_batch(mut self) raises ParseError -> Optional[Self.Element]:
-        """Deliver valid rows before any later framing or decoding error."""
+        """Return the next batch or None at clean EOF. If a later row fails,
+        process the valid prefix and call again to receive the error.
+        """
         if self._done:
             return None
         comptime if Self.decoded:
@@ -688,7 +702,7 @@ struct _BatchIter[R: Reader, decoded: Bool, o: MutOrigin](Movable):
     def __next__(
         mut self,
     ) raises StopIteration -> _Batches[Self.R, Self.decoded].Element:
-        """Return the next batch of records or raise StopIteration at the
-        end.
+        """Yield a batch or stop at EOF. Iteration reports errors and stops. Call
+        `next_batch()` to handle errors yourself.
         """
         return self.stream[].__next__()

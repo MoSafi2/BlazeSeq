@@ -6,7 +6,12 @@ from .record import SamView
 
 
 struct SamBatch(Movable, Sized):
-    """Native SAM records with one LF per line and N + 1 byte offsets."""
+    """Retain native SAM lines with one LF per line and N + 1 byte offsets.
+
+    Keep the batch to retain its borrowed rows across further batch reads. Copy
+    one row with `to_record()` to release the rest. Use `decoded_batches()` to
+    unpack and validate all fields including auxiliary data.
+    """
 
     var _data: List[Byte]
     var _offsets: List[Int64]
@@ -48,7 +53,9 @@ struct SamBatch(Movable, Sized):
         return result^
 
     def decode_into(self, mut dst: DecodedAlignmentBatch) raises:
-        """Reuse the destination pool. On error it holds the valid prefix."""
+        """Decode into a reusable pool. After an error it contains only the
+        successfully decoded prefix of this batch.
+        """
         dst.clear()
         for row in self:
             dst._decode(row)
