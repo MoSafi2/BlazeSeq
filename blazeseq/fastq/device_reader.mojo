@@ -10,10 +10,10 @@ from blazeseq.fastq.packed import Encoding, _INVALID_BASE, _valid_dna
 from blazeseq.fastq.sources import BufferedSource
 from blazeseq.fastq.quality_schema import QualitySchema
 from blazeseq.errors import FastxErrorCode
-from blazeseq.io.readers import Reader
+from blazeseq.io.readers import Readable
 
 
-struct DeviceBatches[B: _Layout, R: Reader, o: MutOrigin](Movable):
+struct DeviceBatches[B: _Layout, R: Readable, o: MutOrigin](Movable):
     """Upload successive FASTQ batches on one device context.
 
     The total pinned budget is shared between two staging slots. If a

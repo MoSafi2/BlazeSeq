@@ -11,9 +11,7 @@ Usage:
 """
 
 from std.sys import argv
-from std.pathlib import Path
 
-from blazeseq.io.readers import FileReader
 from blazeseq.fastq.reader import FastqReader
 from blazeseq.CONSTS import KB
 
@@ -32,9 +30,9 @@ def main() raises:
             print("batch_size must be positive")
             return
 
-    var parser = FastqReader[
-        FileReader, check_ascii=False, check_quality=False
-    ](FileReader(Path(file_path)), capacity=64 * KB)
+    var parser = FastqReader[check_ascii=False, check_quality=False](
+        file_path, capacity=64 * KB
+    )
 
     var total_reads: Int = 0
     var total_base_pairs: Int = 0

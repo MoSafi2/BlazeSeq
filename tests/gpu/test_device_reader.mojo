@@ -2,7 +2,7 @@
 
 from blazeseq import (
     FastqReader,
-    MemoryReader,
+    BytesIO,
     Fastq,
     Seq,
     Qual,
@@ -11,7 +11,7 @@ from blazeseq import (
     PackedDnaView,
 )
 from max.gpu.host import DeviceContext
-from blazeseq.io import Reader, ByteSink
+from blazeseq.io import Readable, ByteSink
 from max.gpu import global_idx
 from std.testing import assert_equal, assert_raises, TestSuite
 
@@ -37,7 +37,7 @@ def _roundtrip[e: Int](ctx: DeviceContext) raises:
     var short = String("@b\nTG\n+\nJK\n")
     var input = row + short
     var reader = FastqReader(
-        MemoryReader(input * 4 + short), schema="illumina_1.3", batch_size=2
+        BytesIO(input * 4 + short), schema="illumina_1.3", batch_size=2
     )
     var batches = reader.device_batches[Fastq[e]](ctx)
     var saved = List[Fastq[e]]()
@@ -71,7 +71,7 @@ def test_retention_and_device_decode() raises:
 def test_partial_layouts() raises:
     with DeviceContext() as ctx:
         var reader = FastqReader(
-            MemoryReader(String("@a\nACGT\n+\nIIII\n") * 3), batch_size=1
+            BytesIO(String("@a\nACGT\n+\nIIII\n") * 3), batch_size=1
         )
         var s_adapter = reader.device_batches[Seq[Encoding.dna2]](ctx)
         var s = s_adapter.next_batch()
@@ -101,7 +101,7 @@ def test_reused_slots_grow_independent_columns() raises:
             + "\n"
         )
         var data = small * 2 + name + bases + small * 2
-        var reader = FastqReader(MemoryReader(data.copy()), batch_size=1)
+        var reader = FastqReader(BytesIO(data.copy()), batch_size=1)
         var batches = reader.device_batches[Fastq[Encoding.dna2n]](
             ctx, pinned_bytes=256
         )
@@ -115,7 +115,7 @@ def test_reused_slots_grow_independent_columns() raises:
 
 def test_budget_retry() raises:
     with DeviceContext() as ctx:
-        var r = FastqReader(MemoryReader("@a\nC\n+\nI\n@b\nTG\n+\nII\n"))
+        var r = FastqReader(BytesIO("@a\nC\n+\nI\n@b\nTG\n+\nII\n"))
         # One byte of sequence plus eight bytes of endpoints per slot.
         var adapter = r.device_batches[Seq[Encoding.raw]](ctx, pinned_bytes=18)
         var first = adapter.next_batch()
@@ -133,15 +133,15 @@ def test_budget_retry() raises:
 
 def test_terminal_prefix() raises:
     with DeviceContext() as ctx:
-        var r = FastqReader(MemoryReader("@a\nC\n+\nI\n@b\nN\n+\nI\n"))
+        var r = FastqReader(BytesIO("@a\nC\n+\nI\n@b\nN\n+\nI\n"))
         var adapter = r.device_batches[Seq[Encoding.dna2]](ctx)
         var prefix = adapter.next_batch()
         assert_equal(prefix.value().num_records, 1)
         for _ in range(2):
             with assert_raises(contains="Unsupported base"):
                 _ = adapter.next_batch()
-        var invalid = FastqReader[MemoryReader, check_quality=True](
-            MemoryReader("@r\nA\n+\n \n"), "sanger"
+        var invalid = FastqReader[BytesIO, check_quality=True](
+            BytesIO("@r\nA\n+\n \n"), "sanger"
         )
         var seq = invalid.device_batches[Seq[Encoding.raw]](ctx)
         with assert_raises():
@@ -153,7 +153,7 @@ def _retry[e: Int](ctx: DeviceContext) raises:
     var large = (
         String("@long\n") + String("G") * 70 + "\n+\n" + String("I") * 70 + "\n"
     )
-    var r = FastqReader(MemoryReader(small + large + small), batch_size=1)
+    var r = FastqReader(BytesIO(small + large + small), batch_size=1)
     var a = r.device_batches[Fastq[e]](ctx)
     var first = a.next_batch()
     var dst = first.take()
@@ -180,7 +180,7 @@ def test_device_retry() raises:
 
 
 @fieldwise_init
-struct _Fragments(Reader):
+struct _Fragments(Readable):
     comptime requires_init = False
     var data: String
     var offset: Int
@@ -217,7 +217,7 @@ def test_nonseekable_growth_and_retry() raises:
 
 def test_late_parse_failure() raises:
     with DeviceContext() as ctx:
-        var r = FastqReader(MemoryReader("@ok\nAC\n+\nII\n@truncated\n"))
+        var r = FastqReader(BytesIO("@ok\nAC\n+\nII\n@truncated\n"))
         var batches = r.device_batches(ctx)
         var first = batches.next_batch()
         assert_equal(first.value().num_records, 1)
@@ -228,7 +228,7 @@ def test_late_parse_failure() raises:
 def test_early_exit_and_retention() raises:
     with DeviceContext() as ctx:
         var input = String("@read\nTC\n+\nII\n")
-        var r = FastqReader(MemoryReader(input * 4), batch_size=1)
+        var r = FastqReader(BytesIO(input * 4), batch_size=1)
         var retained = List[Fastq[Encoding.raw]]()
         for b in r.device_batches(ctx):
             retained.append(b^)
@@ -237,7 +237,7 @@ def test_early_exit_and_retention() raises:
         assert_equal(len(retained), 3)
         assert_equal(String(retained[0].copy_to_host(ctx)), input)
         assert_equal(String(r.next_record().value()), input)
-        var empty = FastqReader(MemoryReader(""))
+        var empty = FastqReader(BytesIO(""))
         var a = empty.device_batches(ctx)
         assert_equal(Bool(a.next_batch()), False)
         assert_equal(a._slots[0].allocated(), 0)
@@ -245,7 +245,7 @@ def test_early_exit_and_retention() raises:
 
 def test_incomplete_submission_is_terminal() raises:
     with DeviceContext() as ctx:
-        var r = FastqReader(MemoryReader("@id\nAC\n+\nII\n"))
+        var r = FastqReader(BytesIO("@id\nAC\n+\nII\n"))
         var a = r.device_batches(ctx)
         _ = a._fill()
         # Force a sub-buffer range error after the endpoints were enqueued.
@@ -266,7 +266,7 @@ def _check_pack_blocks[e: Int](ctx: DeviceContext) raises:
         var seq = String("ACGT") * (n // 4)
         seq += String("N" if e == Encoding.dna2n else "C") * (n % 4)
         input += String("@r\n") + seq + "\n+\n" + String("I") * n + "\n"
-    var reader = FastqReader(MemoryReader(input.copy()), batch_size=2)
+    var reader = FastqReader(BytesIO(input.copy()), batch_size=2)
     var batches = reader.device_batches[Fastq[e]](ctx)
     var output = String()
     while case .some(batch) = batches.next_batch():
@@ -290,7 +290,7 @@ def test_packed_prefix_before_error() raises:
             String("@r\n") + seq + "\n+\n" + String("I") * _PACK_BLOCK + "\n"
         )
         for invalid in ["@bad\nX\n+\nI\n", "!bad\nA\n+\nI\n"]:
-            var r = FastqReader(MemoryReader(row + String(invalid)))
+            var r = FastqReader(BytesIO(row + String(invalid)))
             var batches = r.device_batches[Fastq[Encoding.dna2n]](ctx)
             var first = batches.next_batch()
             assert_equal(String(first.value().copy_to_host(ctx)), row)
@@ -306,7 +306,7 @@ def test_growth_after_completed_blocks() raises:
         for n in [2 * _PACK_BLOCK + 5, _PACK_BLOCK, 19, 1, 7, 33]:
             var seq = String("G") * (n - 1) + "N"
             rows += String("@r\n") + seq + "\n+\n" + String("I") * n + "\n"
-        var reader = FastqReader(MemoryReader(rows.copy()), batch_size=2)
+        var reader = FastqReader(BytesIO(rows.copy()), batch_size=2)
         var batches = reader.device_batches[Fastq[Encoding.dna2n]](ctx)
         var result = String()
         while case .some(batch) = batches.next_batch():
@@ -321,7 +321,7 @@ def test_packed_scratch_across_batches() raises:
             var seq = String("N") * n
             var row = String("@r\n") + seq + "\n+\n" + String("I") * n + "\n"
             data += row * 35
-        var reader = FastqReader(MemoryReader(data.copy()), batch_size=35)
+        var reader = FastqReader(BytesIO(data.copy()), batch_size=35)
         var batches = reader.device_batches[Fastq[Encoding.dna2n]](ctx)
         var result = String()
         while case .some(batch) = batches.next_batch():
@@ -337,7 +337,7 @@ def test_flush_before_exact_size_growth() raises:
             var seq = String(base) * 32
             data += String("@r\n") + seq + "\n+\n" + String("I") * 32 + "\n"
             expected += seq
-        var reader = FastqReader(MemoryReader(data^))
+        var reader = FastqReader(BytesIO(data^))
         # Row three would cost 32 endpoint bytes + 64 live bases + 128
         # replacement bases. An exact replacement of 96 bytes would fit.
         var batches = reader.device_batches[Seq[Encoding.raw]](
@@ -366,7 +366,7 @@ def test_growth_peak_and_stream_order() raises:
         # A second endpoint would require 9 old bytes + 16 new endpoint
         # bytes before the old endpoint buffer can be released.
         for limit in [24, 25]:
-            var r = FastqReader(MemoryReader(String("@r\nA\n+\nI\n") * 6))
+            var r = FastqReader(BytesIO(String("@r\nA\n+\nI\n") * 6))
             var a = r.device_batches[Seq[Encoding.raw]](
                 ctx, pinned_bytes=limit * 2
             )
@@ -389,7 +389,7 @@ def test_growth_peak_and_stream_order() raises:
 def test_exception_after_upload() raises:
     with DeviceContext() as ctx:
         var r = FastqReader(
-            MemoryReader(String("@r\nAC\n+\nII\n") * 3), batch_size=1
+            BytesIO(String("@r\nAC\n+\nII\n") * 3), batch_size=1
         )
         with assert_raises(contains="caller stopped"):
             for batch in r.device_batches(ctx):
@@ -405,7 +405,7 @@ def main() raises:
 def test_solexa_device_roundtrip() raises:
     with DeviceContext() as ctx:
         var data = String("@r\nAC\n+\n;@\n")
-        var reader = FastqReader(MemoryReader(data.copy()), schema="solexa")
+        var reader = FastqReader(BytesIO(data.copy()), schema="solexa")
         var batches = reader.device_batches[Fastq[Encoding.dna2n]](ctx)
         var pending = batches.next_batch()
         var device = pending.take()

@@ -119,9 +119,9 @@ automatically enable parallelism. Mojo and Python use the same default.
 | `threads=N` with `N > 1` | Request N decompression workers from rapidgzip. |
 | `threads=0` | Use the logical core count reported by Mojo as the budget. |
 
-Plain input uses no decompression workers. Nonseekable gzip streams such
-as pipes use serial zlib. If the rapidgzip library cannot load, BlazeSeq
-reports the fallback on standard error and continues with zlib.
+Plain input uses no decompression workers. Gzip on pipes or files positioned
+past byte zero uses serial zlib. If rapidgzip fails to load, BlazeSeq reports
+the fallback on standard error and continues with zlib.
 
 The budget applies to decompression. It does not cap total process threads
 or reserve CPU time for later pipeline stages. Each independent reader
@@ -160,10 +160,9 @@ Use checked reads for conversions. A malformed record raises an error and a heal
 Serial gzip accepts levels 0 through 9 and defaults to zlib's setting. Level 0 still creates a gzip
 stream. Plain output ignores the level.
 
-Pass an open `FileHandle` or a `List[Byte]` to borrow it instead. Both
-default to plain bytes. Files remain open and lists retain their previous
-contents with new bytes appended. Leave the destination untouched until
-the scope exits.
+The writer borrows a `FileHandle`, `List[Byte]` or `BytesIO` until scope exit.
+All default to plain bytes. Files remain open. Lists append new bytes.
+`BytesIO` writes from the current position. Use `reset()` to rewind.
 
 ```mojo
 from blazeseq import FastqRecord, open_writer

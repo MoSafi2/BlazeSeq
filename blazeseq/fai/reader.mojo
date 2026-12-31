@@ -1,15 +1,13 @@
 from blazeseq.errors import ParseError, _report_diagnostic
 from blazeseq.io.fields import field_error
 from blazeseq.io.delimited import DelimitedReader, DefaultLinePolicy
-from blazeseq.io.readers import Reader, FileReader
-from blazeseq.io.compression import GzipReader
+from blazeseq.io.readers import Readable
+from blazeseq.io.compression import GzipDecoder
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
 from blazeseq.fai.record import FaiView, FaiRecord
 
 
-struct FaiReader[R: Reader = GzipReader[FileReader], strict: Bool = False](
-    Movable
-):
+struct FaiReader[R: Readable = GzipDecoder[], strict: Bool = False](Movable):
     """Read a FASTA or FASTQ index one entry at a time.
 
     Use collect() for an owned list of the remaining entries. A line’s width
@@ -48,7 +46,7 @@ struct FaiReader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         )
 
     def __init__(
-        out self: FaiReader[GzipReader[FileReader], Self.strict],
+        out self: FaiReader[GzipDecoder[], Self.strict],
         path: String,
         *,
         threads: Int = 1,
@@ -67,7 +65,23 @@ struct FaiReader[R: Reader = GzipReader[FileReader], strict: Bool = False](
             Error: Invalid settings or failure to initialize the input stream.
         """
         self = type_of(self)(
-            GzipReader[FileReader](path, threads=threads),
+            GzipDecoder(path, threads=threads),
+            capacity=capacity,
+            max_capacity=max_capacity,
+        )
+
+    def __init__(
+        out self: FaiReader[GzipDecoder[], Self.strict],
+        var file: FileHandle,
+        *,
+        threads: Int = 1,
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = MAX_CAPACITY,
+    ) raises:
+        """Take ownership and detect plain or gzip input at the current position.
+        """
+        self = type_of(self)(
+            GzipDecoder(file^, threads=threads),
             capacity=capacity,
             max_capacity=max_capacity,
         )
@@ -146,7 +160,7 @@ struct FaiReader[R: Reader = GzipReader[FileReader], strict: Bool = False](
 
 
 @fieldwise_init
-struct _FaiViews[R: Reader, strict: Bool, o: MutOrigin](Movable):
+struct _FaiViews[R: Readable, strict: Bool, o: MutOrigin](Movable):
     var src: Pointer[FaiReader[Self.R, Self.strict], Self.o]
 
     def __iter__(var self) -> Self:
@@ -172,7 +186,7 @@ struct _FaiViews[R: Reader, strict: Bool, o: MutOrigin](Movable):
 
 
 @fieldwise_init
-struct _FaiRecords[R: Reader, strict: Bool, o: MutOrigin](Movable):
+struct _FaiRecords[R: Readable, strict: Bool, o: MutOrigin](Movable):
     var src: Pointer[FaiReader[Self.R, Self.strict], Self.o]
 
     def __iter__(var self) -> Self:

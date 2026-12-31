@@ -1,8 +1,8 @@
 from blazeseq.fastq import PairedFastqReader
-from blazeseq.io import MemoryReader
+from blazeseq.io import BytesIO
 
 
 def main() raises:
-    var reader = PairedFastqReader(MemoryReader(""), MemoryReader(""))
+    var reader = PairedFastqReader(BytesIO(""), BytesIO(""))
     for pair in reader:
         print(pair)

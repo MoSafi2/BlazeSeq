@@ -5,7 +5,7 @@ from blazeseq import (
     Region,
     Index,
     VirtualOffset,
-    MemoryReader,
+    BytesIO,
 )
 from std.testing import TestSuite, assert_equal, assert_true, assert_raises
 
@@ -185,7 +185,7 @@ def test_validation() raises:
     with assert_raises():
         b.seek(VirtualOffset(999999, 0))
     var f = open(BAM, "r")
-    var m = BamReader(MemoryReader(f.read_bytes()))
+    var m = BamReader(BytesIO(f.read_bytes()))
     with assert_raises():
         _ = Index.discover(ROOT + "unknown.bam")
     var first = m.query(idx, "chr1", 0, 1)
@@ -351,7 +351,7 @@ def test_parent_bin_minimum_linear_bound() raises:
     raw[40] = 60
     raw[48] = 20
     var index = Index(Span(raw))
-    var sam = SamReader(MemoryReader("@SQ\tSN:r\tLN:100000\n"))
+    var sam = SamReader(BytesIO("@SQ\tSN:r\tLN:100000\n"))
     var regions: List[Region] = [Region("r", 1, 2), Region("r", 17000, 17001)]
     var plan = index.plan(sam.header(), regions)
     assert_equal(plan.chunk_count(), 1)

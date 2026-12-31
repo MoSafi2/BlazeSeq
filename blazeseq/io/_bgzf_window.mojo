@@ -1,10 +1,9 @@
 """Consuming libdeflate path for contiguous, caller-owned BGZF output."""
 from ._pool import _Task, _submit, _wait
-from .bgzf import BgzfReader, _frame, _group_count, _LIMIT
+from .bgzf import BgzfDecoder, _frame, _group_count, _LIMIT
 from .bgzf_backend import _Libdeflate, _load, _LIB
-from .readers import FileReader
 
-comptime _File = BgzfReader[FileReader]
+comptime _File = BgzfDecoder[]
 comptime _Target = Pointer[Byte, MutUntrackedOrigin]
 
 

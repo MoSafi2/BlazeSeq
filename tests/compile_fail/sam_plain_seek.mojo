@@ -1,6 +1,6 @@
-from blazeseq import SamReader, MemoryReader, VirtualOffset
+from blazeseq import SamReader, BytesIO, VirtualOffset
 
 
 def main() raises:
-    var r = SamReader(MemoryReader(""))
+    var r = SamReader(BytesIO(""))
     r.seek(VirtualOffset(0))

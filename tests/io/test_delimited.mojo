@@ -4,19 +4,19 @@ from std.testing import assert_equal, assert_true, assert_raises, TestSuite
 from std.collections import List
 from std.collections.string import String
 
-from blazeseq.io import DelimitedRecord, DelimitedReader, MemoryReader, EOFError
+from blazeseq.io import DelimitedRecord, DelimitedReader, BytesIO, EOFError
 
 
-def _memory_reader_from_string(content: String) -> MemoryReader:
-    """Helper to build a MemoryReader from string content."""
-    return MemoryReader(content.as_bytes())
+def _memory_reader_from_string(content: String) -> BytesIO:
+    """Helper to build a BytesIO from string content."""
+    return BytesIO(content.as_bytes())
 
 
 def test_delimited_reader_basic_tsv_with_header() raises:
     """Basic TSV with header: header() and next_record() fields match input."""
     var content = "col1\tcol2\n1\t2\n3\t4\n"
     var reader = _memory_reader_from_string(content)
-    var delimited = DelimitedReader[MemoryReader](reader^, has_header=True)
+    var delimited = DelimitedReader[BytesIO](reader^, has_header=True)
 
     var header_opt = delimited.header()
     assert_true(header_opt, "Header should be present when has_header=True")
@@ -43,7 +43,7 @@ def test_delimited_reader_skips_empty_lines() raises:
     """
     var content = "a\tb\n\n1\t2\n\n3\t4\n"
     var reader = _memory_reader_from_string(content)
-    var delimited = DelimitedReader[MemoryReader](reader^)
+    var delimited = DelimitedReader[BytesIO](reader^)
 
     var records = List[DelimitedRecord[64]]()
     for record in delimited.records():
@@ -59,7 +59,7 @@ def test_delimited_reader_inconsistent_num_fields_raises() raises:
     """Rows with inconsistent number of fields raise Error via next_record()."""
     var content = "c1\tc2\n1\t2\n3\t4\t5\n"
     var reader = _memory_reader_from_string(content)
-    var delimited = DelimitedReader[MemoryReader](reader^, has_header=True)
+    var delimited = DelimitedReader[BytesIO](reader^, has_header=True)
 
     var first = delimited.next_record().value().copy()
     assert_equal(
@@ -74,7 +74,7 @@ def test_delimited_reader_records_for_loop() raises:
     """For record in reader.records() yields DelimitedRecord instances."""
     var content = "x\ty\n10\t20\n30\t40\n"
     var reader = _memory_reader_from_string(content)
-    var delimited = DelimitedReader[MemoryReader](reader^, has_header=True)
+    var delimited = DelimitedReader[BytesIO](reader^, has_header=True)
 
     var rows = List[DelimitedRecord[64]]()
     for record in delimited.records():
@@ -90,7 +90,7 @@ def test_delimited_record_get_and_len() raises:
     """
     var content = "a\tb\tc\n"
     var reader = _memory_reader_from_string(content)
-    var delimited = DelimitedReader[MemoryReader](reader^)
+    var delimited = DelimitedReader[BytesIO](reader^)
 
     var record = delimited.next_record().value().copy()
     assert_equal(record.num_fields(), 3, "Three fields expected")
@@ -116,8 +116,8 @@ def main() raises:
 def test_terminal_empty_fields() raises:
     for size in [0, 1, 30, 31, 32, 33, 63, 64, 65]:
         var text = String("x") * size + "\t\t\n" + "y\tz\tw\n"
-        var reader = DelimitedReader[MemoryReader](
-            MemoryReader(text), has_header=False
+        var reader = DelimitedReader[BytesIO](
+            BytesIO(text), has_header=False
         )
         var first = reader.next_view().value().copy()
         assert_equal(len(first), 3)
@@ -136,8 +136,8 @@ def test_owned_rows_cross_inline_storage_boundaries() raises:
     for line in rows:
         data += line + "\r\n"
     var owned = List[DelimitedRecord[64]]()
-    var reader = DelimitedReader[MemoryReader, flexible=True](
-        MemoryReader(data), capacity=64
+    var reader = DelimitedReader[BytesIO, flexible=True](
+        BytesIO(data), capacity=64
     )
     var dst = DelimitedRecord()
     for line in rows:
@@ -158,8 +158,8 @@ def test_short_line_masks_ignore_following_records() raises:
         data += "\r\n" + String("x") * size + "||z|\r\n"
     data += "last||z|"
     for capacity in [7, 32, 64, 129, 8192]:
-        var reader = DelimitedReader[MemoryReader, MAX=2](
-            MemoryReader(data), delimiter=124, capacity=capacity
+        var reader = DelimitedReader[BytesIO, MAX=2](
+            BytesIO(data), delimiter=124, capacity=capacity
         )
         for size in range(70):
             var row = reader.next_record()

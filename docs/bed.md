@@ -8,11 +8,11 @@ needs `BedReader[6]` if you want to interpret its name, score and strand.
 ## Read and validate an interval
 
 ```mojo
-from blazeseq import BedReader, MemoryReader
+from blazeseq import BedReader, BytesIO
 
 def main() raises:
-    var reader = BedReader[6, MemoryReader](
-        MemoryReader("chr1\t10\t20\tpeak A\t30\t+\tcustom\n")
+    var reader = BedReader[6, BytesIO](
+        BytesIO("chr1\t10\t20\tpeak A\t30\t+\tcustom\n")
     )
     while case .some(row) = reader.next_view():
         row.validate()

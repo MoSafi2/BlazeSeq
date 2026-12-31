@@ -1,8 +1,8 @@
 from blazeseq.errors import ParseContext, ParseError, _report_diagnostic
 from blazeseq.io.fields import field_error
 from blazeseq.io.delimited import DelimitedReader, LineAction, LinePolicy
-from blazeseq.io.readers import Reader, FileReader
-from blazeseq.io.compression import GzipReader
+from blazeseq.io.readers import Readable
+from blazeseq.io.compression import GzipDecoder
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
 from blazeseq.gtf.record import GtfRecord, GtfView
 
@@ -10,6 +10,7 @@ from blazeseq.gtf.record import GtfRecord, GtfView
 @fieldwise_init
 struct GtfLinePolicy(LinePolicy, Movable):
     """Identify GTF feature lines and skip comments."""
+
     def classify(
         mut self, line: Span[Byte, _], ctx: ParseContext
     ) raises -> LineAction:
@@ -19,9 +20,7 @@ struct GtfLinePolicy(LinePolicy, Movable):
         return LineAction.YIELD
 
 
-struct GtfReader[R: Reader = GzipReader[FileReader], strict: Bool = False](
-    Movable
-):
+struct GtfReader[R: Readable = GzipDecoder[], strict: Bool = False](Movable):
     """Read GTF features and inspect their attributes on demand.
 
     Enable `strict_mandatory_attrs` to require gene_id and transcript_id during
@@ -73,7 +72,7 @@ struct GtfReader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         self._mandatory = strict_mandatory_attrs
 
     def __init__(
-        out self: GtfReader[GzipReader[FileReader], Self.strict],
+        out self: GtfReader[GzipDecoder[], Self.strict],
         path: String,
         *,
         threads: Int = 1,
@@ -95,7 +94,25 @@ struct GtfReader[R: Reader = GzipReader[FileReader], strict: Bool = False](
             Error: Invalid settings or failure to initialize the input stream.
         """
         self = type_of(self)(
-            GzipReader[FileReader](path, threads=threads),
+            GzipDecoder(path, threads=threads),
+            capacity=capacity,
+            max_capacity=max_capacity,
+            strict_mandatory_attrs=strict_mandatory_attrs,
+        )
+
+    def __init__(
+        out self: GtfReader[GzipDecoder[], Self.strict],
+        var file: FileHandle,
+        *,
+        threads: Int = 1,
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = MAX_CAPACITY,
+        strict_mandatory_attrs: Bool = False,
+    ) raises:
+        """Take ownership and detect plain or gzip input at the current position.
+        """
+        self = type_of(self)(
+            GzipDecoder(file^, threads=threads),
             capacity=capacity,
             max_capacity=max_capacity,
             strict_mandatory_attrs=strict_mandatory_attrs,
@@ -164,7 +181,7 @@ struct GtfReader[R: Reader = GzipReader[FileReader], strict: Bool = False](
 
 
 @fieldwise_init
-struct _GtfViews[R: Reader, strict: Bool, o: MutOrigin](Movable):
+struct _GtfViews[R: Readable, strict: Bool, o: MutOrigin](Movable):
     var src: Pointer[GtfReader[Self.R, Self.strict], Self.o]
 
     def __iter__(var self) -> Self:
@@ -190,7 +207,7 @@ struct _GtfViews[R: Reader, strict: Bool, o: MutOrigin](Movable):
 
 
 @fieldwise_init
-struct _GtfRecords[R: Reader, strict: Bool, o: MutOrigin](Movable):
+struct _GtfRecords[R: Readable, strict: Bool, o: MutOrigin](Movable):
     var src: Pointer[GtfReader[Self.R, Self.strict], Self.o]
 
     def __iter__(var self) -> Self:

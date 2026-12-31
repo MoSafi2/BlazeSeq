@@ -1,7 +1,5 @@
 from std.sys import argv
 from std.time import perf_counter_ns
-from std.pathlib import Path
-from blazeseq.io.readers import FileReader
 from blazeseq.fasta.reader import FastaReader
 from blazeseq.bed.reader import BedReader
 from blazeseq.fai.reader import FaiReader
@@ -18,7 +16,7 @@ def main() raises:
             var count = 0
             var digest = 0
             var start = perf_counter_ns()
-            var reader = FastaReader[FileReader](FileReader(Path(path)))
+            var reader = FastaReader(path)
             for row in reader.records():
                 count += 1
                 digest += len(row)
@@ -28,7 +26,7 @@ def main() raises:
             var count = 0
             var digest = 0
             var start = perf_counter_ns()
-            var reader = BedReader[3, FileReader](FileReader(Path(path)))
+            var reader = BedReader[3](path)
             for row in reader.views():
                 count += 1
                 digest += Int(row.chrom_end())
@@ -40,7 +38,7 @@ def main() raises:
             var count = 0
             var digest = 0
             var start = perf_counter_ns()
-            var reader = BedReader[3, FileReader](FileReader(Path(path)))
+            var reader = BedReader[3](path)
             for row in reader.records():
                 count += 1
                 digest += Int(row.chrom_end())
@@ -50,7 +48,7 @@ def main() raises:
             var count = 0
             var digest = 0
             var start = perf_counter_ns()
-            var reader = FaiReader[FileReader](FileReader(Path(path)))
+            var reader = FaiReader(path)
             for row in reader.views():
                 count += 1
                 digest += Int(row.length())
@@ -60,7 +58,7 @@ def main() raises:
             var count = 0
             var digest = 0
             var start = perf_counter_ns()
-            var reader = FaiReader[FileReader](FileReader(Path(path)))
+            var reader = FaiReader(path)
             for row in reader.records():
                 count += 1
                 digest += len(row)
@@ -70,7 +68,7 @@ def main() raises:
             var count = 0
             var digest = 0
             var start = perf_counter_ns()
-            var reader = Gff3Reader[FileReader](FileReader(Path(path)))
+            var reader = Gff3Reader(path)
             for row in reader.views():
                 count += 1
                 digest += Int(row.end())
@@ -80,7 +78,7 @@ def main() raises:
             var count = 0
             var digest = 0
             var start = perf_counter_ns()
-            var reader = Gff3Reader[FileReader](FileReader(Path(path)))
+            var reader = Gff3Reader(path)
             for row in reader.records():
                 count += 1
                 digest += Int(row.end())
@@ -90,7 +88,7 @@ def main() raises:
             var count = 0
             var digest = 0
             var start = perf_counter_ns()
-            var reader = GtfReader[FileReader](FileReader(Path(path)))
+            var reader = GtfReader(path)
             for row in reader.views():
                 count += 1
                 digest += Int(row.end())
@@ -100,7 +98,7 @@ def main() raises:
             var count = 0
             var digest = 0
             var start = perf_counter_ns()
-            var reader = GtfReader[FileReader](FileReader(Path(path)))
+            var reader = GtfReader(path)
             for row in reader.records():
                 count += 1
                 digest += Int(row.end())

@@ -1,10 +1,10 @@
+from blazeseq.io.readers import _FileReader
 from blazeseq.io import (
     VirtualOffset,
     BgzfBackend,
-    BgzfReader,
-    FileReader,
-    MemoryReader,
-    Reader,
+    BgzfDecoder,
+    BytesIO,
+    Readable,
     ByteSink,
     read_into_span,
 )
@@ -56,7 +56,7 @@ def test_empty_members_and_small_reads() raises:
         data.extend(empty())
         data.extend(extra())
         data.extend(empty())
-        var r = BgzfReader(MemoryReader(data^), backend=mode)
+        var r = BgzfDecoder(BytesIO(data^), backend=mode)
         var buf = List[Byte](length=1, fill=0)
         for i in range(6):
             assert_equal(read_into_span(r, Span(buf), 1), UInt64(1))
@@ -67,20 +67,20 @@ def test_empty_members_and_small_reads() raises:
 
 
 def test_prepositioned_source() raises:
-    var file = FileReader(Path("tests/test_data/alignment/reads.bam"))
+    var file = _FileReader(Path("tests/test_data/alignment/reads.bam"))
     var header = file.read_bytes(18)
     var second = 1 + Int(header[16]) + 256 * Int(header[17])
     file.seek(second)
-    var bgzf = BgzfReader(file^)
+    var bgzf = BgzfDecoder(file^)
     assert_true(bgzf.tell() == VirtualOffset(second, 0))
 
     for workers in [1, 3]:
         var data = full()
         var start = len(data)
         data.extend(abc())
-        var src = MemoryReader(data^)
+        var src = BytesIO(data^)
         src.seek(start)
-        var reader = BgzfReader(src^, workers=workers)
+        var reader = BgzfDecoder(src^, workers=workers)
         var saved = reader.tell()
         assert_true(saved == VirtualOffset(start, 0))
         var buf = List[Byte](length=1, fill=0)
@@ -89,9 +89,9 @@ def test_prepositioned_source() raises:
             assert_equal(buf[0], Byte(97))
             reader.seek(saved)
 
-    var exhausted = MemoryReader(abc())
+    var exhausted = BytesIO(abc())
     exhausted.seek(len(abc()))
-    var empty_reader = BgzfReader(exhausted^)
+    var empty_reader = BgzfDecoder(exhausted^)
     var dst = List[Byte](length=1, fill=0)
     with assert_raises(contains="Empty BGZF input"):
         _ = read_into_span(empty_reader, Span(dst), 1)
@@ -99,7 +99,7 @@ def test_prepositioned_source() raises:
 
 def test_full() raises:
     for mode in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
-        var r = BgzfReader(MemoryReader(full()), backend=mode)
+        var r = BgzfDecoder(BytesIO(full()), backend=mode)
         var buf = List[Byte](length=65536, fill=0)
         assert_equal(read_into_span(r, Span(buf), 65536), UInt64(65536))
         assert_true(r.tell() == VirtualOffset(len(full()), 0))
@@ -118,7 +118,7 @@ def test_bad_member_after_valid() raises:
             var bad = abc()
             bad[i] ^= 1
             data.extend(bad^)
-            var r = BgzfReader(MemoryReader(data^), backend=mode)
+            var r = BgzfDecoder(BytesIO(data^), backend=mode)
             var buf = List[Byte](length=64, fill=0)
             assert_equal(read_into_span(r, Span(buf), 64), UInt64(3))
             with assert_raises(contains="compressed byte 31"):
@@ -131,16 +131,16 @@ def test_truncated() raises:
     for mode in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
         var data = abc()
         for i in range(len(data)):
-            var r = BgzfReader(MemoryReader(data[:i]), backend=mode)
+            var r = BgzfDecoder(BytesIO(data[:i]), backend=mode)
             var buf = List[Byte](length=4, fill=0)
             with assert_raises(contains="BGZF"):
                 _ = read_into_span(r, Span(buf), 4)
 
 
 def test_backend_resolution() raises:
-    var default_reader = BgzfReader(MemoryReader(abc()))
+    var default_reader = BgzfDecoder(BytesIO(abc()))
     assert_true(default_reader.backend() == BgzfBackend.libdeflate)
-    var r = BgzfReader(MemoryReader(abc()), backend=.auto)
+    var r = BgzfDecoder(BytesIO(abc()), backend=.auto)
     assert_true(r.backend() == BgzfBackend.libdeflate)
     var z = "libz.dylib" if CompilationTarget.is_macos() else "libz.so.1"
     for library in [String("blazeseq-no-such-decoder.so"), String(z)]:
@@ -164,7 +164,7 @@ def test_trailing_payload_and_isize() raises:
         var too_large = abc()
         too_large[29] = 1
         for data in [padded^, too_large^]:
-            var r = BgzfReader(MemoryReader(data.copy()), backend=mode)
+            var r = BgzfDecoder(BytesIO(data.copy()), backend=mode)
             var buf = List[Byte](length=64, fill=0)
             with assert_raises(contains="compressed byte 0"):
                 _ = read_into_span(r, Span(buf), 64)
@@ -175,7 +175,7 @@ def test_move_after_decode() raises:
     for mode in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
         var data = abc()
         data.extend(abc())
-        var r = BgzfReader(MemoryReader(data^), backend=mode)
+        var r = BgzfDecoder(BytesIO(data^), backend=mode)
         var buf = List[Byte](length=3, fill=0)
         assert_equal(read_into_span(r, Span(buf), 3), UInt64(3))
         var moved = r^
@@ -187,7 +187,7 @@ def test_move_after_decode() raises:
 def test_parallel_order_and_seek() raises:
     for workers in [0, 65]:
         with assert_raises(contains="BGZF workers"):
-            _ = BgzfReader(MemoryReader(abc()), workers=workers)
+            _ = BgzfDecoder(BytesIO(abc()), workers=workers)
     for mode in [BgzfBackend.libdeflate, BgzfBackend.zlib]:
         var data = List[Byte]()
         for _ in range(13):
@@ -196,7 +196,7 @@ def test_parallel_order_and_seek() raises:
             data.extend(full())
         var tail = len(data)
         data.extend(empty())
-        var reader = BgzfReader(MemoryReader(data^), backend=mode, workers=3)
+        var reader = BgzfDecoder(BytesIO(data^), backend=mode, workers=3)
         assert_equal(reader.workers(), 3)
         var buf = List[Byte](length=65536, fill=0)
         var first = reader.tell()
@@ -236,8 +236,8 @@ def test_parallel_failure_order() raises:
             bad[i] ^= 1
             data.extend(bad^)
             data.extend(abc())
-            var reader = BgzfReader(
-                MemoryReader(data^), backend=mode, workers=2
+            var reader = BgzfDecoder(
+                BytesIO(data^), backend=mode, workers=2
             )
             var buf = List[Byte](length=64, fill=0)
             assert_equal(read_into_span(reader, Span(buf), 64), UInt64(3))
@@ -252,7 +252,7 @@ def test_parallel_failure_order() raises:
 
 
 @fieldwise_init
-struct _ForwardOnly(Reader):
+struct _ForwardOnly(Readable):
     comptime requires_init = False
     var calls: Int
 
@@ -266,7 +266,7 @@ struct _ForwardOnly(Reader):
 
 
 def test_forward_reader_does_not_probe_future_members() raises:
-    var r = BgzfReader(_ForwardOnly(0), workers=4)
+    var r = BgzfDecoder(_ForwardOnly(0), workers=4)
     var buf = List[Byte](length=3, fill=0)
     assert_equal(read_into_span(r, Span(buf), 3), UInt64(3))
     assert_equal(r._stream[].input.source.calls, 1)
@@ -279,7 +279,7 @@ def test_grouped_backpressure_and_partial_reads() raises:
         var data = List[Byte]()
         for _ in range(777):
             data.extend(abc())
-        var r = BgzfReader(MemoryReader(data^), backend=mode, workers=3)
+        var r = BgzfDecoder(BytesIO(data^), backend=mode, workers=3)
         var buf = List[Byte](length=3, fill=0)
         for i in range(777):
             assert_equal(read_into_span(r, Span(buf), 1), UInt64(1))
@@ -302,7 +302,7 @@ def test_grouped_move_seek_and_early_drop() raises:
         data.extend(full())
     var buf = List[Byte](length=1, fill=0)
     for _ in range(12):
-        var r = BgzfReader(MemoryReader(data.copy()), workers=4)
+        var r = BgzfDecoder(BytesIO(data.copy()), workers=4)
         assert_equal(read_into_span(r, Span(buf), 1), UInt64(1))
         var moved = r^
         moved.seek(VirtualOffset(len(full()) * 10, 0))
@@ -320,7 +320,7 @@ def test_grouped_error_after_wrap_and_seek() raises:
         data.extend(bad^)
         data.extend(abc())
         data.append(31)
-        var r = BgzfReader(MemoryReader(data^), backend=mode, workers=2)
+        var r = BgzfDecoder(BytesIO(data^), backend=mode, workers=2)
         var buf = List[Byte](length=3, fill=0)
         for _ in range(131):
             assert_equal(read_into_span(r, Span(buf), 3), UInt64(3))
@@ -341,7 +341,7 @@ def test_repeated_seek_with_outstanding_groups() raises:
         data.extend(abc())
         data.extend(extra())
     for workers in [2, 4, 8]:
-        var r = BgzfReader(MemoryReader(data.copy()), workers=workers)
+        var r = BgzfDecoder(BytesIO(data.copy()), workers=workers)
         var buf = List[Byte](length=3, fill=0)
         for i in range(24):
             var offset = 67 * ((i * 197) % 512)
@@ -361,7 +361,7 @@ def test_short_range_resumes_and_seek_clears_hint() raises:
     var data = abc()
     data.extend(abc())
     data.extend(extra())
-    var r = BgzfReader(MemoryReader(data^), workers=3)
+    var r = BgzfDecoder(BytesIO(data^), workers=3)
     var buf = List[Byte](length=3, fill=0)
     var start = VirtualOffset(0, 0)
     r.seek(start)
@@ -382,7 +382,7 @@ def test_parallel_range_boundary_and_resume() raises:
     var data = List[Byte]()
     for _ in range(n + 4):
         data.extend(abc())
-    var r = BgzfReader(MemoryReader(data^), workers=3)
+    var r = BgzfDecoder(BytesIO(data^), workers=3)
     var buf = List[Byte](length=3, fill=0)
     for within in [0, 1]:
         var start = VirtualOffset(0, 1)

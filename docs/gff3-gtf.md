@@ -8,10 +8,10 @@ up the key.
 ## Retrieve the same gene from both formats
 
 ```mojo
-from blazeseq import Gff3Reader, GtfReader, MemoryReader
+from blazeseq import Gff3Reader, GtfReader, BytesIO
 
 def main() raises:
-    var gff = Gff3Reader(MemoryReader(
+    var gff = Gff3Reader(BytesIO(
         "##gff-version 3\nchr1\ts\tgene\t11\t20\t.\t+\t.\tID=g1;Name=X\n"
     ))
     while case .some(row) = gff.next_view():
@@ -19,7 +19,7 @@ def main() raises:
         if case .some(identifier) = row.attributes().get("ID"):
             print(identifier, row.start(), row.end())
 
-    var gtf = GtfReader(MemoryReader(
+    var gtf = GtfReader(BytesIO(
         'chr1\ts\tgene\t11\t20\t.\t+\t.\tgene_id "g1";\n'
     ))
     while case .some(row) = gtf.next_view():

@@ -10,9 +10,9 @@ from blazeseq import (
     Index,
     Region,
     open_writer,
-    MemoryReader,
+    BytesIO,
 )
-from blazeseq.io import FileReader
+from blazeseq.io.readers import _FileReader
 
 comptime SOURCE = "tests/test_data/alignment/indexed.sam"
 
@@ -35,8 +35,8 @@ def test_sidecars() raises:
         var idx = Index(path + suffix)
         var rebuilt = Index.build(path, format=fmt)
         rebuilt.write(path + ".expected")
-        var a = FileReader(path + suffix)
-        var b = FileReader(path + ".expected")
+        var a = _FileReader(path + suffix)
+        var b = _FileReader(path + ".expected")
         assert_true(a.read_bytes() == b.read_bytes())
         var src = SamReader.open_bgzf(path, workers=2, capacity=1)
         assert_equal(src.workers(), 2)
@@ -70,7 +70,7 @@ def test_logical_long_and_order() raises:
         + line
         + "ok\n"
     )
-    var reader = SamReader(MemoryReader(text^))
+    var reader = SamReader(BytesIO(text^))
     with open_writer(path, reader.header(), index=True) as writer:
         var first = reader.next_decoded()
         writer.write(first.value())

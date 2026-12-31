@@ -1,5 +1,5 @@
 context:
-  version: "0.5.0"
+  version: "0.5.1"
 
 package:
   name: blazeseq
@@ -31,13 +31,13 @@ tests:
       - test -f $PREFIX/lib/libdeflate.so.0 || test -f $PREFIX/lib/libdeflate.0.dylib
       - |
         cat > package_smoke.mojo <<'MOJO'
-        from blazeseq import FastqBatch, FastqReader, MemoryReader, DeviceFastqBatch, StagedFastqBatch, BgzfBackend, BgzfReader
+        from blazeseq import FastqBatch, FastqReader, BytesIO, DeviceFastqBatch, StagedFastqBatch, BgzfBackend, BgzfDecoder
         from std.testing import assert_equal
 
         def main() raises:
-            var bgzf = BgzfReader(MemoryReader(""))
+            var bgzf = BgzfDecoder(BytesIO(""))
             assert_equal(bgzf.backend() == BgzfBackend.libdeflate, True)
-            var parser = FastqReader(MemoryReader("@a\nAC\n+\nII\n"))
+            var parser = FastqReader(BytesIO("@a\nAC\n+\nII\n"))
             var result = parser.next_batch()
             var batch = result.take()
             assert_equal(batch.num_records(), 1)

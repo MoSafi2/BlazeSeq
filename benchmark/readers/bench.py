@@ -66,12 +66,16 @@ CHECKS = {
 
 def runner(name, mode, old, compressed, verify_fields=False):
     typ = TYPES[name]
-    source = "GzipReader[FileReader]" if compressed else "FileReader"
-    src = (
-        "GzipReader(FileReader(Path(path)))" if compressed else "FileReader(Path(path))"
-    )
-    prefix = name[3:].removesuffix("plus") + ", " if typ == "Bed" and not old else ""
-    reader = f"{typ}Reader[{prefix}{source}]({src})"
+    if old:
+        # The baseline checkout predates the path constructors.
+        source = "GzipReader[FileReader]" if compressed else "FileReader"
+        src = "GzipReader(FileReader(Path(path)))" if compressed else "FileReader(Path(path))"
+        reader = f"{typ}Reader[{source}]({src})"
+        imports = "from std.pathlib import Path\nfrom blazeseq import FileReader\nfrom blazeseq.io import GzipReader"
+    else:
+        fields = f"[{name[3:].removesuffix('plus')}]" if typ == "Bed" else ""
+        reader = f"{typ}Reader{fields}(path)"
+        imports = ""
     owned = mode in ("records", "reuse", "fields", "retain")
     value = {
         "Bed": "Int(row.ChromEnd)" if old and owned else "Int(row.chrom_end())",
@@ -124,10 +128,9 @@ def runner(name, mode, old, compressed, verify_fields=False):
     """
     )
     return f"""from std.sys import argv
-from std.pathlib import Path
 from std.time import perf_counter_ns
-from blazeseq import {typ}Reader, {typ}Record, FileReader
-from blazeseq.io import GzipReader
+from blazeseq import {typ}Reader, {typ}Record
+{imports}
 
 def main() raises:
     var path = String(argv()[1]){verify}

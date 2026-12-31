@@ -2,7 +2,7 @@
 
 from std.time import perf_counter_ns
 from blazeseq import FastqReader, Seq, Encoding
-from blazeseq.io import Reader
+from blazeseq.io import Readable
 from max.gpu.host import DeviceContext
 from benchmark.nw_gpu.kernels import MAX_REF_LEN, nw_kernel
 
@@ -19,7 +19,7 @@ struct Scores(Movable):
 
 
 def run_gpu[
-    verify: Bool, profile: Bool, R: Reader
+    verify: Bool, profile: Bool, R: Readable
 ](
     ctx: DeviceContext,
     mut reader: FastqReader[R],

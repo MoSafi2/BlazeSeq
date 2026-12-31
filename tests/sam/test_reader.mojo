@@ -1,6 +1,6 @@
 from blazeseq import (
     SamReader,
-    MemoryReader,
+    BytesIO,
     SamRecord,
     Alignment,
     AlignmentFlags,
@@ -21,13 +21,13 @@ def test_reference_sentinels_without_dictionary() raises:
         ("r", "*bad"),
     ]:
         var row = String(t"q\t0\t{ref_name}\t1\t0\t*\t{mate}\t0\t0\t*\t*")
-        var reader = SamReader(MemoryReader(row))
+        var reader = SamReader(BytesIO(row))
         with assert_raises(contains="reference name"):
             _ = reader.next_view()
 
 
 def test_read() raises:
-    var r = SamReader(MemoryReader(HEADER + ROW + "\n" + MISSING), capacity=3)
+    var r = SamReader(BytesIO(HEADER + ROW + "\n" + MISSING), capacity=3)
     assert_equal(r.header().line_count(), 2)
     assert_equal(r.header().reference_id("chr1").value(), 0)
     var row = r.next_view().value().copy()
@@ -51,7 +51,7 @@ def _primary[A: Alignment](ref row: A) raises -> Bool:
 def test_refills() raises:
     for size in range(1, 100):
         var reader = SamReader(
-            MemoryReader(HEADER + ROW + "\r\n" + MISSING), capacity=size
+            BytesIO(HEADER + ROW + "\r\n" + MISSING), capacity=size
         )
         assert_equal(reader.header().lengths[0], 1000)
         assert_true(not reader.header().reference_id("none"))
@@ -84,7 +84,7 @@ def test_refills() raises:
 
 
 def _retained() raises -> SamRecord:
-    var r = SamReader(MemoryReader(ROW))
+    var r = SamReader(BytesIO(ROW))
     var result = r.next_record()
     return result.take()
 
@@ -92,13 +92,13 @@ def _retained() raises -> SamRecord:
 def test_ownership() raises:
     var saved = _retained()
     assert_equal(String(saved.mate_reference_name()), "chr1")
-    var r = SamReader(MemoryReader(MISSING + "\n" + ROW))
+    var r = SamReader(BytesIO(MISSING + "\n" + ROW))
     assert_true(r.read_into(saved))
     assert_true(saved.flags().is_unmapped())
     assert_true(r.read_into(saved))
     assert_true(not r.read_into(saved))
     assert_equal(String(saved.sequence()), "ACGT")
-    var rows = SamReader(MemoryReader(ROW + "\n" + ROW))
+    var rows = SamReader(BytesIO(ROW + "\n" + ROW))
     var count = 0
     for rec in rows.records():
         assert_true(_primary(rec))
@@ -108,7 +108,7 @@ def test_ownership() raises:
 
 def test_late_error() raises:
     var input = HEADER + ROW + "\n"
-    var r = SamReader(MemoryReader(input + "bad\n" + ROW), capacity=5)
+    var r = SamReader(BytesIO(input + "bad\n" + ROW), capacity=5)
     var saved = SamRecord()
     assert_true(r.read_into(saved))
     for _ in range(2):
@@ -119,7 +119,7 @@ def test_late_error() raises:
             assert_equal(String(saved.qname()), "read1")
             continue
         raise Error("Expected terminal failure")
-    var reader = SamReader(MemoryReader(input + "bad"), capacity=3)
+    var reader = SamReader(BytesIO(input + "bad"), capacity=3)
     _ = reader.next_view()
     try:
         _ = reader.next_view()
@@ -141,7 +141,7 @@ def test_bad_row() raises:
         "r\t4\t*\t0\t0\t*\t*\t0\t0\t*\t*\tNM",
         "r\t4\t*\t0\t0\t*\t*\t0\t0\t*\t*\t",
     ]:
-        var r = SamReader(MemoryReader(line))
+        var r = SamReader(BytesIO(line))
         try:
             _ = r.next_view()
         except e:
@@ -152,11 +152,11 @@ def test_bad_row() raises:
 
 def test_headers() raises:
     for input in ["", HEADER, "@CO\ttest"]:
-        var r = SamReader(MemoryReader(input))
+        var r = SamReader(BytesIO(input))
         assert_true(not r.next_view())
     for bad in ["@SQ\tSN:r", "@SQ\tLN:21", "@SQ\tSN:r\tLN:0", HEADER + HEADER]:
         try:
-            _ = SamReader(MemoryReader(bad))
+            _ = SamReader(BytesIO(bad))
         except:
             continue
         raise Error("Accepted invalid header")
@@ -166,7 +166,7 @@ def test_tags() raises:
     var text = String(ROW)
     for i in range(70):
         text.write(t"\t{chr(97 + i // 10)}{i % 10}:i:1")
-    var r = SamReader(MemoryReader(text), capacity=5)
+    var r = SamReader(BytesIO(text), capacity=5)
     var row = r.next_view().value()
     assert_equal(len(row.raw_tags()), 6 + 70 * 7)
     assert_equal(row.tag("g9").value().as_int(), 1)
@@ -177,7 +177,7 @@ def test_dictionary_policy() raises:
         "x\t0\tother\t1\t30\t1M\t*\t0\t0\tA\t!",
         "x\t1\tchr1\t1\t30\t1M\tother\t1\t0\tA\t!",
     ]:
-        var r = SamReader(MemoryReader(HEADER + ROW + "\n" + row), capacity=1)
+        var r = SamReader(BytesIO(HEADER + ROW + "\n" + row), capacity=1)
         var saved = SamRecord()
         assert_true(r.has_more())
         assert_true(r.read_into(saved))
@@ -187,14 +187,14 @@ def test_dictionary_policy() raises:
         assert_equal(saved.reference_id().value(), 0)
         assert_equal(saved.mate_reference_id().value(), 0)
         assert_equal(String(saved.qname()), "read1")
-    var permissive = SamReader(MemoryReader(ROW))
+    var permissive = SamReader(BytesIO(ROW))
     var named = permissive.next_view().value()
     assert_true(not named.reference_id())
     assert_equal(String(named.reference_name()), "chr1")
-    var strict = SamReader(MemoryReader(ROW), require_dictionary=True)
+    var strict = SamReader(BytesIO(ROW), require_dictionary=True)
     with assert_raises(contains="Unknown SAM reference"):
         _ = strict.next_record()
-    var unmapped = SamReader(MemoryReader(MISSING), require_dictionary=True)
+    var unmapped = SamReader(BytesIO(MISSING), require_dictionary=True)
     assert_true(not unmapped.next_view().value().reference_id())
     assert_true(not unmapped.next_view())
     assert_true(not unmapped.has_more())
@@ -202,7 +202,7 @@ def test_dictionary_policy() raises:
 
 def test_header_metadata() raises:
     var r = SamReader(
-        MemoryReader(
+        BytesIO(
             HEADER + "@RG\tSM:x\tID:one\n@PG\tID:one\n@CO\ttest\tmessage"
         )
     )
@@ -221,7 +221,7 @@ def test_header_metadata() raises:
         "@CO\tx\n@HD\tVN:1.6",
     ]:
         with assert_raises():
-            _ = SamReader(MemoryReader(bad))
+            _ = SamReader(BytesIO(bad))
 
 
 def test_auxiliary_values() raises:
@@ -247,18 +247,18 @@ def test_auxiliary_values() raises:
         "xx:B:",
     ]:
         var text = HEADER + ROW + "\t" + tag
-        var r = SamReader(MemoryReader(text), capacity=3)
+        var r = SamReader(BytesIO(text), capacity=3)
         with assert_raises():
             _ = r.next_decoded()
         assert_true(not r.has_more())
-        var ordinary = SamReader(MemoryReader(text), capacity=3)
+        var ordinary = SamReader(BytesIO(text), capacity=3)
         with assert_raises():
             ordinary.next_view().value().validate()
     var valid = (
         ROW
         + "\tXA:A:a\tXb:H:ABCD\tX0:B:I,0,4294967295\tZ9:Z:\ta0:i:-2147483648\tz9:B:f,-1.2e+3,0\tZZ:B:C"
     )
-    var r = SamReader(MemoryReader(valid), capacity=1)
+    var r = SamReader(BytesIO(valid), capacity=1)
     assert_true(Bool(r.next_view()))
 
 
@@ -266,12 +266,12 @@ def test_auxiliary_ascii_boundaries() raises:
     for size in [0, simd_width - 1, simd_width, simd_width + 1, 2 * simd_width]:
         var value = String(" ") * size
         var prefix = ROW + "\tZZ:Z:" + value
-        var r = SamReader(MemoryReader(prefix + "\tXI:i:1"), capacity=1)
+        var r = SamReader(BytesIO(prefix + "\tXI:i:1"), capacity=1)
         var row = r.next_view().value()
         assert_equal(String(row.tag("ZZ").value().as_string()), value)
         for bad in ["\x01", "\x7f", "é"]:
             var data = prefix + bad + "\tXI:i:1"
-            var invalid = SamReader(MemoryReader(data), capacity=1)
+            var invalid = SamReader(BytesIO(data), capacity=1)
             with assert_raises(contains="Invalid SAM field byte"):
                 _ = invalid.next_view()
 

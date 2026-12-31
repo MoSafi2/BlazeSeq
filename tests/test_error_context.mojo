@@ -1,7 +1,7 @@
 """Tests for error handling with context in BlazeSeq."""
 
 from blazeseq.fastq.reader import FastqReader
-from blazeseq.io.readers import MemoryReader
+from blazeseq.io.readers import BytesIO
 from blazeseq.errors import ParseError, ValidationError
 from blazeseq.CONSTS import EOF
 from std.testing import assert_equal, assert_raises, assert_true, TestSuite
@@ -57,8 +57,8 @@ def create_mismatched_length_fastq() -> List[Byte]:
 def test_parse_error_with_context() raises:
     """Test that ParseError includes contextual information."""
     var invalid_data = create_invalid_id_fastq()
-    var reader = MemoryReader(invalid_data^)
-    var parser = FastqReader[MemoryReader, check_ascii=True, check_quality=True](reader^)
+    var reader = BytesIO(invalid_data^)
+    var parser = FastqReader[BytesIO, check_ascii=True, check_quality=True](reader^)
 
     # Using direct method should raise ParseError with context
     with assert_raises(contains="Record number"):
@@ -68,8 +68,8 @@ def test_parse_error_with_context() raises:
 def test_validation_error_with_context() raises:
     """Test that ValidationError includes contextual information."""
     var invalid_data = create_mismatched_length_fastq()
-    var reader = MemoryReader(invalid_data^)
-    var parser = FastqReader[MemoryReader, check_ascii=True, check_quality=True](reader^)
+    var reader = BytesIO(invalid_data^)
+    var parser = FastqReader[BytesIO, check_ascii=True, check_quality=True](reader^)
 
     # Using direct method should raise ParseError (which wraps ValidationError)
     with assert_raises(contains="Record number"):
@@ -79,8 +79,8 @@ def test_validation_error_with_context() raises:
 def test_error_context_in_iterator() raises:
     """Test that errors in iterators are printed with context."""
     var invalid_data = create_invalid_id_fastq()
-    var reader = MemoryReader(invalid_data^)
-    var parser = FastqReader[MemoryReader, check_ascii=True, check_quality=True](reader^)
+    var reader = BytesIO(invalid_data^)
+    var parser = FastqReader[BytesIO, check_ascii=True, check_quality=True](reader^)
 
     # Using iterator should print error and stop iteration
     var count = 0
@@ -121,8 +121,8 @@ def test_record_number_tracking() raises:
     data.append(Byte(ord("$")))
     data.append(Byte(ord("\n")))
 
-    var reader = MemoryReader(data^)
-    var parser = FastqReader[MemoryReader, check_ascii=True, check_quality=True](reader^)
+    var reader = BytesIO(data^)
+    var parser = FastqReader[BytesIO, check_ascii=True, check_quality=True](reader^)
 
     # First record should succeed
     var opt = parser.next_record()
@@ -137,8 +137,8 @@ def test_record_number_tracking() raises:
 def test_line_number_tracking() raises:
     """Test that line numbers are tracked correctly."""
     var invalid_data = create_invalid_id_fastq()
-    var reader = MemoryReader(invalid_data^)
-    var parser = FastqReader[MemoryReader, check_ascii=True, check_quality=True](reader^)
+    var reader = BytesIO(invalid_data^)
+    var parser = FastqReader[BytesIO, check_ascii=True, check_quality=True](reader^)
 
     # Error should include line number
     with assert_raises(contains="Line number"):

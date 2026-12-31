@@ -1,5 +1,5 @@
 from blazeseq.fastq import PairedFastqReader, PairError
-from blazeseq.io import ByteSink, MemoryReader, Reader
+from blazeseq.io import ByteSink, BytesIO, Readable
 from std.testing import assert_equal, assert_raises, TestSuite
 
 comptime A = "@a\nC\n+\n!\n"
@@ -8,7 +8,7 @@ comptime B = "@b\nT\n+\nI\n"
 
 def walk(x: String, y: String, mode: Int = 0) raises -> Int:
     var n = 0
-    with PairedFastqReader(MemoryReader(x), MemoryReader(y)) as pairs:
+    with PairedFastqReader(BytesIO(x), BytesIO(y)) as pairs:
         for a, b in pairs:
             assert_equal(String(a.id()), "a")
             assert_equal(String(b.id()), "b")
@@ -39,7 +39,7 @@ def test_paired() raises:
 
 
 def test_direct() raises:
-    var reader = PairedFastqReader(MemoryReader(A), MemoryReader(B + B))
+    var reader = PairedFastqReader(BytesIO(A), BytesIO(B + B))
     var n = 0
     try:
         while case .some(pair) = reader.next_view():
@@ -81,7 +81,7 @@ def test_budget() raises:
 
 
 @fieldwise_init
-struct _SinglePairSource(Reader):
+struct _SinglePairSource(Readable):
     comptime requires_init = False
     var calls: Int
 
@@ -125,7 +125,7 @@ def test_scope_exit_does_not_probe_eof() raises:
 
 
 def test_resume_after_incomplete_scope() raises:
-    var reader = PairedFastqReader(MemoryReader(A + A), MemoryReader(B))
+    var reader = PairedFastqReader(BytesIO(A + A), BytesIO(B))
     with assert_raises(contains="Incomplete traversal at pair 2"):
         with reader as pairs:
             for a, b in pairs:
@@ -146,7 +146,7 @@ def test_asymmetric_growth_and_fixed_limit() raises:
         + "\n"
     )
     var pairs = PairedFastqReader(
-        MemoryReader(long_row.copy()), MemoryReader(String(B))
+        BytesIO(long_row.copy()), BytesIO(String(B))
     )
     var pair = pairs.next_view().value()
     assert_equal(len(pair[0]), 140000)
@@ -155,8 +155,8 @@ def test_asymmetric_growth_and_fixed_limit() raises:
     assert_equal(pairs._left.src.reader.capacity(), 512 * 1024)
     assert_equal(pairs._left.src.maximum, 256 * 1024 * 1024)
     var fixed = PairedFastqReader(
-        MemoryReader(String(A)),
-        MemoryReader(long_row^),
+        BytesIO(String(A)),
+        BytesIO(long_row^),
         capacity=16,
         max_capacity=16,
     )

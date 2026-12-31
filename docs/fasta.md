@@ -7,10 +7,10 @@ index, reading the FAI avoids scanning the bases.
 ## Read one sequence at a time
 
 ```mojo
-from blazeseq import FastaReader, MemoryReader
+from blazeseq import FastaReader, BytesIO
 
 def main() raises:
-    var reader = FastaReader(MemoryReader(">chr1 example\nAC\nGT\n"))
+    var reader = FastaReader(BytesIO(">chr1 example\nAC\nGT\n"))
     while case .some(row) = reader.next_view():
         print(row.id(), row.sequence())
         print(row.definition().Id, row.sequence().byte_length())
@@ -64,10 +64,10 @@ Contiguous reads require the entire sequence to fit `max_capacity`.
 ## Read an index entry
 
 ```mojo
-from blazeseq import FaiReader, MemoryReader
+from blazeseq import FaiReader, BytesIO
 
 def main() raises:
-    var index = FaiReader(MemoryReader("chr1\t8\t6\t4\t5\n"))
+    var index = FaiReader(BytesIO("chr1\t8\t6\t4\t5\n"))
     while case .some(entry) = index.next_view():
         entry.validate()
         print(entry.name(), entry.length(), entry.offset())

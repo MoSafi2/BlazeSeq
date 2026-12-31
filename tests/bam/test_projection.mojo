@@ -5,7 +5,7 @@ from blazeseq import (
     BamReader,
     CigarKind,
     DecodedAlignment,
-    MemoryReader,
+    BytesIO,
     SamReader,
 )
 from std.testing import TestSuite, assert_equal, assert_true
@@ -49,7 +49,7 @@ def check[A: Alignment](ref row: A) raises:
 
 def test_projection() raises:
     var sam = SamReader(
-        MemoryReader("q\t16\tref\t1\t60\t1H2S3M1I2D3N1P4=6X1H\t*\t0\t0\t*\t*")
+        BytesIO("q\t16\tref\t1\t60\t1H2S3M1I2D3N1P4=6X1H\t*\t0\t0\t*\t*")
     )
     var bam = BamReader(ROOT + "edges.bam")
     var a = sam.next_view().value()
@@ -64,7 +64,7 @@ def test_projection() raises:
 
 def test_unavailable() raises:
     var sam = SamReader(
-        MemoryReader(
+        BytesIO(
             "u\t4\tr\t1\t0\t1M\t*\t0\t0\tA\t*\n"
             "c\t0\tr\t1\t0\t*\t*\t0\t0\tA\t*\n"
             "p\t0\tr\t0\t0\t1M\t*\t0\t0\tA\t*\n"
@@ -83,7 +83,7 @@ def test_unavailable() raises:
 
 def test_sparse_and_long() raises:
     var sam = SamReader(
-        MemoryReader("a\t16\tr\t101\t1\t2S1M2147483647N1M\t*\t0\t0\t*\t*")
+        BytesIO("a\t16\tr\t101\t1\t2S1M2147483647N1M\t*\t0\t0\t*\t*")
     )
     var row = sam.next_view().value()
     assert_equal(row.project_reference(100).value().query.value(), 2)

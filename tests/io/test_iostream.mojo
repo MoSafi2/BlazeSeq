@@ -9,7 +9,7 @@ from std.pathlib import Path
 from std.os import remove
 from blazeseq.CONSTS import DEFAULT_CAPACITY
 from blazeseq.io.buffered import BufferedReader, LineIterator
-from blazeseq.io.readers import FileReader, MemoryReader
+from blazeseq.io.readers import _FileReader, BytesIO
 from blazeseq import open_writer
 
 
@@ -22,10 +22,10 @@ def create_test_file(path: Path, content: String) raises -> Path:
     return new_path
 
 
-def create_memory_reader(content: String) -> MemoryReader:
-    """Helper function to create MemoryReader from string content."""
+def create_memory_reader(content: String) -> BytesIO:
+    """Helper function to create BytesIO from string content."""
     var content_bytes = content.as_bytes()
-    return MemoryReader(content_bytes)
+    return BytesIO(content_bytes)
 
 
 # ============================================================================
@@ -585,7 +585,7 @@ def test_buffered_reader_ascii_validation() raises:
     var test_file = Path("test_ascii_valid.txt")
     test_file = create_test_file(test_file, test_content)
 
-    var reader = FileReader(test_file)
+    var reader = _FileReader(test_file)
     var buf_reader = BufferedReader(reader^)
 
     # Should initialize without errors
@@ -609,7 +609,7 @@ def test_buffered_reader_ascii_validation_invalid() raises:
     with open(new_path, "w") as f:
         f.write_bytes(non_ascii_bytes)
 
-    var reader = FileReader(new_path)
+    var reader = _FileReader(new_path)
     var buf_reader = BufferedReader(reader^)
     assert_true(
         buf_reader.available() > 0, "BufferedReader should read non-ASCII bytes"
@@ -854,22 +854,22 @@ def test_buffered_reader_custom_capacity_edge_cases() raises:
 # ============================================================================
 # Reader Implementation Tests
 # ============================================================================
-# FileReader Alignment (verify FileReader works same as MemoryReader)
+# _FileReader Alignment (verify _FileReader works same as BytesIO)
 
 
 def test_file_reader_alignment_basic() raises:
-    """Verify FileReader produces same results as MemoryReader for basic operations.
+    """Verify _FileReader produces same results as BytesIO for basic operations.
     """
     var content = "Test content for alignment\n"
 
-    # Test with FileReader
+    # Test with _FileReader
     var test_file = Path("test_alignment_basic.txt")
     test_file = create_test_file(test_file, content)
-    var file_reader = FileReader(test_file)
+    var file_reader = _FileReader(test_file)
     var file_line_iter = LineIterator(file_reader^)
     var file_bytes = file_line_iter.read_exact(content.byte_length())
 
-    # Test with MemoryReader
+    # Test with BytesIO
     var mem_reader = create_memory_reader(content)
     var mem_line_iter = LineIterator(mem_reader^)
     var mem_bytes = mem_line_iter.read_exact(content.byte_length())
@@ -889,19 +889,19 @@ def test_file_reader_alignment_basic() raises:
 
 
 def test_file_reader_alignment_large() raises:
-    """Verify FileReader produces same results as MemoryReader for large content.
+    """Verify _FileReader produces same results as BytesIO for large content.
     """
     var content = String("")
     for i in range(200):
         content += "Line " + String(i) + "\n"
 
-    # Test with FileReader
+    # Test with _FileReader
     var test_file = Path("test_alignment_large.txt")
     test_file = create_test_file(test_file, content)
-    var file_reader = FileReader(test_file)
+    var file_reader = _FileReader(test_file)
     var file_line_iter = LineIterator(file_reader^, capacity=100)
 
-    # Test with MemoryReader
+    # Test with BytesIO
     var mem_reader = create_memory_reader(content)
     var mem_line_iter = LineIterator(mem_reader^, capacity=100)
 
@@ -966,12 +966,12 @@ def test_file_reader_alignment_large() raises:
 
 
 def test_file_reader_alignment_ascii() raises:
-    """Verify FileReader + BufferedReader handles plain text input."""
+    """Verify _FileReader + BufferedReader handles plain text input."""
     var content = "Valid ASCII content\n"
     var test_file = Path("test_alignment_ascii.txt")
     test_file = create_test_file(test_file, content)
 
-    var reader = FileReader(test_file)
+    var reader = _FileReader(test_file)
     var buf_reader = BufferedReader(reader^)
 
     assert_true(buf_reader.available() > 0, "Should have available bytes")
@@ -979,18 +979,18 @@ def test_file_reader_alignment_ascii() raises:
     print("✓ test_file_reader_alignment_ascii passed")
 
 
-# MemoryReader Initialization Variants
+# BytesIO Initialization Variants
 
 
 def test_memory_reader_init_list() raises:
-    """Test MemoryReader initialization with List[Byte]."""
+    """Test BytesIO initialization with List[Byte]."""
     var data = List[Byte]()
     var content = "Hello World\n"
     var content_bytes = content.as_bytes()
     for i in range(len(content_bytes)):
         data.append(content_bytes[i])
 
-    var reader = MemoryReader(data^)
+    var reader = BytesIO(data^)
     var buf_reader = BufferedReader(reader^)
 
     assert_true(
@@ -1006,12 +1006,12 @@ def test_memory_reader_init_list() raises:
 
 
 def test_memory_reader_init_span() raises:
-    """Test MemoryReader initialization with Span[Byte]."""
+    """Test BytesIO initialization with Span[Byte]."""
     var content = "Test content\n"
     # Create span from string bytes directly - as_bytes() returns a span we can use
     var content_bytes = content.as_bytes()
-    # MemoryReader accepts Span[Byte] (any origin), so we can pass it directly
-    var reader = MemoryReader(content_bytes)
+    # BytesIO accepts Span[Byte] (any origin), so we can pass it directly
+    var reader = BytesIO(content_bytes)
 
     var buf_reader = BufferedReader(reader^)
 
@@ -1125,7 +1125,7 @@ def test_buffered_writer_write_small() raises:
         )
 
     # Verify file contents
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
     var bytes_read = reader.read_bytes()
     assert_equal(len(bytes_read), 5, "File should contain 5 bytes")
     assert_equal(bytes_read[0], Byte(ord("H")), "First byte should be 'H'")
@@ -1166,7 +1166,7 @@ def test_buffered_writer_write_large() raises:
         )
 
     # Verify file contents
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
     var bytes_read = reader.read_bytes()
     assert_equal(len(bytes_read), 100, "File should contain 100 bytes")
     for i in range(100):
@@ -1200,7 +1200,7 @@ def test_buffered_writer_write_span() raises:
         assert_equal(writer.bytes_written(), 4, "Should have written 4 bytes")
 
     # Verify file contents
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
     var bytes_read = reader.read_bytes()
     assert_equal(len(bytes_read), 4, "File should contain 4 bytes")
     assert_equal(bytes_read[0], Byte(ord("T")), "First byte should be 'T'")
@@ -1239,7 +1239,7 @@ def test_buffered_writer_explicit_flush() raises:
         assert_equal(writer.bytes_written(), 2, "Should have written 2 bytes total")
 
     # Verify file contents
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
     var bytes_read = reader.read_bytes()
     assert_equal(len(bytes_read), 2, "File should contain 2 bytes")
     assert_equal(bytes_read[0], Byte(ord("A")), "First byte should be 'A'")
@@ -1269,7 +1269,7 @@ def test_buffered_writer_scope_exit() raises:
         writer.write_bytes(data)
 
     # Verify file contents were written
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
     var bytes_read = reader.read_bytes()
     assert_equal(len(bytes_read), 8, "File should contain 8 bytes")
     assert_equal(bytes_read[0], Byte(ord("D")), "Byte 0 should be 'D'")
@@ -1317,7 +1317,7 @@ def test_buffered_writer_bytes_written_counter() raises:
         )
 
     # Verify file contents
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
     var bytes_read = reader.read_bytes()
     assert_equal(len(bytes_read), 35, "File should contain 35 bytes")
 
@@ -1343,7 +1343,7 @@ def test_buffered_writer_empty_write() raises:
         writer.flush()
 
     # Verify file is empty
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
     var bytes_read = reader.read_bytes()
     assert_equal(len(bytes_read), 0, "File should be empty")
 
@@ -1423,7 +1423,7 @@ def main() raises:
 
 def test_managed_growth_move_and_reuse() raises:
     for _ in range(64):
-        var src = BufferedReader(MemoryReader("abcdefgh"), capacity=4)
+        var src = BufferedReader(BytesIO("abcdefgh"), capacity=4)
         _ = src.consume(3)
         src.grow_buffer(Int.max, 6)
         var moved = src^

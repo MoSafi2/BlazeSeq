@@ -1,8 +1,8 @@
-from blazeseq.io import Reader, ByteSink, BufferedReader
+from blazeseq.io import Readable, ByteSink, BufferedReader
 
 
 @fieldwise_init
-struct Source(Reader):
+struct Source(Readable):
     comptime requires_init = False
     var file: FileHandle
 

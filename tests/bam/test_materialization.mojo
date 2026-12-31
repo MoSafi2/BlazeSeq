@@ -6,7 +6,7 @@ from blazeseq import (
     Alignment,
     BamReader,
     DecodedAlignment,
-    MemoryReader,
+    BytesIO,
     SamReader,
 )
 from blazeseq.CONSTS import simd_width
@@ -60,7 +60,7 @@ def test_sam_vector_edges() raises:
         for i in range(n):
             text.write(chr(33 + (i * 13) % 94))
         text.write("\tZZ:Z:a b\tNM:i:2\r\n")
-        var sam = SamReader(MemoryReader(text.as_bytes()), capacity=3)
+        var sam = SamReader(BytesIO(text.as_bytes()), capacity=3)
         var row = sam.next_view().value()
         _check(row, dst)
         var record = row.to_record()
@@ -71,7 +71,7 @@ def test_sam_vector_edges() raises:
         for i in [seq, seq + n - 1, seq + n + 1, seq + 2 * n]:
             var bad = List(text.as_bytes())
             bad[i] = 63 if i < seq + n else 127
-            var invalid = SamReader(MemoryReader(bad^))
+            var invalid = SamReader(BytesIO(bad^))
             with assert_raises():
                 _ = invalid.read_into(decoded)
             assert_equal(
@@ -81,7 +81,7 @@ def test_sam_vector_edges() raises:
 
 def test_retained_reference_slices() raises:
     var decoded = DecodedAlignment()
-    var sam = SamReader(MemoryReader("r\t0\tleft\t1\t1\t*\tright\t1\t0\t*\t*"))
+    var sam = SamReader(BytesIO("r\t0\tleft\t1\t1\t*\tright\t1\t0\t*\t*"))
     assert_true(sam.read_into(decoded))
     # Headerless names have the same missing dictionary ID but distinct bytes.
     assert_equal(String(decoded.reference_name()), "left")
@@ -92,7 +92,7 @@ def test_retained_reference_slices() raises:
             data[p + i] = 0
     var raw = header("", 1)
     raw.extend(frame(data))
-    var bam = BamReader(MemoryReader(member(raw)), capacity=1)
+    var bam = BamReader(BytesIO(member(raw)), capacity=1)
     var item = bam.next_record()
     var record = item.take()
     assert_equal(len(record._data), len(data) + 1)
@@ -194,12 +194,12 @@ def test_exact_limit_over_many_members() raises:
         stream.extend(member(List(raw[start:stop])))
         start = stop
     var small = BamReader(
-        MemoryReader(stream.copy()), capacity=3, max_capacity=len(data) - 1
+        BytesIO(stream.copy()), capacity=3, max_capacity=len(data) - 1
     )
     with assert_raises(contains="exceeds capacity"):
         _ = small.next_view()
     var bam = BamReader(
-        MemoryReader(stream^), capacity=3, max_capacity=len(data)
+        BytesIO(stream^), capacity=3, max_capacity=len(data)
     )
     var first = bam.tell()
     var owner = DecodedAlignment()
@@ -218,7 +218,7 @@ def test_exact_limit_over_many_members() raises:
 
 def test_signed_coordinate_limits_and_cigar() raises:
     var sam = SamReader(
-        MemoryReader(
+        BytesIO(
             "q\t0\tr\t2147483647\t254\t2147483647D1M\t=\t2147483647\t-2147483648\tA\t!\n"
             "q\t0\tr\t2147483647\t254\t2147483648D\t=\t2147483647\t0\t*\t*\n"
         )

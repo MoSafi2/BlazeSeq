@@ -1,6 +1,6 @@
 """Record-relative scan state survives compaction and allocation changes."""
 
-from blazeseq.io import BufferedReader, Reader
+from blazeseq.io import BufferedReader, Readable
 from blazeseq.fastq.scan import (
     RecordOffsets,
     SearchPhase,
@@ -10,7 +10,7 @@ from blazeseq.fastq.scan import (
 from blazeseq.errors import ParseError, FastxErrorCode
 
 
-struct BufferedSource[R: Reader](Movable):
+struct BufferedSource[R: Readable](Movable):
     """Growable FASTQ input buffer with record numbering and failure
     tracking.
     """

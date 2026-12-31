@@ -66,7 +66,8 @@ count mismatch vs. that scan):
 | script_sp/in/test_kraken.gtf | GTF | success |
 """
 
-from blazeseq import Gff3Reader, GtfReader, FileReader
+from blazeseq import Gff3Reader, GtfReader
+from blazeseq.io.readers import _FileReader
 from std.collections.string import String
 from std.pathlib import Path
 from std.testing import assert_equal, assert_true, TestSuite
@@ -115,8 +116,8 @@ def _expected_feature_line_count_gtf(content: String) -> Int:
 
 
 def _gff3_records_from_file(path: String) raises -> Int:
-    var reader = FileReader(Path(path))
-    var parser = Gff3Reader[FileReader](reader^)
+    var reader = _FileReader(Path(path))
+    var parser = Gff3Reader[_FileReader](reader^)
     var n: Int = 0
     while case .some(view) = parser.next_view():
         _ = view.to_record()
@@ -125,8 +126,8 @@ def _gff3_records_from_file(path: String) raises -> Int:
 
 
 def _gtf_records_from_file(path: String) raises -> Int:
-    var reader = FileReader(Path(path))
-    var parser = GtfReader[FileReader](reader^)
+    var reader = _FileReader(Path(path))
+    var parser = GtfReader[_FileReader](reader^)
     var n: Int = 0
     while case .some(view) = parser.next_view():
         _ = view.to_record()
@@ -396,8 +397,8 @@ def test_agat_fixture_script_sp_in_test_kraken_gtf() raises:
 def test_agat_gtf_issue441_first_record() raises:
     """GTF from AGAT gff_other/issue441: mandatory ids on first line."""
     var path = agat_dir + "gff_other/in/issue441.gtf"
-    var reader = FileReader(Path(path))
-    var parser = GtfReader[FileReader](reader^)
+    var reader = _FileReader(Path(path))
+    var parser = GtfReader[_FileReader](reader^)
     var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "Scaffold170")
     assert_equal(rec.Attributes.gene_id.to_string(), "GBI_15721")
@@ -407,8 +408,8 @@ def test_agat_gtf_issue441_first_record() raises:
 def test_agat_gff_syntax_0_first_record_fields() raises:
     """Sanity check on 0_test.gff first feature line."""
     var path = agat_dir + "gff_syntax/in/0_test.gff"
-    var reader = FileReader(Path(path))
-    var parser = Gff3Reader[FileReader](reader^)
+    var reader = _FileReader(Path(path))
+    var parser = Gff3Reader[_FileReader](reader^)
     var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "scaffold625")
     assert_equal(rec.feature_type(), "gene")
@@ -420,8 +421,8 @@ def test_agat_gtf_issue448_first_record_fields() raises:
     """Issue448.gtf: first line gene coordinates and ids (pipes in attribute values).
     """
     var path = agat_dir + "gff_other/in/issue448.gtf"
-    var reader = FileReader(Path(path))
-    var parser = GtfReader[FileReader](reader^)
+    var reader = _FileReader(Path(path))
+    var parser = GtfReader[_FileReader](reader^)
     var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "chr10p")
     assert_equal(rec.feature_type(), "gene")
@@ -433,8 +434,8 @@ def test_agat_gtf_issue448_first_record_fields() raises:
 def test_agat_gtf_kraken_first_record_fields() raises:
     """Test_kraken.gtf: first feature mRNA with Kraken_mapped attribute."""
     var path = agat_dir + "script_sp/in/test_kraken.gtf"
-    var reader = FileReader(Path(path))
-    var parser = GtfReader[FileReader](reader^)
+    var reader = _FileReader(Path(path))
+    var parser = GtfReader[_FileReader](reader^)
     var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "DS544898.1")
     assert_equal(rec.feature_type(), "mRNA")
@@ -449,8 +450,8 @@ def test_agat_issue368_gff_empty_seqid_first_gene() raises:
     """Issue368.gff: AGAT issue with leading tab — empty seqid on first features.
     """
     var path = agat_dir + "gff_other/in/issue368.gff"
-    var reader = FileReader(Path(path))
-    var parser = Gff3Reader[FileReader](reader^)
+    var reader = _FileReader(Path(path))
+    var parser = Gff3Reader[_FileReader](reader^)
     var rec = parser.next_record().value().copy()
     assert_equal(rec.seqid(), "")
     assert_equal(rec.feature_type(), "gene")
@@ -464,8 +465,8 @@ def test_agat_decode_gff3urlescape_gene_synonym_percent_decoded() raises:
     """Decode_gff3urlescape.gff: %3B in gene_synonym becomes ';' after percent-decode.
     """
     var path = agat_dir + "gff_other/in/decode_gff3urlescape.gff"
-    var reader = FileReader(Path(path))
-    var parser = Gff3Reader[FileReader](reader^)
+    var reader = _FileReader(Path(path))
+    var parser = Gff3Reader[_FileReader](reader^)
     while parser.has_more():
         var rec = parser.next_record().value().copy()
         var syn = rec.get_attribute("gene_synonym")

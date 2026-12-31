@@ -1,14 +1,13 @@
-from blazeseq.io.compression import GzipReader
-from blazeseq.io.bgzf import BgzfReader, VirtualOffset
+from blazeseq.io.compression import GzipDecoder
+from blazeseq.io.bgzf import BgzfDecoder, VirtualOffset
 from blazeseq.io.bgzf_backend import BgzfBackend
 from blazeseq.io.readers import (
-    Reader,
+    Readable,
     Tellable,
     Seekable,
     ByteSink,
     read_into_span,
-    FileReader,
-    MemoryReader,
+    BytesIO,
     GZFile,
 )
 from blazeseq.io.writers import (

@@ -14,7 +14,7 @@ from std.os.path import exists
 from std.testing import assert_equal, TestSuite
 from blazeseq.fastq.record import FastqRecord
 from blazeseq.fastq.reader import FastqReader
-from blazeseq.io.readers import FileReader, GZFile
+from blazeseq.io.readers import _FileReader, GZFile
 from blazeseq import open_writer
 from blazeseq.fastq.synthetic import generate_synthetic_fastq_buffer
 
@@ -75,7 +75,7 @@ def assert_fastq_records_equal(
 def parse_plain_fastq(path: String) raises -> List[FastqRecord]:
     """Parse a plain FASTQ file into a list of FastqRecords."""
     var records = List[FastqRecord]()
-    var parser = FastqReader[FileReader](FileReader(Path(path)), SCHEMA)
+    var parser = FastqReader[_FileReader](_FileReader(Path(path)), SCHEMA)
     for record in parser.records():
         records.append(record.copy())
     return records^

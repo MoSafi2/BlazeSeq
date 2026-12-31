@@ -11,7 +11,7 @@ from blazeseq import (
     Encoding,
     Fastq,
     FastqReader,
-    MemoryReader,
+    BytesIO,
     PackedDnaView,
     Qual,
     Seq,
@@ -68,7 +68,7 @@ def check_layout[e: Int](ctx: DeviceContext) raises:
         + String("I") * 31
         + "\n@b\nCG\n+\nJK\n"
     )
-    var reader = FastqReader(MemoryReader(text.copy()), "solexa")
+    var reader = FastqReader(BytesIO(text.copy()), "solexa")
     var pending = reader.next_batch()
     var cpu = pending.take()
     var device = cpu.to_device[Fastq[e]](ctx)
@@ -102,7 +102,7 @@ def check_layout[e: Int](ctx: DeviceContext) raises:
     var both = cpu.to_device[Both[e]](ctx)
     var both_host = both.copy_columns_to_host(ctx)
     assert_equal(both_host[1].quality()[1], Byte(75))
-    var streamed = FastqReader(MemoryReader(text^), "solexa")
+    var streamed = FastqReader(BytesIO(text^), "solexa")
     var batches = streamed.device_batches[Fastq[e]](ctx)
     while case .some(batch) = batches.next_batch():
         check_rows(ctx, batch)
@@ -113,7 +113,7 @@ def test_upload_layouts() raises:
         check_layout[Encoding.raw](ctx)
         check_layout[Encoding.dna2](ctx)
         check_layout[Encoding.dna2n](ctx)
-        var r = FastqReader(MemoryReader("@x\nN\n+\nI\n"))
+        var r = FastqReader(BytesIO("@x\nN\n+\nI\n"))
         var batch = r.next_batch()
         var raw: DeviceFastqBatch = batch.value().to_device(ctx)
         assert_equal(len(raw), 1)
@@ -127,7 +127,7 @@ def test_upload_layouts() raises:
 def test_live_ranges_and_retention() raises:
     with DeviceContext() as ctx:
         var r = FastqReader(
-            MemoryReader(
+            BytesIO(
                 String("@a\n")
                 + String("A") * 66
                 + "\n+\n"
@@ -168,7 +168,7 @@ def compare_columns(
 def test_partial_launch_arguments() raises:
     with DeviceContext() as ctx:
         var reader = FastqReader(
-            MemoryReader("@a\nACGT\n+\nIJKL\n@b\nNG\n+\nAB\n")
+            BytesIO("@a\nACGT\n+\nIJKL\n@b\nNG\n+\nAB\n")
         )
         var pending = reader.next_batch()
         var batch = pending.take()

@@ -3,7 +3,7 @@ from blazeseq import (
     BamReader,
     Alignment,
     SamReader,
-    MemoryReader,
+    BytesIO,
     DecodedAlignment,
 )
 from test_field_access import sample
@@ -31,7 +31,7 @@ def test_display() raises:
     data.extend([78, 77, 67, 1, 88, 65, 66, 99, 2, 0, 0, 0, 255, 2])
     var stream = header()
     stream.extend(frame(data))
-    var batches = BamReader(decoded=MemoryReader(stream^)).decoded_batches(
+    var batches = BamReader(decoded=BytesIO(stream^)).decoded_batches(
         max_records=1
     )
     var pending = batches.next_batch()
@@ -46,7 +46,7 @@ def test_display() raises:
     var decoded = DecodedAlignment(saved)
     check(decoded)
     var s = SamReader(
-        MemoryReader(
+        BytesIO(
             "*\t4\t*\t0\t255\t1M1I\t*\t0\t0\tAC\t?@\tNM:i:1\tXA:B:c,-1,2\n"
         )
     )
@@ -74,7 +74,7 @@ def test_missing_and_invalid() raises:
 def test_mapped_and_header() raises:
     var header = "@SQ\tSN:r\tLN:100"
     var line = "read\t1\tr\t2\t60\t1M\t=\t9\t-8\tA\t!\tRG:Z:x\tXX:A:y\tHX:H:AF\tZF:f:1.5"
-    var s = SamReader(MemoryReader(header + "\n" + line + "\n"))
+    var s = SamReader(BytesIO(header + "\n" + line + "\n"))
     assert_equal(repr(s.header()), header)
     assert_equal(String(s.header().reference(0).value()), header)
     for record in s.header().records():
@@ -91,7 +91,7 @@ def test_mate_name_display() raises:
     for mate, expected in [("*", "*"), ("r", "="), ("other", "other")]:
         var prefix = "read\t1\tr\t2\t60\t1M\t"
         var suffix = "\t0\t0\tA\t!"
-        var sam = SamReader(MemoryReader(String(t"{prefix}{mate}{suffix}")))
+        var sam = SamReader(BytesIO(String(t"{prefix}{mate}{suffix}")))
         var row = sam.next_view().value()
         var line = String(t"{prefix}{expected}{suffix}")
         assert_equal(String(row), line)

@@ -7,7 +7,7 @@ from blazeseq import (
     DecodedAlignment,
     SamReader,
 )
-from blazeseq.io import Reader
+from blazeseq.io import Readable
 from blazeseq.alignment.reader import _AlignmentReader
 from blazeseq.alignment.tags import TagValue
 from std.sys import argv
@@ -154,7 +154,7 @@ def scan_rows[R: _AlignmentReader](mut reader: R, mode: String) raises:
         owners(reader, mode)
 
 
-def scan[R: Reader](var reader: SamReader[R], mode: String) raises:
+def scan[R: Readable](var reader: SamReader[R], mode: String) raises:
     if mode == "pileup":
         pileup(reader^)
         return

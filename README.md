@@ -58,10 +58,10 @@ Save an example as `demo.mojo` and run `pixi run mojo run demo.mojo`.
 ### Count bases on the CPU
 
 ```mojo
-from blazeseq import FastqReader, MemoryReader
+from blazeseq import FastqReader, BytesIO
 
 def main() raises:
-    var reader = FastqReader(MemoryReader("@r1\nACGT\n+\nIIII\n"))
+    var reader = FastqReader(BytesIO("@r1\nACGT\n+\nIIII\n"))
     var bases = 0
     while case .some(row) = reader.next_view():
         bases += len(row)
@@ -76,11 +76,11 @@ Each view borrows the reader’s storage until the next read.
 
 ```mojo
 from max.gpu.host import DeviceContext
-from blazeseq import Encoding, FastqReader, MemoryReader, Seq
+from blazeseq import Encoding, FastqReader, BytesIO, Seq
 
 def main() raises:
     with DeviceContext() as ctx:
-        var reader = FastqReader(MemoryReader("@r1\nACGT\n+\nIIII\n"))
+        var reader = FastqReader(BytesIO("@r1\nACGT\n+\nIIII\n"))
         var batches = reader.device_batches[Seq[Encoding.dna2n]](ctx)
         while case .some(batch) = batches.next_batch():
             print("Reads:", len(batch))
@@ -94,11 +94,11 @@ The count comes from host metadata. The [GPU guide](docs/gpu.md) shows how a ker
 ### Filter alignments
 
 ```mojo
-from blazeseq import MemoryReader, SamReader
+from blazeseq import BytesIO, SamReader
 
 def main() raises:
     var sam = "@SQ\tSN:chr1\tLN:100\nr1\t0\tchr1\t1\t60\t2M\t*\t0\t0\tAC\tII\n"
-    var reader = SamReader(MemoryReader(sam))
+    var reader = SamReader(BytesIO(sam))
     while case .some(row) = reader.next_view():
         if not row.flags().is_unmapped():
             print(row.qname(), row.start())

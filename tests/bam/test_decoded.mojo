@@ -7,7 +7,7 @@ from blazeseq import (
     Index,
     SamReader,
     SamRecord,
-    MemoryReader,
+    BytesIO,
     DecodedAlignment,
     CigarKind,
     BgzfBackend,
@@ -205,7 +205,7 @@ def test_independent_owners() raises:
 
 def test_parse_error_preserves_owner() raises:
     var row = retained()
-    var bad = SamReader(MemoryReader("broken\t0\n"))
+    var bad = SamReader(BytesIO("broken\t0\n"))
     with assert_raises():
         _ = bad.read_into(row)
     check_pair(row)
@@ -309,7 +309,7 @@ def test_long_cigar() raises:
 
 def test_multiple_arrays() raises:
     var sam = SamReader(
-        MemoryReader(
+        BytesIO(
             "q\t16\tref\t1\t255\t2M\t=\t9\t0\tGA\t~!\tXA:B:i,1,2\tXB:B:i,-1,3\tXE:B:i\tZZ:Z:\n"
         )
     )

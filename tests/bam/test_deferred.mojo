@@ -6,7 +6,7 @@ from blazeseq import (
     BamReader,
     DecodedAlignment,
     Index,
-    MemoryReader,
+    BytesIO,
     SamReader,
 )
 from blazeseq.alignment import AlignmentTags
@@ -61,7 +61,7 @@ def test_bam_field_independence_and_rollback() raises:
         if offset == 4:
             for i in range(5, 8):
                 data[i] = 255
-        var r = BamReader(MemoryReader(stream(data)), capacity=1)
+        var r = BamReader(BytesIO(stream(data)), capacity=1)
         var row = r.next_view().value()
         assert_equal(String(row.sequence()), "AC")
         assert_equal(row.sequence_length(), 2)
@@ -131,7 +131,7 @@ def test_bam_field_independence_and_rollback() raises:
         else:
             with assert_raises(contains="quality"):
                 _ = saved.phred(offset - 39)
-        var direct = BamReader(MemoryReader(stream(data)), capacity=1)
+        var direct = BamReader(BytesIO(stream(data)), capacity=1)
         with assert_raises(contains="BAM"):
             _ = direct.read_into(replacement)
         assert_equal(replacement.phred(1), Byte(31))
@@ -142,7 +142,7 @@ def test_bam_field_independence_and_rollback() raises:
 def test_cigar_consumers() raises:
     var data = mapped()
     data[34] = 16  # 1M with two stored bases
-    var source = BamReader(MemoryReader(stream(data)))
+    var source = BamReader(BytesIO(stream(data)))
     var saved = BamRecord()
     assert_true(source.read_into(saved))
     assert_equal(String(saved.sequence()), "AC")
@@ -150,16 +150,16 @@ def test_cigar_consumers() raises:
         _ = saved.cigar().checked()
     with assert_raises(contains="lengths differ"):
         _ = DecodedAlignment(saved)
-    var builder = BamReader(MemoryReader(stream(data)))
+    var builder = BamReader(BytesIO(stream(data)))
     with assert_raises(contains="lengths differ"):
         _ = Index.build(builder)
-    var good = BamReader(MemoryReader(stream(mapped())))
+    var good = BamReader(BytesIO(stream(mapped())))
     var index = Index.build(good)
-    var bad = BamReader(MemoryReader(stream(data)))
+    var bad = BamReader(BytesIO(stream(data)))
     var hits = bad.query(index, "r", 0, 1)
     with assert_raises(contains="lengths differ at virtual offset"):
         _ = hits.next_view()
-    var b = BamReader(MemoryReader(stream(data)))
+    var b = BamReader(BytesIO(stream(data)))
     var pileup = b^.pileup()
     with assert_raises(contains="lengths differ"):
         _ = pileup.next_column()
@@ -168,12 +168,12 @@ def test_cigar_consumers() raises:
 def test_missing_scores_and_pileup() raises:
     var data = mapped()
     data[39] = 255
-    var b = BamReader(MemoryReader(stream(data)))
+    var b = BamReader(BytesIO(stream(data)))
     var pileup = b^.pileup()
     with assert_raises(contains="missing BAM quality"):
         _ = pileup.next_column()
     data[40] = 255
-    var r = BamReader(MemoryReader(stream(data)))
+    var r = BamReader(BytesIO(stream(data)))
     var saved = BamRecord()
     assert_true(r.read_into(saved))
     assert_equal(len(saved.quality()), 0)
@@ -187,7 +187,7 @@ def test_late_bam_error() raises:
     var stream = header()
     stream.extend(frame(truncated()))
     stream.extend(frame(body()))
-    var r = BamReader(MemoryReader(member(stream)), capacity=1)
+    var r = BamReader(BytesIO(member(stream)), capacity=1)
     var view = r.next_view().value()
     assert_true(view.flags().is_unmapped())
     assert_equal(len(view.raw_tags()), 8)
@@ -207,7 +207,7 @@ def test_late_bam_error() raises:
 
 
 def test_failed_replacement() raises:
-    var good = SamReader(MemoryReader(SAM))
+    var good = SamReader(BytesIO(SAM))
     var dst = DecodedAlignment()
     assert_true(good.read_into(dst))
     var r = reader(truncated())
@@ -222,7 +222,7 @@ def test_failed_replacement() raises:
 
 
 def test_sam_reuse_and_lookup() raises:
-    var r = SamReader(MemoryReader(BAD + SAM), capacity=1)
+    var r = SamReader(BytesIO(BAD + SAM), capacity=1)
     var saved = r.Record()
     assert_true(r.read_into(saved))
     assert_equal(String(saved.qname()), "q")
@@ -238,7 +238,7 @@ def test_sam_reuse_and_lookup() raises:
     assert_equal(tags.get("NM").value().as_int(), 1)
     assert_true(not tags.get("ZZ"))
     var decoded = DecodedAlignment(saved)
-    var bad = SamReader(MemoryReader(BAD))
+    var bad = SamReader(BytesIO(BAD))
     with assert_raises(contains="Duplicate alignment tag"):
         _ = bad.read_into(decoded)
     assert_equal(decoded.tag("NM").value().as_int(), 1)
@@ -253,7 +253,7 @@ def test_reader_error_context() raises:
     stream.extend(frame(good))
     var before = len(stream)
     stream.extend(frame(truncated()))
-    var r = BamReader(MemoryReader(member(stream)), capacity=3)
+    var r = BamReader(BytesIO(member(stream)), capacity=3)
     var dst = DecodedAlignment()
     assert_true(r.read_into(dst))
     try:
@@ -272,7 +272,7 @@ def test_reader_error_context() raises:
 def test_query_validation() raises:
     var stream = header("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:r\tLN:100\n", 1)
     stream.extend(frame(truncated()))
-    var r = BamReader(MemoryReader(member(stream)))
+    var r = BamReader(BytesIO(member(stream)))
     var idx = Index.build(r)
     var hits = r.query_unmapped(idx)
     var saved = hits.next_record()

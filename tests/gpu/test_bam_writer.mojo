@@ -10,7 +10,7 @@ from blazeseq import (
     Index,
     DeviceBamGather,
 )
-from blazeseq.io import FileReader
+from blazeseq.io.readers import _FileReader
 
 
 def test_rewrite() raises:
@@ -110,8 +110,8 @@ def test_index() raises:
             )
             var index = Index.build(path, format=fmt)
             index.write(path + ".expected")
-            var left = FileReader(sidecar)
-            var right = FileReader(path + ".expected")
+            var left = _FileReader(sidecar)
+            var right = _FileReader(path + ".expected")
             assert_true(left.read_bytes() == right.read_bytes())
             remove(path + ".expected")
             remove(sidecar)
@@ -211,7 +211,7 @@ def test_failed_final_batch_skips_index() raises:
                     sink.write_raw(pending.value())
                     sink.write_raw(bad)
         with assert_raises():
-            _ = FileReader(path + ".bai")
+            _ = _FileReader(path + ".bai")
         remove(path)
 
 

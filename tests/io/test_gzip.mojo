@@ -1,12 +1,11 @@
-from blazeseq.io import GzipReader, FileReader, MemoryReader, read_into_span
-from std.pathlib import Path
+from blazeseq.io import GzipDecoder, BytesIO, read_into_span
 from std.testing import TestSuite, assert_equal, assert_raises
 
 comptime ROOT = "tests/test_data/inflate/"
 
 
 def check(name: String, n: Int) raises:
-    var stream = GzipReader(FileReader(Path(ROOT + name)), chunk=17)
+    var stream = GzipDecoder(open(ROOT + name, "r"), chunk=17)
     var buf = List[Byte](length=n, fill=0)
     var count = 0
     while True:
@@ -38,7 +37,7 @@ def main() raises:
 
 def test_parallel_route() raises:
     for workers in [1, 2, 4, 0]:
-        var src = GzipReader[FileReader](ROOT + "concat", threads=workers)
+        var src = GzipDecoder(ROOT + "concat", threads=workers)
         if workers == 2 or workers == 4:
             assert_equal(src.multi.value().workers, workers)
         var buffer = List[Byte](length=65537, fill=0)
@@ -52,3 +51,22 @@ def test_parallel_route() raises:
                     raise Error("wrong byte")
                 count += 1
         assert_equal(count, 65536)
+
+
+def test_gzip_from_later_member() raises:
+    # The first member occupies 359 bytes and expands to 8193 bytes.
+    var file = open(ROOT + "concat", "r")
+    _ = file.seek(359)
+    var src = GzipDecoder(file^, threads=4)
+    src.enable(4)  # Explicit requests must also respect the starting offset.
+    assert_equal(Bool(src.multi), False)
+    var buffer = List[Byte](length=65536, fill=0)
+    var n = 0
+    while True:
+        var got = Int(read_into_span(src, Span(buffer), len(buffer)))
+        if not got:
+            break
+        for i in range(got):
+            assert_equal(buffer[i], Byte((8193 + n + i) % 251))
+        n += got
+    assert_equal(n, 65536 - 8193)

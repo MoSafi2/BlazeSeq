@@ -1,8 +1,8 @@
-from blazeseq import FastqReader, MemoryReader
+from blazeseq import FastqReader, BytesIO
 
 
 def main() raises:
-    var reader = FastqReader(MemoryReader("@a\nC\n+\nI\n"))
+    var reader = FastqReader(BytesIO("@a\nC\n+\nI\n"))
     var views = reader.views()
     var row = views.__next__()
     _ = views.__next__()

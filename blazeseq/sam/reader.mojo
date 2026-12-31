@@ -1,7 +1,6 @@
 """Sequential SAM input and indexed reads over BGZF."""
 
 from std.builtin.rebind import downcast
-from std.pathlib import Path
 
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
 from blazeseq.alignment import AlignmentHeader
@@ -12,12 +11,11 @@ from blazeseq.alignment.reader import _AlignmentReader, _Checked, _IndexSource
 from blazeseq.errors import ParseError
 from blazeseq.io import (
     BgzfBackend,
-    BgzfReader,
+    BgzfDecoder,
     BufferedReader,
-    FileReader,
-    GzipReader,
+    GzipDecoder,
     LineIterator,
-    Reader,
+    Readable,
     Seekable,
     Tellable,
     VirtualOffset,
@@ -29,12 +27,12 @@ from .record import SamRecord, SamView
 from .scan import add_header_line, scan
 
 comptime SamQuery[
-    R: Reader, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan
+    R: Readable, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan
 ] where _indexed[R] = _Query[SamReader[R], o, P]
 """Cursor for indexed SAM regions that borrows a seekable reader."""
 
 
-struct SamReader[R: Reader = GzipReader[FileReader]](
+struct SamReader[R: Readable = GzipDecoder[]](
     Seekable where _indexed[R],
     Tellable where _positioned[R],
     _AlignmentReader,
@@ -142,7 +140,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
             self._first = self.tell()
 
     def __init__(
-        out self: SamReader[GzipReader[FileReader]],
+        out self: SamReader[GzipDecoder[]],
         path: String,
         *,
         threads: Int = 1,
@@ -166,7 +164,27 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
             Error: Invalid settings or failure to initialize the input stream.
         """
         self = type_of(self)(
-            GzipReader[FileReader](path, threads=threads),
+            GzipDecoder(path, threads=threads),
+            capacity=capacity,
+            max_capacity=max_capacity,
+            max_header_bytes=max_header_bytes,
+            require_dictionary=require_dictionary,
+        )
+
+    def __init__(
+        out self: SamReader[GzipDecoder[]],
+        var file: FileHandle,
+        *,
+        threads: Int = 1,
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = MAX_CAPACITY,
+        max_header_bytes: Int = MAX_CAPACITY,
+        require_dictionary: Bool = False,
+    ) raises:
+        """Take ownership and detect plain or gzip input at the current position.
+        """
+        self = type_of(self)(
+            GzipDecoder(file^, threads=threads),
             capacity=capacity,
             max_capacity=max_capacity,
             max_header_bytes=max_header_bytes,
@@ -184,7 +202,7 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         max_capacity: Int = MAX_CAPACITY,
         max_header_bytes: Int = MAX_CAPACITY,
         require_dictionary: Bool = False,
-    ) raises -> SamReader[BgzfReader[FileReader]]:
+    ) raises -> SamReader[BgzfDecoder[]]:
         """Open BGZF-compressed SAM with virtual offsets for indexed queries.
 
         Use a matching sidecar built for this exact compressed file.
@@ -201,9 +219,27 @@ struct SamReader[R: Reader = GzipReader[FileReader]](
         ```
         """
         return SamReader(
-            BgzfReader(
-                FileReader(Path(path)), backend=backend, workers=workers
-            ),
+            BgzfDecoder(open(path, "r"), backend=backend, workers=workers),
+            capacity=capacity,
+            max_capacity=max_capacity,
+            max_header_bytes=max_header_bytes,
+            require_dictionary=require_dictionary,
+        )
+
+    @staticmethod
+    def open_bgzf(
+        var file: FileHandle,
+        *,
+        backend: BgzfBackend = .auto,
+        workers: Int = 1,
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = MAX_CAPACITY,
+        max_header_bytes: Int = MAX_CAPACITY,
+        require_dictionary: Bool = False,
+    ) raises -> SamReader[BgzfDecoder[]]:
+        """Take ownership of a BGZF SAM file and retain virtual offsets."""
+        return SamReader(
+            BgzfDecoder(file^, backend=backend, workers=workers),
             capacity=capacity,
             max_capacity=max_capacity,
             max_header_bytes=max_header_bytes,

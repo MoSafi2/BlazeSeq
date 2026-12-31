@@ -11,13 +11,13 @@ from blazeseq.alignment.query import AlignmentQueryPlan, _PlanStorage
 from blazeseq.alignment.reader import _AlignmentReader, _Checked, _IndexSource
 from blazeseq.bam.decode import _BamBounds, _body_size
 from blazeseq.errors import ParseError
+from blazeseq.io.readers import _FileReader
 from blazeseq.io import (
     BgzfBackend,
-    BgzfReader,
+    BgzfDecoder,
     BufferedReader,
     ByteRange,
-    FileReader,
-    Reader,
+    Readable,
     Seekable,
     Tellable,
     VirtualOffset,
@@ -31,12 +31,12 @@ from .batch import _Batches
 from .record import BamRecord, BamView
 
 comptime BamQuery[
-    R: Reader, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan
+    R: Readable, o: MutOrigin, P: _PlanStorage = AlignmentQueryPlan
 ] where _indexed[R] = _Query[BamReader[R], o, P]
 """Indexed BAM traversal over a selected region. Read results in file order."""
 
 
-struct BamReader[R: Reader = BgzfReader[FileReader]](
+struct BamReader[R: Readable = BgzfDecoder[]](
     Seekable where _indexed[R],
     Tellable where _positioned[R],
     _AlignmentReader,
@@ -91,9 +91,9 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
 
     # Lifecycle methods
     def __init__[
-        S: Reader
+        S: Readable
     ](
-        out self: BamReader[BgzfReader[S]],
+        out self: BamReader[BgzfDecoder[S]],
         var source: S,
         *,
         capacity: Int = DEFAULT_CAPACITY,
@@ -105,7 +105,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
         """Read BGZF-compressed BAM from a byte source.
 
         Args:
-            source: Reader supplying compressed BAM data.
+            source: Readable supplying compressed BAM data.
             capacity: Initial decoded buffer size in bytes.
             max_capacity: Maximum BAM record body size in bytes.
             max_header_bytes: Header limit including the reference dictionary.
@@ -117,7 +117,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             On invalid limits, decoder initialization failure or header errors.
         """
         self = type_of(self)(
-            decoded=BgzfReader(source^, backend=backend, workers=workers),
+            decoded=BgzfDecoder(source^, backend=backend, workers=workers),
             capacity=capacity,
             max_capacity=max_capacity,
             max_header_bytes=max_header_bytes,
@@ -174,7 +174,7 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             )
 
     def __init__(
-        out self: BamReader[BgzfReader[FileReader]],
+        out self: BamReader[BgzfDecoder[]],
         path: String,
         *,
         capacity: Int = DEFAULT_CAPACITY,
@@ -198,7 +198,28 @@ struct BamReader[R: Reader = BgzfReader[FileReader]](
             On invalid limits, decoder initialization failure or header errors.
         """
         self = type_of(self)(
-            FileReader(Path(path)),
+            _FileReader(Path(path)),
+            capacity=capacity,
+            max_capacity=max_capacity,
+            max_header_bytes=max_header_bytes,
+            backend=backend,
+            workers=workers,
+        )
+
+    def __init__(
+        out self: BamReader[BgzfDecoder[]],
+        var file: FileHandle,
+        *,
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = MAX_CAPACITY,
+        max_header_bytes: Int = MAX_CAPACITY,
+        backend: BgzfBackend = .auto,
+        workers: Int = 1,
+    ) raises:
+        """Take ownership of a file positioned at the start of BGZF-compressed BAM.
+        """
+        self = type_of(self)(
+            _FileReader(file^),
             capacity=capacity,
             max_capacity=max_capacity,
             max_header_bytes=max_header_bytes,

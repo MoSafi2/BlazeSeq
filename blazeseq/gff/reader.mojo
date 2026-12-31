@@ -2,8 +2,8 @@ from std.collections import Set
 from blazeseq.errors import ParseContext, ParseError, _report_diagnostic
 from blazeseq.io.fields import field_error, unsigned
 from blazeseq.io.delimited import DelimitedReader, LineAction, LinePolicy
-from blazeseq.io.readers import Reader, FileReader
-from blazeseq.io.compression import GzipReader
+from blazeseq.io.readers import Readable
+from blazeseq.io.compression import GzipDecoder
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
 from blazeseq.gff.record import Gff3Record, Gff3View
 from std.collections.string import StringSpan
@@ -14,6 +14,7 @@ from blazeseq.features.attributes import decode
 
 struct Gff3LinePolicy[strict: Bool](LinePolicy, Movable):
     """Interpret GFF3 directives while scanning tabular features."""
+
     var regions: List[Region]
     """Sequence regions collected from directives so far."""
     var seen_version: Bool
@@ -88,9 +89,7 @@ struct Gff3LinePolicy[strict: Bool](LinePolicy, Movable):
         return LineAction.METADATA
 
 
-struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
-    Movable
-):
+struct Gff3Reader[R: Readable = GzipDecoder[], strict: Bool = False](Movable):
     """Read GFF3 features and inspect their attributes on demand.
 
     Sequence-region directives are collected as input advances. Read through
@@ -135,7 +134,7 @@ struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
         )
 
     def __init__(
-        out self: Gff3Reader[GzipReader[FileReader], Self.strict],
+        out self: Gff3Reader[GzipDecoder[], Self.strict],
         path: String,
         *,
         threads: Int = 1,
@@ -154,7 +153,23 @@ struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
             Error: Invalid settings or failure to initialize the input stream.
         """
         self = type_of(self)(
-            GzipReader[FileReader](path, threads=threads),
+            GzipDecoder(path, threads=threads),
+            capacity=capacity,
+            max_capacity=max_capacity,
+        )
+
+    def __init__(
+        out self: Gff3Reader[GzipDecoder[], Self.strict],
+        var file: FileHandle,
+        *,
+        threads: Int = 1,
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = MAX_CAPACITY,
+    ) raises:
+        """Take ownership and detect plain or gzip input at the current position.
+        """
+        self = type_of(self)(
+            GzipDecoder(file^, threads=threads),
             capacity=capacity,
             max_capacity=max_capacity,
         )
@@ -252,7 +267,7 @@ struct Gff3Reader[R: Reader = GzipReader[FileReader], strict: Bool = False](
 
 
 @fieldwise_init
-struct _Gff3Views[R: Reader, strict: Bool, o: MutOrigin](Movable):
+struct _Gff3Views[R: Readable, strict: Bool, o: MutOrigin](Movable):
     var src: Pointer[Gff3Reader[Self.R, Self.strict], Self.o]
 
     def __iter__(var self) -> Self:
@@ -278,7 +293,7 @@ struct _Gff3Views[R: Reader, strict: Bool, o: MutOrigin](Movable):
 
 
 @fieldwise_init
-struct _Gff3Records[R: Reader, strict: Bool, o: MutOrigin](Movable):
+struct _Gff3Records[R: Readable, strict: Bool, o: MutOrigin](Movable):
     var src: Pointer[Gff3Reader[Self.R, Self.strict], Self.o]
 
     def __iter__(var self) -> Self:

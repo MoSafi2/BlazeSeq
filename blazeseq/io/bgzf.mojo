@@ -16,8 +16,8 @@ from .bgzf_backend import BgzfBackend, _Decoder
 from .parallel import seekable
 from blazeseq.io.readers import (
     ByteSink,
-    FileReader,
-    Reader,
+    _FileReader,
+    Readable,
     Tellable,
     Seekable,
     _can_prefetch,
@@ -99,14 +99,14 @@ struct VirtualOffset(Equatable, ImplicitlyCopyable):
         return self.packed == other.packed
 
 
-def _ensure[R: Reader](mut src: BufferedReader[R], n: Int) raises:
+def _ensure[R: Readable](mut src: BufferedReader[R], n: Int) raises:
     while len(src) < n:
         if src.is_eof():
             raise Error("Truncated BGZF member")
         _ = src.compact_and_fill()
 
 
-def _frame[R: Reader](mut src: BufferedReader[R]) raises -> Tuple[Int, Int]:
+def _frame[R: Readable](mut src: BufferedReader[R]) raises -> Tuple[Int, Int]:
     # Leave the frame buffered until the caller accepts it.
     if not len(src) and not src.is_eof():
         _ = src.compact_and_fill()
@@ -147,7 +147,9 @@ struct _Group(_Task):
         self.error = String()
         self.terminal = False
 
-    def fill[R: Reader](mut self, mut src: BufferedReader[R], mut budget: Int):
+    def fill[
+        R: Readable
+    ](mut self, mut src: BufferedReader[R], mut budget: Int):
         self.frames.clear()
         self.terminal = False
         self.error = String()
@@ -200,7 +202,7 @@ struct _Group(_Task):
             self.terminal = True
 
 
-struct _Stream[R: Reader](Movable):
+struct _Stream[R: Readable](Movable):
     # Stable address across moves of the reader. Only the feeder accesses
     # input between launch and join. Group ownership passes under pool.mutex.
     var input: BufferedReader[Self.R]
@@ -215,7 +217,7 @@ struct _Stream[R: Reader](Movable):
         self.budget = Int.max
 
 
-def _feed[R: Reader](stream: Pointer[_Stream[R], MutUntrackedOrigin]) -> Int:
+def _feed[R: Readable](stream: Pointer[_Stream[R], MutUntrackedOrigin]) -> Int:
     var p = stream[].pool
     var width = len(stream[].groups)
     var i = 0
@@ -237,7 +239,7 @@ def _feed[R: Reader](stream: Pointer[_Stream[R], MutUntrackedOrigin]) -> Int:
     return 0
 
 
-trait _BgzfSource(Reader, Tellable):
+trait _BgzfSource(Readable, Tellable):
     """A refill publishes bytes from one member, allowing read-ahead correction.
     """
 
@@ -280,17 +282,19 @@ trait _BgzfSource(Reader, Tellable):
         ...
 
 
-comptime _positioned[R: Reader] = conforms_to(R, _BgzfSource) and _can_tell[
+comptime _positioned[R: Readable] = conforms_to(R, _BgzfSource) and _can_tell[
     R, VirtualOffset
 ]
-comptime _indexed[R: Reader] = _positioned[R] and _can_seek[R, VirtualOffset]
+comptime _indexed[R: Readable] = _positioned[R] and _can_seek[R, VirtualOffset]
 
 
 def _group_count(workers: Int) -> Int:
     return 2 * (workers - 1)
 
 
-struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
+struct BgzfDecoder[R: Readable = _FileReader](
+    Seekable where _can_seek[R, Int], _BgzfSource
+):
     """Feed a byte reader containing BGZF members. A short read is not EOF.
 
     Returns bytes from at most one nonempty member per call. This ensures a
@@ -329,6 +333,18 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
     var _expect_member: Bool
 
     def __init__(
+        out self: BgzfDecoder[_FileReader],
+        var file: FileHandle,
+        *,
+        backend: BgzfBackend = .auto,
+        workers: Int = 1,
+    ) raises:
+        """Take ownership of a file positioned at a BGZF block boundary."""
+        self = type_of(self)(
+            _FileReader(file^), backend=backend, workers=workers
+        )
+
+    def __init__(
         out self,
         var source: Self.R,
         *,
@@ -351,10 +367,10 @@ struct BgzfReader[R: Reader](Seekable where _can_seek[R, Int], _BgzfSource):
         self._workers = workers
         self._serial_until = 0
         self._next_block = 0
-        comptime if Self.R == FileReader:
-            self._prefetch = seekable(rebind[FileReader](source).handle)
+        comptime if Self.R == _FileReader:
+            self._prefetch = seekable(rebind[_FileReader](source).handle)
             if self._prefetch:
-                self._next_block = rebind[FileReader](source).tell()
+                self._next_block = rebind[_FileReader](source).tell()
         else:
             self._prefetch = _can_prefetch(source)
             comptime if _can_tell[Self.R, Int]:

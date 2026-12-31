@@ -3,7 +3,7 @@
 from max.gpu.host import DeviceBuffer, DeviceContext, HostBuffer
 from std.time import perf_counter_ns
 from blazeseq import FastqReader, Seq, Encoding
-from blazeseq.io import Reader
+from blazeseq.io import Readable
 from .cpu import Sketch
 from .kernels import (
     COUNT,
@@ -83,7 +83,7 @@ def exclusive_scan(
 
 
 def check_sketches[
-    R: Reader
+    R: Readable
 ](
     mut reader: FastqReader[R],
     offsets: HostBuffer[.uint32],
@@ -119,7 +119,7 @@ def check_sketches[
 
 
 def run_gpu[
-    stage: Bool, verify: Bool, profile: Bool, R: Reader
+    stage: Bool, verify: Bool, profile: Bool, R: Readable
 ](
     ctx: DeviceContext,
     mut reader: FastqReader[R],

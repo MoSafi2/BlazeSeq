@@ -1,11 +1,10 @@
 """Positionally matched FASTQ reads. Scope exit never drains either source."""
 
-from std.pathlib import Path
 from blazeseq.fastq.reader import FastqReader, _validate_limits
 from blazeseq.CONSTS import DEFAULT_CAPACITY, FASTQ_MAX_CAPACITY
 from blazeseq.fastq.record import FastqView
 from blazeseq.io.parallel import budget
-from blazeseq.io import Reader, FileReader, GzipReader
+from blazeseq.io import Readable, GzipDecoder
 
 
 @fieldwise_init
@@ -16,6 +15,7 @@ struct PairError(Copyable, Writable):
     and detail) and INCOMPLETE (iteration stopped early). The number is
     one-based. A side of zero applies to the pair as a whole.
     """
+
     comptime MISMATCH = 1
     """One stream ended before its mate."""
     comptime INCOMPLETE = 2
@@ -45,7 +45,7 @@ struct PairError(Copyable, Writable):
 
 
 struct PairedFastqReader[
-    L: Reader = GzipReader[FileReader], R: Reader = GzipReader[FileReader]
+    L: Readable = GzipDecoder[], R: Readable = GzipDecoder[]
 ](Movable):
     """Read two FASTQ streams in lockstep by position. IDs are not compared.
 
@@ -65,6 +65,7 @@ struct PairedFastqReader[
             print(left.id(), right.id())
     ```
     """
+
     var _left: FastqReader[Self.L]
     var _right: FastqReader[Self.R]
     var _count: Int
@@ -94,9 +95,7 @@ struct PairedFastqReader[
         self._failure = None
 
     def __init__(
-        out self: PairedFastqReader[
-            GzipReader[FileReader], GzipReader[FileReader]
-        ],
+        out self: PairedFastqReader[GzipDecoder[], GzipDecoder[]],
         left: String,
         right: String,
         *,
@@ -113,10 +112,33 @@ struct PairedFastqReader[
             raise Error("Invalid thread count")
         # A FIFO producer may open both mates before sending either header.
         # Acquire both handles in R1/R2 order before probing for gzip.
-        var left_file = FileReader(Path(left))
-        var right_file = FileReader(Path(right))
-        var a = GzipReader(left_file^)
-        var b = GzipReader(right_file^)
+        var first = open(left, "r")
+        var second = open(right, "r")
+        self = type_of(self)(
+            first^,
+            second^,
+            threads=threads,
+            schema=schema,
+            capacity=capacity,
+            max_capacity=max_capacity,
+        )
+
+    def __init__(
+        out self: PairedFastqReader[GzipDecoder[], GzipDecoder[]],
+        var left: FileHandle,
+        var right: FileHandle,
+        *,
+        threads: Int = 1,
+        schema: String = "generic",
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = FASTQ_MAX_CAPACITY,
+    ) raises:
+        """Take ownership of both mates and share the decompression budget."""
+        _validate_limits(capacity, max_capacity)
+        if threads < 0 or threads > 4294967295:
+            raise Error("Invalid thread count")
+        var a = GzipDecoder(left^)
+        var b = GzipDecoder(right^)
         if threads != 1:
             var x = a.eligible()
             var y = b.eligible()
@@ -217,7 +239,7 @@ struct PairedFastqReader[
 
 
 @fieldwise_init
-struct _Pairs[L: Reader, R: Reader, o: MutOrigin](Movable):
+struct _Pairs[L: Readable, R: Readable, o: MutOrigin](Movable):
     var p: Pointer[PairedFastqReader[Self.L, Self.R], Self.o]
 
     def __iter__(self) -> Self:

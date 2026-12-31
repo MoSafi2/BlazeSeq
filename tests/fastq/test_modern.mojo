@@ -1,12 +1,12 @@
 from blazeseq.fastq import FastqReader
-from blazeseq.io import ByteSink, MemoryReader, Reader
+from blazeseq.io import ByteSink, BytesIO, Readable
 from std.testing import assert_equal, assert_true, TestSuite
 
 
 def test_resume() raises:
     for size in range(1, 45):
-        var reader = FastqReader[MemoryReader](
-            MemoryReader("@a\nTT\n+\n##\n@b\r\nACGT\r\n+\r\nIIII"),
+        var reader = FastqReader[BytesIO](
+            BytesIO("@a\nTT\n+\n##\n@b\r\nACGT\r\n+\r\nIIII"),
             capacity=size,
         )
         var first = reader.src.scan().value()
@@ -18,7 +18,7 @@ def test_resume() raises:
 
 def test_large_batch_retention() raises:
     var row = String("@a\nAC\n+\nII\n")
-    var reader = FastqReader(MemoryReader(row * 8193), batch_size=8192)
+    var reader = FastqReader(BytesIO(row * 8193), batch_size=8192)
     var first = reader.next_batch()
     var last = reader.next_batch(Int.max)
     assert_equal(len(first.value()), 8192)
@@ -33,8 +33,8 @@ def main() raises:
 
 def test_borrowing() raises:
     var s = "@ x \r\nAC\r\n+\r\nII\r\n"
-    var a = FastqReader(MemoryReader(s + s))
-    var b = FastqReader(MemoryReader(s))
+    var a = FastqReader(BytesIO(s + s))
+    var b = FastqReader(BytesIO(s))
     for i, row in a.views().enumerate(start=7):
         assert_equal(i, 7)
         assert_equal(String(row.id()), "x")
@@ -44,7 +44,7 @@ def test_borrowing() raises:
         assert_equal(String(l.sequence()), String(r.sequence()))
         count += 1
     assert_equal(count, 1)
-    var c = FastqReader(MemoryReader(s + "!bad\nA\n+\nI\n" + s))
+    var c = FastqReader(BytesIO(s + "!bad\nA\n+\nI\n" + s))
     try:
         while case .some(row) = c.next_view():
             if String(row.quality()) != "II":
@@ -96,8 +96,8 @@ def test_inclusive_quality() raises:
                 assert_equal(
                     validator._validate(owned) == FastxErrorCode.OK, valid
                 )
-                var reader = FastqReader[MemoryReader, check_quality=True](
-                    MemoryReader("@x\n" + seq + "\n+\n" + quality + "\n"), name
+                var reader = FastqReader[BytesIO, check_quality=True](
+                    BytesIO("@x\n" + seq + "\n+\n" + quality + "\n"), name
                 )
                 var success = False
                 try:
@@ -109,7 +109,7 @@ def test_inclusive_quality() raises:
 
 def test_packed() raises:
     var s = "@x\nAT\n+\nII\n"
-    var reader = FastqReader(MemoryReader(s + s + s + s))
+    var reader = FastqReader(BytesIO(s + s + s + s))
     var opt = reader.next_record()
     var owned = opt.take()
     var other = owned.copy()
@@ -160,7 +160,7 @@ def test_batch_prefix() raises:
     for limit in [500, 501]:
         var batch = FastqBatch(capacity=1)
         batch.add(FastqRecord("old", "A", "I"))
-        var reader = FastqReader(MemoryReader(s + "!bad\nA\n+\nI\n"), "solexa")
+        var reader = FastqReader(BytesIO(s + "!bad\nA\n+\nI\n"), "solexa")
         if limit == 500:
             assert_true(reader.read_into(batch, 500))
         var failed = 0
@@ -175,14 +175,14 @@ def test_batch_prefix() raises:
         assert_equal(batch._id_ends[499], 500)
         assert_equal(String(batch.get_ref(499).id()), "x")
 
-    var clean = FastqReader(MemoryReader(s), batch_size=333)
+    var clean = FastqReader(BytesIO(s), batch_size=333)
     var dst = FastqBatch(capacity=1024)
     assert_true(clean.read_into(dst))
     assert_equal(len(dst), 333)
     assert_true(clean.read_into(dst))
     assert_true(not clean.read_into(dst))
     assert_equal(len(dst), 167)
-    var loops = FastqReader(MemoryReader(s))
+    var loops = FastqReader(BytesIO(s))
     var n = 0
     for b in loops.batches(400):
         n += len(b)
@@ -191,7 +191,7 @@ def test_batch_prefix() raises:
 
 def test_small_owned_reservation() raises:
     var data = "@a\nC\n+\nI\n"
-    var reader = FastqReader(MemoryReader(data + data + data))
+    var reader = FastqReader(BytesIO(data + data + data))
     var result = reader.next_batch(2)
     var batch = result.take()
     assert_equal(len(batch._ends.a), 2)
@@ -209,7 +209,7 @@ def test_grouped_mask_edges() raises:
         var id = String("x") * size
         var seq = String("A") * (136 - size)
         var row = "@" + id + "\n" + seq + "\n+" + id + "\n" + seq + "\n"
-        var reader = FastqReader(MemoryReader(row + row), capacity=421)
+        var reader = FastqReader(BytesIO(row + row), capacity=421)
         var n = 0
         while case .some(view) = reader.next_view():
             assert_equal(String(view.id()), id)
@@ -228,8 +228,8 @@ def test_lazy_fields() raises:
                 "@  sample  \r\nAC" + seq_end + "+  sample  \r\nAB" + qual_end
             )
             var reader = FastqReader[
-                MemoryReader, check_ascii=True, check_quality=True
-            ](MemoryReader(input), schema="solexa", capacity=4)
+                BytesIO, check_ascii=True, check_quality=True
+            ](BytesIO(input), schema="solexa", capacity=4)
             var view = reader.next_view().value()
             assert_equal(len(view), 2)
             assert_equal(String(view.quality()), "AB")
@@ -272,11 +272,11 @@ def test_independent_view_fields() raises:
 
 def test_exact_capacity_eof() raises:
     var row = "@a\nTT\n+\n##"
-    var fixed = FastqReader(MemoryReader(row), capacity=10, max_capacity=10)
+    var fixed = FastqReader(BytesIO(row), capacity=10, max_capacity=10)
     assert_equal(String(fixed.next_view().value().quality()), "##")
     assert_true(not fixed.next_view())
-    var growing = FastqReader[MemoryReader](
-        MemoryReader(row), capacity=5, max_capacity=10
+    var growing = FastqReader[BytesIO](
+        BytesIO(row), capacity=5, max_capacity=10
     )
     assert_equal(len(growing.next_view().value()), 2)
     assert_true(not growing.next_view())
@@ -288,7 +288,7 @@ def test_exact_capacity_eof() raises:
     assert_equal(String(file.next_view().value().sequence()), "TT")
     assert_true(not file.next_view())
     var compacted = FastqReader(
-        MemoryReader("@b\nA\n+\nI\n" + row), capacity=10, max_capacity=10
+        BytesIO("@b\nA\n+\nI\n" + row), capacity=10, max_capacity=10
     )
     assert_equal(len(compacted.next_view().value()), 1)
     assert_equal(String(compacted.next_view().value().quality()), "##")
@@ -297,24 +297,24 @@ def test_exact_capacity_eof() raises:
 
 def test_over_capacity_is_terminal() raises:
     var reader = FastqReader(
-        MemoryReader("@a\nTT\n+\n###"), capacity=10, max_capacity=10
+        BytesIO("@a\nTT\n+\n###"), capacity=10, max_capacity=10
     )
     with assert_raises(contains="exceeds maximum buffer capacity"):
         _ = reader.next_view()
     with assert_raises(contains="earlier failure"):
         _ = reader.next_view()
-    var capped = FastqReader[MemoryReader](
-        MemoryReader("@a\nTT\n+\n##\n"), capacity=5, max_capacity=10
+    var capped = FastqReader[BytesIO](
+        BytesIO("@a\nTT\n+\n##\n"), capacity=5, max_capacity=10
     )
     with assert_raises(contains="exceeds maximum buffer capacity"):
         _ = capped.next_view()
-    var short = FastqReader(MemoryReader("@a\nTT\n+\n#"), capacity=9)
+    var short = FastqReader(BytesIO("@a\nTT\n+\n#"), capacity=9)
     with assert_raises(contains="do not match in length"):
         _ = short.next_view()
 
 
 @fieldwise_init
-struct _FailAtLimit(Reader):
+struct _FailAtLimit(Readable):
     comptime requires_init = False
     var started: Bool
 
@@ -337,7 +337,7 @@ def test_solexa_roundtrip_and_reuse() raises:
     from blazeseq.fastq.quality_schema import solexa_schema
 
     var raw = String("@r\nACGT\n+\n;@AJ\n")
-    var reader = FastqReader(MemoryReader(raw * 2), schema="solexa")
+    var reader = FastqReader(BytesIO(raw * 2), schema="solexa")
     var dst = FastqRecord()
     assert_true(reader.read_into(dst))
     assert_equal(String(dst), raw)
@@ -348,7 +348,7 @@ def test_solexa_roundtrip_and_reuse() raises:
     assert_equal(batch.get_ref(0).phred_scores(), expected)
     assert_equal(batch.get_record(0).phred_scores(), expected)
     var illumina = FastqReader(
-        MemoryReader(String("@r\nA\n+\n@\n")), schema="illumina_1.3"
+        BytesIO(String("@r\nA\n+\n@\n")), schema="illumina_1.3"
     )
     var row = illumina.next_view().value()
     assert_equal(row.phred_scores()[0], 0)
@@ -366,7 +366,7 @@ def test_solexa_roundtrip_and_reuse() raises:
 
 def test_checked_batch_cursor_and_rows() raises:
     var r = FastqReader(
-        MemoryReader("@a\nAC\n+\nII\n@b\nG\n+\nI\n@c\nT\n+\nI\n")
+        BytesIO("@a\nAC\n+\nII\n@b\nG\n+\nI\n@c\nT\n+\nI\n")
     )
     var batches = r.batches(max_records=2)
     var first = batches.next_batch()
@@ -387,7 +387,7 @@ def test_checked_batch_cursor_and_rows() raises:
 
 
 def test_checked_batch_cursor_error() raises:
-    var reader = FastqReader(MemoryReader("@a\nA\n+\nI\n!bad\n"))
+    var reader = FastqReader(BytesIO("@a\nA\n+\nI\n!bad\n"))
     var batches = reader.batches()
     with assert_raises():
         _ = batches.next_batch()

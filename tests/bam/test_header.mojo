@@ -1,6 +1,6 @@
 """Structured access to SAM header text and BAM dictionaries."""
 
-from blazeseq import AlignmentHeader, BamReader, MemoryReader, SamReader
+from blazeseq import AlignmentHeader, BamReader, BytesIO, SamReader
 from test_boundaries import header, member
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
@@ -71,7 +71,7 @@ def check(ref h: AlignmentHeader) raises:
 
 def test_both_formats() raises:
     var sam = SamReader(
-        MemoryReader(TEXT + "q\t0\tr\t1\t60\t1M\t*\t0\t0\tA\t!\tRG:Z:shared"),
+        BytesIO(TEXT + "q\t0\tr\t1\t60\t1M\t*\t0\t0\tA\t!\tRG:Z:shared"),
         capacity=1,
     )
     check(sam.header())
@@ -83,26 +83,26 @@ def test_both_formats() raises:
     assert_equal(
         sam.header().reference(row.reference_id().value()).value().length, 100
     )
-    var bam = BamReader(MemoryReader(member(header(TEXT, 1))), capacity=1)
+    var bam = BamReader(BytesIO(member(header(TEXT, 1))), capacity=1)
     check(bam.header())
 
 
 def test_raw_text() raises:
     for ending in ["", "\n", "\r\n", "\r"]:
         var text = String("@CO\tfirst\r\n@SQ\tLN:100\tSN:r\n@CO\tlast") + ending
-        var sam = SamReader(MemoryReader(text.copy()), capacity=1)
+        var sam = SamReader(BytesIO(text.copy()), capacity=1)
         assert_equal(String(from_utf8=sam.header().raw_text()), text)
         assert_equal(String(from_utf8=sam.header().line(2)), "@CO\tlast")
         for i in [-1, 3]:
             with assert_raises(contains="line index"):
                 _ = sam.header().line(i)
         var padded = text + "\x00\x00"
-        var bam = BamReader(MemoryReader(member(header(padded, 1))), capacity=1)
+        var bam = BamReader(BytesIO(member(header(padded, 1))), capacity=1)
         assert_equal(String(from_utf8=bam.header().raw_text()), padded)
         assert_equal(String(from_utf8=bam.header().line(2)), "@CO\tlast")
         assert_equal(bam.header().line_count(), 3)
         assert_equal(String(bam.header().reference(0).value().name), "r")
-    var bare = SamReader(MemoryReader("q\t4\t*\t0\t0\t*\t*\t0\t0\t*\t*"))
+    var bare = SamReader(BytesIO("q\t4\t*\t0\t0\t*\t*\t0\t0\t*\t*"))
     assert_equal(len(bare.header().raw_text()), 0)
     assert_equal(String(bare.next_view().value().qname()), "q")
 
@@ -113,18 +113,18 @@ def test_header_padding_is_terminal() raises:
         "@CO\tfirst\n\x00\x00@RG\tID:hidden\n",
     ]:
         with assert_raises(contains="padding"):
-            _ = BamReader(MemoryReader(member(header(text))), capacity=1)
+            _ = BamReader(BytesIO(member(header(text))), capacity=1)
 
 
 def test_reference_sentinels() raises:
     for marker in ["*", "="]:
         var text = String(t"@SQ\tSN:{marker}\tLN:100\n")
         with assert_raises(contains="reference name"):
-            _ = SamReader(MemoryReader(text))
+            _ = SamReader(BytesIO(text))
         var binary = header("", 1)
         binary[16] = marker.as_bytes()[0]
         with assert_raises(contains="reference name"):
-            _ = BamReader(MemoryReader(member(binary)))
+            _ = BamReader(BytesIO(member(binary)))
 
 
 def test_borrowed_lookup() raises:
@@ -134,7 +134,7 @@ def test_borrowed_lookup() raises:
         var name = String(t"scaffold_with_a_long_shared_prefix_{i}")
         ids[name] = i
         text.write(t"@SQ\tLN:100\tSN:{name}\n")
-    var sam = SamReader(MemoryReader(text.copy()), capacity=3)
+    var sam = SamReader(BytesIO(text.copy()), capacity=3)
     ref h = sam.header()
     assert_equal(h.reference_count(), len(ids))
     assert_equal(String(from_utf8=h.raw_text()), text)
@@ -152,8 +152,8 @@ def test_borrowed_lookup() raises:
 
 
 def test_binary_only_dictionary() raises:
-    var bam = BamReader(MemoryReader(member(header("@CO\tno SQ\n", 1))))
-    var only = BamReader(MemoryReader(member(header("", 1))))
+    var bam = BamReader(BytesIO(member(header("@CO\tno SQ\n", 1))))
+    var only = BamReader(BytesIO(member(header("", 1))))
     assert_equal(len(only.header().raw_text()), 0)
     assert_equal(String(from_utf8=bam.header().raw_text()), "@CO\tno SQ\n")
     assert_true(not only.header().is_empty())
@@ -189,7 +189,7 @@ def test_invalid_utf8_is_local() raises:
     for i in range(8, 8 + text.byte_length()):
         if data[i] == 120:  # x
             data[i] = 255
-    var bam = BamReader(MemoryReader(member(data)))
+    var bam = BamReader(BytesIO(member(data)))
     assert_equal(bam.header().raw_text()[14], UInt8(255))
     var group = bam.header().read_group("one").value()
     assert_equal(String(group.get("ID").value()), "one")
@@ -249,15 +249,15 @@ def test_collections() raises:
         "@RG\tID:x\tSM:old\tSM:new\n@PG\tID:b\tPP:a\n@CO\ttwo\tlines\n"
         "@PG\tID:c\tPP:b\n@PG\tID:d\n@SQ\tSN:r\tLN:100\n@CO\ttwo\tlines\n"
     )
-    var sam = SamReader(MemoryReader(text), capacity=1)
-    var bam = BamReader(MemoryReader(member(header(text, 1))), capacity=1)
+    var sam = SamReader(BytesIO(text), capacity=1)
+    var bam = BamReader(BytesIO(member(header(text, 1))), capacity=1)
     check_collections(sam.header())
     check_collections(bam.header())
 
 
 def test_program_graph() raises:
     var text = String("@PG\tID:a\tPP:b\n@PG\tID:b\n@PG\tID:c\tPP:b\n")
-    var r = SamReader(MemoryReader(text))
+    var r = SamReader(BytesIO(text))
     var leaves = r.header().program_leaves()
     assert_equal(len(leaves), 2)
     assert_equal(String(leaves[0].get("ID").value()), "a")
@@ -268,8 +268,8 @@ def test_program_graph() raises:
         "@PG\tID:a\tPP:b\n@PG\tID:b\tPP:a\n",
         "@PG\tID:z\tPP:a\n@PG\tID:a\tPP:b\n@PG\tID:b\tPP:a\n",
     ]:
-        var sam = SamReader(MemoryReader(bad))
-        var bam = BamReader(MemoryReader(member(header(bad))))
+        var sam = SamReader(BytesIO(bad))
+        var bam = BamReader(BytesIO(member(header(bad))))
         assert_true(sam.header().program("a"))
         with assert_raises():
             _ = sam.header().program_leaves()
@@ -292,11 +292,11 @@ def test_version_and_keys() raises:
         "@RG\tID:r\tSM:\n",
     ]:
         with assert_raises():
-            _ = SamReader(MemoryReader(bad))
+            _ = SamReader(BytesIO(bad))
         with assert_raises():
-            _ = BamReader(MemoryReader(member(header(bad))))
+            _ = BamReader(BytesIO(member(header(bad))))
     var legacy = SamReader(
-        MemoryReader("@HD\tVN:1.5\tVN:1.6\n@RG\tID:r\tSM:1\tSM:2\n")
+        BytesIO("@HD\tVN:1.5\tVN:1.6\n@RG\tID:r\tSM:1\tSM:2\n")
     )
     assert_equal(legacy.header().version().value()[1], UInt32(6))
     assert_equal(

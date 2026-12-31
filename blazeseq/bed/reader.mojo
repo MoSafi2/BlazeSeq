@@ -1,8 +1,8 @@
 from blazeseq.errors import ParseContext, ParseError, _report_diagnostic
 from blazeseq.io.fields import field_error
 from blazeseq.io.delimited import DelimitedReader, LineAction, LinePolicy
-from blazeseq.io.readers import Reader, FileReader
-from blazeseq.io.compression import GzipReader
+from blazeseq.io.readers import Readable
+from blazeseq.io.compression import GzipDecoder
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
 from blazeseq.bed.record import BedView, BedRecord
 from std.collections.string import StringSpan
@@ -11,6 +11,7 @@ from std.collections.string import StringSpan
 @fieldwise_init
 struct BedLinePolicy(LinePolicy, Movable):
     """Identify BED data lines, comments and browser directives."""
+
     def classify(
         mut self, line: Span[Byte, _], ctx: ParseContext
     ) raises -> LineAction:
@@ -55,7 +56,7 @@ struct BedLinePolicy(LinePolicy, Movable):
 
 struct BedReader[
     standard_fields: Int = 3,
-    R: Reader = GzipReader[FileReader],
+    R: Readable = GzipDecoder[],
     flexible: Bool = False,
     strict: Bool = False,
 ](Movable):
@@ -103,7 +104,7 @@ struct BedReader[
     def __init__(
         out self: BedReader[
             Self.standard_fields,
-            GzipReader[FileReader],
+            GzipDecoder[],
             Self.flexible,
             Self.strict,
         ],
@@ -118,7 +119,28 @@ struct BedReader[
         raise.
         """
         self = type_of(self)(
-            GzipReader[FileReader](path, threads=threads),
+            GzipDecoder(path, threads=threads),
+            capacity=capacity,
+            max_capacity=max_capacity,
+        )
+
+    def __init__(
+        out self: BedReader[
+            Self.standard_fields,
+            GzipDecoder[],
+            Self.flexible,
+            Self.strict,
+        ],
+        var file: FileHandle,
+        *,
+        threads: Int = 1,
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = MAX_CAPACITY,
+    ) raises:
+        """Take ownership and detect plain or gzip input at the current position.
+        """
+        self = type_of(self)(
+            GzipDecoder(file^, threads=threads),
             capacity=capacity,
             max_capacity=max_capacity,
         )
@@ -209,7 +231,11 @@ struct BedReader[
 
 @fieldwise_init
 struct _BedViews[
-    standard_fields: Int, R: Reader, flexible: Bool, strict: Bool, o: MutOrigin
+    standard_fields: Int,
+    R: Readable,
+    flexible: Bool,
+    strict: Bool,
+    o: MutOrigin,
 ](Movable):
     var src: Pointer[
         BedReader[Self.standard_fields, Self.R, Self.flexible, Self.strict],
@@ -241,7 +267,11 @@ struct _BedViews[
 
 @fieldwise_init
 struct _BedRecords[
-    standard_fields: Int, R: Reader, flexible: Bool, strict: Bool, o: MutOrigin
+    standard_fields: Int,
+    R: Readable,
+    flexible: Bool,
+    strict: Bool,
+    o: MutOrigin,
 ](Movable):
     var src: Pointer[
         BedReader[Self.standard_fields, Self.R, Self.flexible, Self.strict],

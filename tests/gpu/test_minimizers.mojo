@@ -3,7 +3,7 @@
 from std.sys import has_accelerator
 from std.testing import assert_equal, TestSuite
 from max.gpu.host import DeviceContext
-from blazeseq import FastqReader, MemoryReader
+from blazeseq import FastqReader, BytesIO
 from benchmark.minimizers.execution import run_gpu
 from tests.fastq.test_minimizers import sketch_inputs
 
@@ -11,8 +11,8 @@ from tests.fastq.test_minimizers import sketch_inputs
 def check[
     stage: Bool
 ](ctx: DeviceContext, data: String, limit: Int, n: Int) raises:
-    var reader = FastqReader(MemoryReader(data.copy()))
-    var other = FastqReader(MemoryReader(data.copy()))
+    var reader = FastqReader(BytesIO(data.copy()))
+    var other = FastqReader(BytesIO(data.copy()))
     var stats = run_gpu[stage, True, False](ctx, reader, other^, limit)
     assert_equal(stats.reads, n)
 

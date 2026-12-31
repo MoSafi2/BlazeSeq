@@ -6,6 +6,7 @@ from blazeseq.alignment.index import IndexFormat
 from std.pathlib import Path
 from std.utils import Variant
 from blazeseq.CONSTS import DEFAULT_CAPACITY
+from blazeseq.io.readers import BytesIO
 from blazeseq.io.writers import (
     WriterBackend,
     BufferedWriter,
@@ -186,6 +187,34 @@ def open_writer(
     var gzip = compression._select(False, level, capacity)
     return BufferedWriter(
         _Output(_Memory(Pointer(to=output)), gzip, level), capacity=capacity
+    )
+
+
+@fieldwise_init
+struct _BorrowedBytes[o: MutOrigin](WriterBackend):
+    var stream: Pointer[BytesIO, Self.o]
+
+    def write_once(mut self, data: Span[Byte, _]) raises -> Int:
+        self.stream[].write_bytes(data)
+        return len(data)
+
+
+def open_writer(
+    mut output: BytesIO,
+    *,
+    compression: Compression = .auto,
+    level: Optional[Int] = None,
+    capacity: Int = DEFAULT_CAPACITY,
+) raises -> BufferedWriter[_Output[_BorrowedBytes[origin_of(output)]]]:
+    """Borrow a stream and write from its current position.
+
+    Exit the scope to finish any gzip member. Call output.reset() before
+    reading the result from the beginning.
+    """
+    var gzip = compression._select(False, level, capacity)
+    return BufferedWriter(
+        _Output(_BorrowedBytes(Pointer(to=output)), gzip, level),
+        capacity=capacity,
     )
 
 

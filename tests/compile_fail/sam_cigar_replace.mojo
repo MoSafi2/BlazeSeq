@@ -1,9 +1,9 @@
-from blazeseq import SamReader, MemoryReader, SamRecord
+from blazeseq import SamReader, BytesIO, SamRecord
 
 
 def main() raises:
     var r = SamReader(
-        MemoryReader("r\t4\t*\t0\t0\t1M\t*\t0\t0\tA\t!\tXY:B:s,1\n")
+        BytesIO("r\t4\t*\t0\t0\t1M\t*\t0\t0\tA\t!\tXY:B:s,1\n")
     )
     var record = SamRecord()
     _ = r.read_into(record)

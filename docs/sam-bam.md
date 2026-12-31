@@ -415,12 +415,12 @@ SEQ is missing. Unmapped records and records without POS or CIGAR produce
 no pairs or blocks. Coordinates outside the corresponding span return `None`.
 
 ```mojo
-from blazeseq import MemoryReader, SamReader
+from blazeseq import BytesIO, SamReader
 
 
 def main() raises:
     var reader = SamReader(
-        MemoryReader("q\t16\tr\t11\t60\t2S3M4N2M\t*\t0\t0\tACGTTAA\t*")
+        BytesIO("q\t16\tr\t11\t60\t2S3M4N2M\t*\t0\t0\tACGTTAA\t*")
     )
     var row = reader.next_view().value()
     print(row.project_reference(10).value().query.value())      # 2
@@ -492,10 +492,10 @@ an empty list. Invalid groups and positions raise even if a valid `Mm` follows.
 The returned groups own their data and survive reader advancement.
 
 ```mojo
-from blazeseq import SamReader, MemoryReader
+from blazeseq import SamReader, BytesIO
 
 def main() raises:
-    var reader = SamReader(MemoryReader(
+    var reader = SamReader(BytesIO(
         "r\t20\t*\t0\t0\t*\t*\t0\t0\tACGGGT\t*\tMM:Z:C+mh?,0,1;\n"
     ))
     while case .some(row) = reader.next_view():
@@ -696,12 +696,12 @@ mapped record with a positive reference span. Each active alignment retains
 its encoded record and logical CIGAR. Storage is reused as records expire.
 
 ```mojo
-from blazeseq import MemoryReader, SamReader
+from blazeseq import BytesIO, SamReader
 
 
 def main() raises:
     var reader = SamReader(
-        MemoryReader(
+        BytesIO(
             "@SQ\tSN:r\tLN:100\n"
             "a\t0\tr\t1\t60\t1M1D1M\t*\t0\t0\tAG\tII\n"
             "b\t0\tr\t2\t60\t2M\t*\t0\t0\tCT\tII\n"
@@ -932,7 +932,7 @@ queries require a seekable byte source. A file descriptor backed by a pipe can
 still fail at runtime.
 
 `Tellable` defines `Position` and `tell()`. `Seekable` adds `seek(position)`.
-`MemoryReader` and `FileReader` use `Int` byte offsets. The alignment readers
+`BytesIO` and plain files use `Int` byte offsets. The alignment readers
 account for buffered data when reporting BGZF positions.
 
 ## Write alignments
@@ -1239,7 +1239,7 @@ Set `capacity` for the initial buffer, `max_capacity` for the maximum SAM line o
 
 ### Choose a BAM decoder
 
-By default, `BamReader` and `BgzfReader` use `backend=.auto`. They prefer libdeflate and select zlib if the library or a required symbol is unavailable. Use `backend=.libdeflate` to require libdeflate or `backend=.zlib` to skip probing. Both path and byte-source BAM constructors accept this option.
+By default, `BamReader` and `BgzfDecoder` use `backend=.auto`. They prefer libdeflate and select zlib if the library or a required symbol is unavailable. Use `backend=.libdeflate` to require libdeflate or `backend=.zlib` to skip probing. Paths, file handles and byte sources accept this option.
 
 ```mojo
 from blazeseq import BamReader, BgzfBackend
@@ -1257,16 +1257,16 @@ The selection lasts for the reader's lifetime. Allocation errors fail constructi
 ### Inject a source
 
 - `BamReader(source)` takes BGZF-compressed bytes. For an explicit type annotation,
-  use `BamReader[BgzfReader[MemoryReader]]` for compressed in-memory BAM.
+  use `BamReader[BgzfDecoder[BytesIO]]` for compressed in-memory BAM.
 - `BamReader(decoded=source)` takes a stream of BAM bytes starting with the
-  binary header. Supply an existing `BgzfReader` to retain virtual offsets, or a
-  `MemoryReader` containing raw BAM for sequential reading.
-- `SamReader(source)` takes decoded SAM text. Pass a `BgzfReader` to retain
-  virtual offsets.
+  binary header. Supply an existing `BgzfDecoder` to retain virtual offsets, or a
+  `BytesIO` containing raw BAM for sequential reading.
+- `SamReader(source^)` takes decoded SAM from a `Readable` or detects gzip on
+  a `FileHandle`. Use `BgzfDecoder` for virtual offsets.
 
 ### Parallel BGZF decoding
 
-Use `BamReader("reads.bam", workers=4)` for a parallel scan. Both BAM constructors and `BgzfReader` accept `workers` from 1 to 64. The default of 1 keeps decoding serial. The `workers()` method reports the configured task limit. The Mojo runtime schedules those tasks on its CPU pool.
+Use `BamReader("reads.bam", workers=4)` for a parallel scan. BAM readers and `BgzfDecoder` accept `workers` from 1 to 64. The default of 1 keeps decoding serial. The `workers()` method reports the configured task limit. The Mojo runtime schedules those tasks on its CPU pool.
 
 Each libdeflate or zlib call decodes one member on one thread. With multiple workers, BlazeSeq reads ahead by up to four members per worker and decodes independent members concurrently. The reader waits for the batch, delivers verified output in file order and reports errors when it reaches the failed member. Record parsing and user code remain serial. Seeking discards pending output.
 

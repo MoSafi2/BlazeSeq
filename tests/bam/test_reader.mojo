@@ -5,7 +5,7 @@ from blazeseq import (
     BamReader,
     BgzfBackend,
     BamRecord,
-    MemoryReader,
+    BytesIO,
 )
 from std.testing import TestSuite, assert_equal, assert_true, assert_raises
 
@@ -31,7 +31,7 @@ def test_backend_selection() raises:
         assert_true(not r.next_view())
         assert_true(not r.missing_eof_marker())
         var f = open(ROOT + "truncated.bam", "r")
-        var source = BamReader(MemoryReader(f.read_bytes()), backend=mode)
+        var source = BamReader(BytesIO(f.read_bytes()), backend=mode)
         assert_true(source.backend() == mode)
         var record = BamRecord()
         assert_true(source.read_into(record))
@@ -70,7 +70,7 @@ def test_owner() raises:
 
 def test_iteration() raises:
     var f = open(ROOT + "reads.bam", "r")
-    var r = BamReader(MemoryReader(f.read_bytes()))
+    var r = BamReader(BytesIO(f.read_bytes()))
     var count = 0
     for row in r.views():
         assert_equal(String(row.qname()), "pair1")

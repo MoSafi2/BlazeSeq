@@ -6,10 +6,10 @@ from blazeseq import (
     BamWriter,
     SamReader,
     SamWriter,
-    MemoryReader,
+    BytesIO,
     DecodedAlignment,
     Position,
-    BgzfReader,
+    BgzfDecoder,
     open_writer,
     IndexFormat,
 )
@@ -45,7 +45,7 @@ def test_header() raises:
         String(from_utf8=data[:]),
         String(HD) + "@RG\tID:g\tSM:person\n@PG\tID:p\tVN:2\n@CO\tbefore\n",
     )
-    var r = BamReader(MemoryReader(member(header("", 1))))
+    var r = BamReader(BytesIO(member(header("", 1))))
     assert_equal(
         String(from_utf8=r.header().sam_bytes()[:]), "@SQ\tSN:r\tLN:100\n"
     )
@@ -88,7 +88,7 @@ def test_edit_and_recover() raises:
             w.write(row)
         row.set_cigar("1M")
         w.write(row)
-    var r = BamReader(MemoryReader(data^))
+    var r = BamReader(BytesIO(data^))
     var first = r.next_view().value().to_record()
     assert_equal(String(first.sequence()), "AC")
     assert_equal(first.tag("NM").value().as_int(), 2)
@@ -127,8 +127,8 @@ def test_input_matrix() raises:
                 sw.write(batch[0])
                 bw.write(batch[0])
                 break
-    var sr = SamReader(MemoryReader(text^))
-    var br = BamReader(MemoryReader(data^))
+    var sr = SamReader(BytesIO(text^))
+    var br = BamReader(BytesIO(data^))
     for _ in range(7):
         var a = sr.next_view().value().to_record()
         var z = br.next_view().value().to_record()
@@ -140,7 +140,7 @@ def test_input_matrix() raises:
 
 def test_deferred_and_raw() raises:
     var line = String("q\t004\t*\t0\t255\t*\t*\t0\t0\t*\t*")
-    var r = SamReader(MemoryReader(line + "\n" + line + "\tNM:i:x\n"))
+    var r = SamReader(BytesIO(line + "\n" + line + "\tNM:i:x\n"))
     var data = List[Byte]()
     with SamWriter(data, r.header()) as w:
         w.write_raw(r.next_view().value())
@@ -164,7 +164,7 @@ def test_long_and_parallel() raises:
         w.write(v)
         w.flush()
         w.write_raw(v)
-    var r = BamReader(MemoryReader(data^))
+    var r = BamReader(BytesIO(data^))
     for _ in range(2):
         var row = r.next_view().value()
         row.validate()
@@ -234,10 +234,10 @@ def test_compressed_sam_and_borrowed_file() raises:
     with open(path, "w") as file:
         with SamWriter(file, h, bgzf=True, workers=2) as w:
             w.write(DecodedAlignment())
-    from blazeseq.io import FileReader
+    from blazeseq.io.readers import _FileReader
     from std.pathlib import Path
 
-    var r = SamReader(BgzfReader(FileReader(Path(path))))
+    var r = SamReader(BgzfDecoder(_FileReader(Path(path))))
     assert_true(Bool(r.next_view()))
     assert_true(not r.next_view())
     remove(path)
@@ -257,25 +257,25 @@ def test_bad_bam_tag() raises:
         with assert_raises():
             w.write(row)
         w.write(DecodedAlignment())
-    var reopened = BamReader(MemoryReader(data^))
+    var reopened = BamReader(BytesIO(data^))
     assert_true(Bool(reopened.next_view()))
     assert_true(not reopened.next_view())
 
 
 def test_logical_batch_output() raises:
     var text = String(HD) + "a\t0\tr\t1\t60\t2M\t*\t0\t0\tAC\t!I\tNM:i:1\n"
-    var stream = SamReader(MemoryReader(text.copy())).batches()
+    var stream = SamReader(BytesIO(text.copy())).batches()
     var first = stream.next_batch()
     var data = List[Byte]()
     with BamWriter(data, stream.header()) as writer:
         writer.write(first.value())
-    var binary = BamReader(MemoryReader(data^)).batches()
+    var binary = BamReader(BytesIO(data^)).batches()
     var src = binary.next_batch()
     var result = List[Byte]()
     with SamWriter(result, binary.header()) as writer:
         writer.write(src.value())
         writer.write(src.value().decode())
-    var check = SamReader(MemoryReader(result^))
+    var check = SamReader(BytesIO(result^))
     for _ in range(2):
         var next = check.next_record()
         assert_equal(String(next.value().qname()), "a")

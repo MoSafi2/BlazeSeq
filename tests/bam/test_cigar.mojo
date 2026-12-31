@@ -5,7 +5,7 @@ from blazeseq import (
     BamReader,
     CigarOp,
     CigarKind,
-    MemoryReader,
+    BytesIO,
     SamReader,
 )
 from std.testing import TestSuite, assert_equal, assert_true
@@ -55,7 +55,7 @@ def check_ops[A: Alignment](ref row: A) raises:
 
 def test_all_operations() raises:
     var sam = SamReader(
-        MemoryReader("q\t0\tref\t1\t60\t1H2S3M1I2D3N1P4=6X1H\t*\t0\t0\t*\t*\n"),
+        BytesIO("q\t0\tref\t1\t60\t1H2S3M1I2D3N1P4=6X1H\t*\t0\t0\t*\t*\n"),
         capacity=1,
     )
     var text = sam.next_view().value()
@@ -99,7 +99,7 @@ def test_logical_long_cigar() raises:
 
 def test_coordinates() raises:
     var reader = SamReader(
-        MemoryReader(
+        BytesIO(
             "a\t0\tref\t11\t60\t2S13I1H\t*\t0\t0\t*\t*\n"
             "b\t4\tref\t11\t60\t15M\t*\t0\t0\t*\t*\n"
             "c\t0\tref\t11\t60\t*\t*\t0\t0\tA\t!\n"

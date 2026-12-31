@@ -1,7 +1,7 @@
 """Exercise the public reader with independently framed, byte-exact BAM data."""
 
 from blazeseq.CONSTS import simd_width
-from blazeseq import BamReader, BamRecord, MemoryReader, BgzfReader
+from blazeseq import BamReader, BamRecord, BytesIO, BgzfDecoder
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
 
@@ -80,10 +80,10 @@ def frame(data: List[Byte]) -> List[Byte]:
     return result^
 
 
-def reader(data: List[Byte]) raises -> BamReader[BgzfReader[MemoryReader]]:
+def reader(data: List[Byte]) raises -> BamReader[BgzfDecoder[BytesIO]]:
     var stream = header()
     stream.extend(frame(data))
-    return BamReader(MemoryReader(member(stream)), capacity=1)
+    return BamReader(BytesIO(member(stream)), capacity=1)
 
 
 def reject(data: List[Byte], reason: String) raises:
@@ -98,30 +98,30 @@ def reject(data: List[Byte], reason: String) raises:
 
 def bad_header(data: List[Byte], reason: String) raises:
     with assert_raises(contains=reason):
-        _ = BamReader(MemoryReader(member(data)), capacity=1)
+        _ = BamReader(BytesIO(member(data)), capacity=1)
 
 
 def test_header_and_dictionary() raises:
     var empty = BamReader(
-        MemoryReader(member(header())), capacity=1, max_header_bytes=12
+        BytesIO(member(header())), capacity=1, max_header_bytes=12
     )
     assert_equal(empty.header().reference_count(), 0)
     assert_true(not empty.next_view())
     assert_true(not empty.next_record())
-    var binary = BamReader(MemoryReader(member(header("", 1))), capacity=1)
+    var binary = BamReader(BytesIO(member(header("", 1))), capacity=1)
     assert_equal(binary.header().reference_id("r").value(), 0)
     assert_equal(binary.header().lengths[0], 100)
     assert_true(not binary.header().reference_id("s"))
     var data = header("@HD\tVN:1.6\r\n@SQ\tSN:r\tLN:100\n@CO\ttest", 1)
     var r = BamReader(
-        MemoryReader(member(data)), capacity=1, max_header_bytes=len(data)
+        BytesIO(member(data)), capacity=1, max_header_bytes=len(data)
     )
     assert_equal(r.header().line_count(), 3)
     assert_equal(String(unsafe_from_utf8=r.header().line(0)), "@HD\tVN:1.6")
     assert_true(not r.next_view())
     with assert_raises(contains="reference count"):
         _ = BamReader(
-            MemoryReader(member(data)), max_header_bytes=len(data) - 1
+            BytesIO(member(data)), max_header_bytes=len(data) - 1
         )
     for i in range(len(data)):
         bad_header(List(data[:i]), "Truncated BAM")
@@ -156,27 +156,27 @@ def test_capacity_and_record_lengths() raises:
     var data = header()
     data.extend(frame(body()))
     var exact = BamReader(
-        MemoryReader(member(data)), capacity=1, max_capacity=34
+        BytesIO(member(data)), capacity=1, max_capacity=34
     )
     assert_true(Bool(exact.next_view()))
     var small = BamReader(
-        MemoryReader(member(data)), capacity=1, max_capacity=33
+        BytesIO(member(data)), capacity=1, max_capacity=33
     )
     with assert_raises(contains="exceeds capacity"):
         _ = small.next_record()
     for cap in [0, -1, 35]:
         with assert_raises(contains="Invalid BAM capacity"):
             _ = BamReader(
-                MemoryReader(member(data)), capacity=cap, max_capacity=34
+                BytesIO(member(data)), capacity=cap, max_capacity=34
             )
     with assert_raises(contains="Invalid BAM capacity"):
-        _ = BamReader(MemoryReader(member(data)), capacity=1, max_capacity=31)
+        _ = BamReader(BytesIO(member(data)), capacity=1, max_capacity=31)
     with assert_raises(contains="Invalid BAM capacity"):
-        _ = BamReader(MemoryReader(member(data)), max_header_bytes=11)
+        _ = BamReader(BytesIO(member(data)), max_header_bytes=11)
     for size in [0, 1, 31, 2147483648, 4294967295]:
         var stream = header()
         put(stream, size)
-        var r = BamReader(MemoryReader(member(stream)), capacity=3)
+        var r = BamReader(BytesIO(member(stream)), capacity=3)
         with assert_raises(contains="record size"):
             _ = r.next_view()
 
@@ -188,7 +188,7 @@ def test_record_truncation_and_failure_state() raises:
     for i in range(1, len(second)):
         var data = first.copy()
         data.extend(second[:i])
-        var r = BamReader(MemoryReader(member(data)), capacity=3)
+        var r = BamReader(BytesIO(member(data)), capacity=3)
         var record = BamRecord()
         assert_true(r.read_into(record))
         try:
@@ -209,10 +209,10 @@ def test_short_core_and_cigar_in_both_framers() raises:
         var data = header()
         put(data, size)
         data.extend(List[Byte](length=size, fill=0))
-        var scalar = BamReader(decoded=MemoryReader(data.copy()))
+        var scalar = BamReader(decoded=BytesIO(data.copy()))
         with assert_raises(contains="record size"):
             _ = scalar.next_view()
-        var batches = BamReader(decoded=MemoryReader(data^)).batches()
+        var batches = BamReader(decoded=BytesIO(data^)).batches()
         with assert_raises(contains="record size"):
             _ = batches.next_batch()
 
@@ -223,7 +223,7 @@ def test_short_core_and_cigar_in_both_framers() raises:
         reject(data, "record layout")
         var raw = header()
         raw.extend(frame(data))
-        var batches = BamReader(decoded=MemoryReader(raw^)).batches()
+        var batches = BamReader(decoded=BytesIO(raw^)).batches()
         with assert_raises(contains="record layout"):
             _ = batches.next_batch()
 
@@ -245,7 +245,7 @@ def test_deferred_array_word_across_members() raises:
         var split = len(raw) - n
         var compressed = member(List(Span(raw)[:split]))
         compressed.extend(member(List(Span(raw)[split:])))
-        var r = BamReader(MemoryReader(compressed^), workers=4, capacity=1)
+        var r = BamReader(BytesIO(compressed^), workers=4, capacity=1)
         var row = r.next_view().value()
         var length = 0
         for op in row.cigar():
@@ -275,7 +275,7 @@ def test_every_member_split() raises:
         var stream = member(List(data[:i]))
         stream.extend(member(List[Byte]()))
         stream.extend(member(List(data[i:])))
-        var r = BamReader(MemoryReader(stream^), capacity=3)
+        var r = BamReader(BytesIO(stream^), capacity=3)
         var rec = BamRecord()
         assert_true(r.read_into(rec))
         var second = r.next_view().value()
@@ -307,7 +307,7 @@ def test_corrupt_member_after_record() raises:
     var bad = member(frame(body()))
     bad[len(bad) - 8] ^= 1
     stream.extend(bad^)
-    var r = BamReader(MemoryReader(stream^))
+    var r = BamReader(BytesIO(stream^))
     var rec = BamRecord()
     assert_true(r.read_into(rec))
     with assert_raises(contains="BGZF at compressed byte"):
@@ -462,7 +462,7 @@ def test_completion_status() raises:
         var stream = member(data)
         if marker:
             stream.extend(member(List[Byte]()))
-        var r = BamReader(MemoryReader(stream^), capacity=1)
+        var r = BamReader(BytesIO(stream^), capacity=1)
         assert_true(r.has_more())
         assert_true(not r.missing_eof_marker())
         assert_true(Bool(r.next_view()))

@@ -2,13 +2,12 @@
 from std.python import PythonObject, Python
 from std.python.bindings import PythonModuleBuilder
 from std.os import abort
-from blazeseq import FastqReader, FastqRecord, FastqBatch, FileReader
-from blazeseq.io.compression import GzipReader
+from blazeseq import FastqReader, FastqRecord, FastqBatch
 
 
 @fieldwise_init
 struct ReaderHolder(Movable, Writable):
-    var source: FastqReader[GzipReader[FileReader]]
+    var source: FastqReader[]
 
     def write_repr_to(self, mut writer: Some[Writer]):
         self.write_to(writer)

@@ -63,13 +63,14 @@ from blazeseq.gff import (
 )
 
 from blazeseq.io import (
-    BgzfReader,
+    BgzfDecoder,
     VirtualOffset,
     BgzfBackend,
-    FileReader,
-    MemoryReader,
+    GzipDecoder,
+    ByteSink,
+    BytesIO,
     GZFile,
-    Reader,
+    Readable,
     Tellable,
     Seekable,
     EOFError,

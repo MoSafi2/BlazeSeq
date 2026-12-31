@@ -9,8 +9,6 @@ Usage:
 """
 
 from std.sys import argv
-from std.pathlib import Path
-from blazeseq.io.readers import FileReader
 from blazeseq.fasta.reader import FastaReader
 
 
@@ -21,7 +19,7 @@ def main() raises:
         return
 
     var file_path = args[1]
-    var parser = FastaReader[FileReader](FileReader(Path(file_path)))
+    var parser = FastaReader(file_path)
     var total_reads: Int = 0
     var total_base_pairs: Int = 0
     while case .some(record) = parser.next_record():

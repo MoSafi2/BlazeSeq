@@ -4,7 +4,7 @@ from blazeseq import (
     DecodedAlignment,
     AlignmentTags,
     BamReader,
-    MemoryReader,
+    BytesIO,
     SamReader,
 )
 from test_boundaries import body, put, reader
@@ -92,7 +92,7 @@ def check_decoded(row: DecodedAlignment) raises:
 
 def test_sam_tags() raises:
     var r = SamReader(
-        MemoryReader(
+        BytesIO(
             "r\t4\t*\t0\t0\t*\t*\t0\t0\t*\t*\tXc:B:c,-128,+127\tXC:B:C,0,255"
             "\tXs:B:s,-32768,32767\tXS:B:S,0,65535\tXi:B:i,-2147483648,2147483647"
             "\tXI:B:I,0,4294967295\tXf:B:f,-1.25,25e-1\tXE:B:C\tFA:f:-1.25"
@@ -203,7 +203,7 @@ def check_retained(
 
 def test_empty_and_mismatched_tags() raises:
     var r = SamReader(
-        MemoryReader(
+        BytesIO(
             "r\t4\t*\t0\t0\t*\t*\t0\t0\t*\t*\tZZ:Z:\tHX:H:\tNN:i:-2147483648\r\n"
             "s\t4\t*\t0\t0\t*\t*\t0\t0\t*\t*\n"
         ),

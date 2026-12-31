@@ -7,7 +7,7 @@ from blazeseq.alignment import AlignmentHeader
 from blazeseq.alignment.decoded import DecodedAlignmentBatch, _DecodedPool
 from blazeseq.alignment.fields import _le32
 from blazeseq.errors import ParseError, _report_diagnostic
-from blazeseq.io import Reader
+from blazeseq.io import Readable
 from blazeseq.io._pool import (
     _Handle,
     _Opaque,
@@ -404,7 +404,7 @@ struct _Job(_Task):
                 return
 
 
-struct _Batches[R: Reader, decoded: Bool](Movable):
+struct _Batches[R: Readable, decoded: Bool](Movable):
     # Compile-time members
     comptime Element = DecodedAlignmentBatch if Self.decoded else BamBatch
 
@@ -696,7 +696,7 @@ struct _Batches[R: Reader, decoded: Bool](Movable):
 
 
 @fieldwise_init
-struct _BatchIter[R: Reader, decoded: Bool, o: MutOrigin](Movable):
+struct _BatchIter[R: Readable, decoded: Bool, o: MutOrigin](Movable):
     var stream: Pointer[_Batches[Self.R, Self.decoded], Self.o]
 
     def __next__(

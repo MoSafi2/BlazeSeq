@@ -1,6 +1,7 @@
-from blazeseq.io import BgzfReader, GzipReader, FileReader, VirtualOffset
+from blazeseq.io.readers import _FileReader
+from blazeseq.io import BgzfDecoder, GzipDecoder, VirtualOffset
 
 
 def main() raises:
-    var r = BgzfReader(GzipReader[FileReader]("stream.gz"))
+    var r = BgzfDecoder(GzipDecoder[_FileReader]("stream.gz"))
     r.seek(VirtualOffset(0))

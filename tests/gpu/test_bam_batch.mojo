@@ -3,7 +3,7 @@ from blazeseq import (
     DeviceBamBatch,
     BamReader,
     BamWriter,
-    MemoryReader,
+    BytesIO,
     StagedBamBatch,
 )
 from max.gpu.host import DeviceContext
@@ -34,7 +34,7 @@ def test_device_bam() raises:
                     with assert_raises():
                         _ = restored.view()
             var expected = BamReader(path)
-            var actual = BamReader(MemoryReader(output^))
+            var actual = BamReader(BytesIO(output^))
             while case .some(row) = expected.next_view():
                 var other = actual.next_view().value()
                 assert_equal(String(row.qname()), String(other.qname()))
@@ -60,7 +60,7 @@ def test_retain_and_reuse() raises:
 def _retain_and_reuse(gpu: Bool) raises:
     with DeviceContext() as ctx:
         var stream = BamReader(
-            MemoryReader(_input(23)), workers=2
+            BytesIO(_input(23)), workers=2
         ).device_batches(ctx, gpu_framing=gpu, max_records=4, pinned_bytes=8192)
         var h = stream.header().copy()
         var saved = List[DeviceBamBatch]()
@@ -73,7 +73,7 @@ def _retain_and_reuse(gpu: Bool) raises:
             var view = restored.view()
             assert_equal(len(view), 3 if i == 5 else 4)
             view.row(0, h).validate()
-        var second = BamReader(MemoryReader(_input(9))).device_batches(
+        var second = BamReader(BytesIO(_input(9))).device_batches(
             ctx, gpu_framing=gpu, max_records=4, pinned_bytes=8192
         )
         var n = 0
@@ -119,7 +119,7 @@ def _error_order(gpu: Bool) raises:
     with DeviceContext() as ctx:
         var data = _input(3)
         data.resize(len(data) - 1, 0)
-        var stream = BamReader(MemoryReader(data^)).device_batches(
+        var stream = BamReader(BytesIO(data^)).device_batches(
             ctx, gpu_framing=gpu, pinned_bytes=8192
         )
         var batch = stream.next_batch()
@@ -132,10 +132,10 @@ def _error_order(gpu: Bool) raises:
 
 def test_byte_budget_and_early_exit() raises:
     with DeviceContext() as ctx:
-        var probe = BamReader(MemoryReader(_input(1))).batches()
+        var probe = BamReader(BytesIO(_input(1))).batches()
         var size = probe.next_batch().value().encoded_size()
         var budget = 2 * (size + 16)
-        var stream = BamReader(MemoryReader(_input(7))).device_batches(
+        var stream = BamReader(BytesIO(_input(7))).device_batches(
             ctx, max_records=16, pinned_bytes=budget
         )
         var n = 0
@@ -150,14 +150,14 @@ def test_byte_budget_and_early_exit() raises:
                 len(buffers.data) + 8 * len(buffers.offsets), budget // 2
             )
         with assert_raises():
-            _ = BamReader(MemoryReader(_input(1))).device_batches(
+            _ = BamReader(BytesIO(_input(1))).device_batches(
                 ctx, max_records=0
             )
         with assert_raises():
-            _ = BamReader(MemoryReader(_input(1))).device_batches(
+            _ = BamReader(BytesIO(_input(1))).device_batches(
                 ctx, pinned_bytes=0
             )
-        var empty = BamReader(MemoryReader(_input(0))).device_batches(ctx)
+        var empty = BamReader(BytesIO(_input(0))).device_batches(ctx)
         assert_true(not empty.next_batch())
         var retained = _first(ctx)
         var host = retained.copy_to_host(ctx)
@@ -165,7 +165,7 @@ def test_byte_budget_and_early_exit() raises:
 
 
 def _first(ctx: DeviceContext) raises -> DeviceBamBatch:
-    var stream = BamReader(MemoryReader(_input(9))).device_batches(
+    var stream = BamReader(BytesIO(_input(9))).device_batches(
         ctx, max_records=2, pinned_bytes=8192
     )
     var result = stream.next_batch()
@@ -190,7 +190,7 @@ def _stream_ordered_reuse(gpu: Bool) raises:
             row.set_qname(String(i) + "x" * (i % 7))
             writer.write(row)
     with DeviceContext() as ctx:
-        var stream = BamReader(MemoryReader(raw^)).device_batches(
+        var stream = BamReader(BytesIO(raw^)).device_batches(
             ctx, gpu_framing=gpu, max_records=1, pinned_bytes=256
         )
         var pending = stream.next_batch()
@@ -244,7 +244,7 @@ def test_truncated_refill_preserves_last_batch() raises:
         raw.extend(Span(row)[:37])
         with DeviceContext() as ctx:
             var stream = BamReader(
-                decoded=MemoryReader(raw^), capacity=1
+                decoded=BytesIO(raw^), capacity=1
             ).device_batches(
                 ctx, gpu_framing=gpu, max_records=1, pinned_bytes=8192
             )
@@ -282,12 +282,12 @@ def test_gpu_recovery_and_limits() raises:
     _word(raw, 0)
     with DeviceContext() as ctx:
         var limited = BamReader(
-            decoded=MemoryReader(raw.copy()), capacity=1, max_capacity=1024
+            decoded=BytesIO(raw.copy()), capacity=1, max_capacity=1024
         ).device_batches(ctx, gpu_framing=True, pinned_bytes=131072)
         assert_equal(limited.next_batch().value().num_records, 1)
         with assert_raises(contains="capacity"):
             _ = limited.next_batch()
-        var src = BamReader(decoded=MemoryReader(raw^), capacity=1)
+        var src = BamReader(decoded=BytesIO(raw^), capacity=1)
         _ = src.next_view()
         var stream = src^.device_batches(
             ctx, gpu_framing=True, pinned_bytes=131072

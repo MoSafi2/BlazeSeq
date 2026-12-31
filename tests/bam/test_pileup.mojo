@@ -4,7 +4,7 @@ from blazeseq import (
     DecodedAlignment,
     BamReader,
     Index,
-    MemoryReader,
+    BytesIO,
     Region,
     SamReader,
 )
@@ -16,7 +16,7 @@ comptime HD = "@HD\tVN:1.6\n@SQ\tSN:r\tLN:1000\n@SQ\tSN:s\tLN:1000\n"
 
 def test_operations() raises:
     var r = SamReader(
-        MemoryReader(
+        BytesIO(
             HD
             + "q\t16\tr\t11\t60\t1H2S1=1I1P1I1X1D2D1N1M1I\t*\t0\t0\tAACGGTTG\t!\"#$%&'(\n"
         ),
@@ -56,7 +56,7 @@ def test_operations() raises:
 
 def test_order_and_reuse() raises:
     var r = SamReader(
-        MemoryReader(
+        BytesIO(
             HD
             + "a\t0\tr\t1\t1\t1M\t*\t0\t0\tA\t*\n"
             "b\t256\tr\t1\t1\t3M\t*\t0\t0\t*\t*\n"
@@ -86,22 +86,22 @@ def test_sorted_and_checked() raises:
         "a\t0\tr\t2\t1\t1M\t*\t0\t0\tA\t*\nb\t0\tr\t1\t1\t1M\t*\t0\t0\tG\t*",
         "a\t0\ts\t1\t1\t1M\t*\t0\t0\tA\t*\nb\t0\tr\t1\t1\t1M\t*\t0\t0\tG\t*",
     ]:
-        var r = SamReader(MemoryReader(String(HD, text)))
+        var r = SamReader(BytesIO(String(HD, text)))
         var p = r^.pileup()
         with assert_raises(contains="coordinate sorted"):
             _ = p.next_column()
     var broken = SamReader(
-        MemoryReader(HD + "a\t0\tr\t1\t1\t1M\t*\t0\t0\tA\t*\nbad\n")
+        BytesIO(HD + "a\t0\tr\t1\t1\t1M\t*\t0\t0\tA\t*\nbad\n")
     )
     var bad = broken^.pileup()
     with assert_raises():
         _ = bad.next_column()
     with assert_raises(contains="Cannot resume"):
         _ = bad.next_column()
-    var empty = SamReader(MemoryReader(HD))
+    var empty = SamReader(BytesIO(HD))
     var p = empty^.pileup()
     assert_true(not p.next_column())
-    var missing = SamReader(MemoryReader("a\t0\tr\t1\t1\t1M\t*\t0\t0\tA\t*"))
+    var missing = SamReader(BytesIO("a\t0\tr\t1\t1\t1M\t*\t0\t0\tA\t*"))
     var m = missing^.pileup()
     with assert_raises(contains="dictionary"):
         _ = m.next_column()
@@ -145,7 +145,7 @@ def test_depth_and_ties() raises:
     var text = String(HD)
     for i in range(8200):
         text.write(t"{i}\t0\tr\t1\t1\t1M\t*\t0\t0\tA\t!\n")
-    var p = SamReader(MemoryReader(text)).pileup()
+    var p = SamReader(BytesIO(text)).pileup()
     var col = p.next_column().value()
     assert_equal(len(col), 8200)
     var i = 0
@@ -158,7 +158,7 @@ def test_depth_and_ties() raises:
 
 def test_insertion_after_gap() raises:
     var p = SamReader(
-        MemoryReader(HD + "q\t0\tr\t1\t1\t2D1I1M\t*\t0\t0\tGT\t!#")
+        BytesIO(HD + "q\t0\tr\t1\t1\t2D1I1M\t*\t0\t0\tGT\t!#")
     ).pileup()
     _ = p.next_column()
     for entry in p.next_column().value():
@@ -184,10 +184,10 @@ def test_long_cigar() raises:
 
 def test_repeat_column_and_tag_iteration() raises:
     var input = HD + "q\t0\tr\t1\t60\t1M\t*\t0\t0\tA\t!\tNM:i:1\tZZ:Z:test\n"
-    var source = SamReader(MemoryReader(input))
+    var source = SamReader(BytesIO(input))
     var pileup = source^.pileup()
     var column = pileup.next_column().value()
-    var reader = SamReader(MemoryReader(input))
+    var reader = SamReader(BytesIO(input))
     var encoded = reader.next_record()
     var tags = encoded.value().tags()
     var decoded = DecodedAlignment(encoded.value().view())

@@ -1,14 +1,15 @@
 """A failed source read cannot publish bytes to a reusable FASTQ batch."""
 
 from blazeseq.fastq import FastqBatch, FastqReader, FastqRecord, PairedFastqReader, PairError
-from blazeseq.io import ByteSink, FileReader, GzipReader, MemoryReader, Reader
+from blazeseq.io.readers import _FileReader
+from blazeseq.io import ByteSink, GzipDecoder, BytesIO, Readable
 from std.pathlib import Path
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
 
-def _members(truncated: Bool) raises -> GzipReader[MemoryReader]:
+def _members(truncated: Bool) raises -> GzipDecoder[BytesIO]:
     # Each member decodes to three rows. Keep the first member intact.
-    var file = FileReader(Path("tests/test_data/inflate/reads"))
+    var file = _FileReader(Path("tests/test_data/inflate/reads"))
     var data = file.read_bytes()
     var second = data.copy()
     if truncated:
@@ -16,7 +17,7 @@ def _members(truncated: Bool) raises -> GzipReader[MemoryReader]:
     else:
         second[len(second) - 8] ^= 1  # CRC, before the uncompressed size.
         data.extend(second^)
-    return GzipReader(MemoryReader(data^))
+    return GzipDecoder(BytesIO(data^))
 
 
 def test_late_gzip_failure() raises:
@@ -61,7 +62,7 @@ def test_late_gzip_at_batch_boundary() raises:
 
 def test_pair_read_error_precedes_mismatch() raises:
     var pair = PairedFastqReader(
-        MemoryReader("@a\nAC\n+\nII\n" * 3), _members(False)
+        BytesIO("@a\nAC\n+\nII\n" * 3), _members(False)
     )
     with assert_raises(contains="at pair 4 (R2)"):
         with pair as pairs:
@@ -79,7 +80,7 @@ def test_pair_read_error_precedes_mismatch() raises:
 
 
 @fieldwise_init
-struct _FaultingSource(Reader):
+struct _FaultingSource(Readable):
     comptime requires_init = False
     var started: Bool
 

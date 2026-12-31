@@ -1,12 +1,12 @@
 """Byte offsets, virtual offsets and read-ahead across SAM/BAM boundaries."""
 
+from blazeseq.io.readers import _FileReader
 from blazeseq import (
     BamReader,
     SamReader,
     IndexBuilder,
-    BgzfReader,
-    FileReader,
-    MemoryReader,
+    BgzfDecoder,
+    BytesIO,
     VirtualOffset,
     Tellable,
     Seekable,
@@ -29,7 +29,7 @@ def _restore[
 
 
 def test_capabilities() raises:
-    comptime Forward = BgzfReader[_ForwardOnly]
+    comptime Forward = BgzfDecoder[_ForwardOnly]
     comptime assert not conforms_to(_ForwardOnly, Tellable)
     comptime assert conforms_to(Forward, Tellable)
     comptime assert not conforms_to(Forward, Seekable)
@@ -37,17 +37,17 @@ def test_capabilities() raises:
     comptime assert conforms_to(SamReader[Forward], Tellable)
     comptime assert not conforms_to(BamReader[Forward], Seekable)
     comptime assert not conforms_to(SamReader[Forward], Seekable)
-    comptime assert not conforms_to(BamReader[MemoryReader], Tellable)
-    comptime assert not conforms_to(SamReader[MemoryReader], Tellable)
+    comptime assert not conforms_to(BamReader[BytesIO], Tellable)
+    comptime assert not conforms_to(SamReader[BytesIO], Tellable)
     comptime assert not conforms_to(
-        BgzfReader[BgzfReader[MemoryReader]], Seekable
+        BgzfDecoder[BgzfDecoder[BytesIO]], Seekable
     )
-    var memory = MemoryReader("abc")
+    var memory = BytesIO("abc")
     _restore(memory, 3)
     _restore(memory, 0)
     with assert_raises(contains="beyond EOF"):
         memory.seek(4)
-    var file = FileReader(Path(ROOT + "reads.sam"))
+    var file = _FileReader(Path(ROOT + "reads.sam"))
     _restore(file, 1)
     with assert_raises(contains="beyond EOF"):
         file.seek(999999)
@@ -58,10 +58,10 @@ def test_capabilities() raises:
 def test_bam_sources() raises:
     var data = header()
     data.extend(frame(body()))
-    var raw = BamReader(decoded=MemoryReader(data.copy()), capacity=1)
+    var raw = BamReader(decoded=BytesIO(data.copy()), capacity=1)
     assert_true(raw.next_view().value().flags().is_unmapped())
     assert_true(not raw.next_view())
-    var source = BgzfReader(MemoryReader(member(data)), workers=2)
+    var source = BgzfDecoder(BytesIO(member(data)), workers=2)
     var bam = BamReader(decoded=source^)
     assert_equal(bam.workers(), 2)
     var first = bam.tell()
@@ -101,7 +101,7 @@ def test_sam_lookahead() raises:
     var data = member(List((h + a).as_bytes()))
     var second = VirtualOffset(len(data), 1)
     data.extend(member(List(b.as_bytes())))
-    var sam = SamReader(BgzfReader(MemoryReader(data.copy())))
+    var sam = SamReader(BgzfDecoder(BytesIO(data.copy())))
     var first = sam.tell()
     assert_equal(first.within(), h.byte_length())
     assert_equal(String(sam.next_view().value().qname()), "one")
@@ -110,7 +110,7 @@ def test_sam_lookahead() raises:
     assert_true(not sam.next_view())
     _restore(sam, second)
     assert_equal(String(sam.next_view().value().qname()), "two")
-    var stream = SamReader(BgzfReader(_ForwardOnly(MemoryReader(data^))))
+    var stream = SamReader(BgzfDecoder(_ForwardOnly(BytesIO(data^))))
     assert_true(stream.tell() == first)
     _ = stream.next_view()
     assert_true(stream.tell() == second)
@@ -129,7 +129,7 @@ def test_sam_index_boundaries() raises:
         if mode:
             data.extend(member(List(tail.as_bytes())))
         data.extend(member(List[Byte]()))
-        var r = SamReader(BgzfReader(MemoryReader(data^)), capacity=2)
+        var r = SamReader(BgzfDecoder(BytesIO(data^)), capacity=2)
         if mode == 2:
             with assert_raises(contains="BAI"):
                 _ = IndexBuilder(r.header(), format=.bai)

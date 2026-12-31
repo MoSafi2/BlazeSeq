@@ -1,17 +1,16 @@
 """Detect gzip by content, including nonseekable sources."""
 
 from blazeseq.io.inflate import Engine
-from blazeseq.io.readers import Reader, ByteSink, FileReader
+from blazeseq.io.readers import Readable, ByteSink, _FileReader
 from blazeseq.io.parallel import Parallel, open_parallel, seekable, budget
-from std.pathlib import Path
 from blazeseq.io.buffered import BufferedReader
 
 
-struct GzipReader[R: Reader](Reader):
+struct GzipDecoder[R: Readable = _FileReader](Readable):
     """Detect gzip by its leading bytes and stream plain input unchanged.
 
     Use `enable()` on eligible file input to request parallel gzip decoding. If
-    the optional backend is absent, decoding continues serially. Use BgzfReader
+    the optional backend is absent, decoding continues serially. Use BgzfDecoder
     for BGZF virtual offsets and seeking.
     """
 
@@ -48,32 +47,48 @@ struct GzipReader[R: Reader](Reader):
             self.engine = Engine()
 
     def __init__(
-        out self: GzipReader[FileReader], path: String, *, threads: Int = 1
+        out self: GzipDecoder[_FileReader], path: String, *, threads: Int = 1
     ) raises:
         """Open a path with transparent gzip detection. One thread selects
         serial decoding and zero requests automatic sizing.
         """
-        self = GzipReader[FileReader](FileReader(Path(path)))
+        self = type_of(self)(open(path, "r"), threads=threads)
+
+    def __init__(
+        out self: GzipDecoder[_FileReader],
+        var file: FileHandle,
+        *,
+        threads: Int = 1,
+        chunk: Int = 65536,
+    ) raises:
+        """Take ownership and detect gzip at the current position.
+
+        Parallel decoding requires a seekable file starting at offset zero.
+        """
+        self = type_of(self)(_FileReader(file^), chunk=chunk)
         if threads < 0 or threads > 4294967295:
             raise Error("Invalid thread count")
-        if threads != 1 and self.eligible():
+        if threads != 1:
             self.enable(budget(threads))
 
-    def eligible(self) raises -> Bool where Self.R == FileReader:
+    def eligible(self) raises -> Bool where Self.R == _FileReader:
         """Test whether compressed file input supports parallel
         decompression.
         """
-        return Bool(self.engine) and seekable(
-            rebind[FileReader](self.input.source).handle
+        # The parallel backend starts at byte zero. Detection consumed two
+        # bytes, so a later position means the caller supplied a substream.
+        ref source = rebind[_FileReader](self.input.source)
+        return (
+            Bool(self.engine) and seekable(source.handle) and source.tell() == 2
         )
 
-    def enable(mut self, workers: Int) raises where Self.R == FileReader:
+    def enable(mut self, workers: Int) raises where Self.R == _FileReader:
         """Request parallel decoding for a file with more than one worker. A
         missing parallel backend leaves serial decoding active.
         """
-        if workers > 1:
+        if workers > 1 and self.eligible():
             self.multi = open_parallel(
-                rebind[FileReader](self.input.source).handle, workers
+                rebind[_FileReader](self.input.source).handle, workers
             )
             if self.multi:
                 self.engine = None

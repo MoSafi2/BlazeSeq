@@ -1,7 +1,7 @@
 """Check interval clipping, CIGAR movement and accumulating across batches."""
 from std.testing import assert_equal, assert_true
 from max.gpu.host import DeviceContext
-from blazeseq import BamReader, BamWriter, MemoryReader, SamReader
+from blazeseq import BamReader, BamWriter, BytesIO, SamReader
 from examples.bam_gpu_pileup.aggregate import (
     Region,
     capacity,
@@ -20,7 +20,7 @@ def fixture() raises -> List[Byte]:
         "d\t256\tr\t3\t60\t1M\t*\t0\t0\tA\tI\n"
         "e\t0\ts\t3\t60\t1M\t*\t0\t0\tA\tI\n"
     )
-    var src = SamReader(MemoryReader(text^))
+    var src = SamReader(BytesIO(text^))
     var data = List[Byte]()
     with BamWriter(data, src.header()) as writer:
         while case .some(row) = src.next_view():
@@ -32,14 +32,14 @@ def check[
     full: Bool, lanes: Int
 ](ctx: DeviceContext, r: Region, expected: List[Int64]) raises:
     var data = fixture()
-    var reader = BamReader(MemoryReader(data.copy()))
+    var reader = BamReader(BytesIO(data.copy()))
     var host = List[Int64](length=capacity[full](r.size), fill=0)
     while case .some(row) = reader.next_view():
         cpu_row[full, False](
             row, r, host.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
         )
     finish[full](host, r)
-    var stream = BamReader(MemoryReader(data^)).device_batches(
+    var stream = BamReader(BytesIO(data^)).device_batches(
         ctx, max_records=1
     )
     var dst = ctx.enqueue_create_buffer[.int64](len(host))

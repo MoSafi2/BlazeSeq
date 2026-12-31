@@ -10,7 +10,7 @@ from blazeseq import (
     DecodedAlignment,
     BamReader,
     SamReader,
-    MemoryReader,
+    BytesIO,
     CigarKind,
     CigarOp,
 )
@@ -72,7 +72,7 @@ def test_generic_traversal() raises:
     check_traversal(saved.view())
     var decoded = DecodedAlignment(saved)
     check_traversal(decoded)
-    var text = SamReader(MemoryReader("q\t4\t*\t0\t0\t1M1I\t*\t0\t0\tAC\t?@\n"))
+    var text = SamReader(BytesIO("q\t4\t*\t0\t0\t1M1I\t*\t0\t0\tAC\t?@\n"))
     var sam: SamView[_] = text.next_view().value()
     var owner: SamRecord = sam.to_record()
     check_traversal(sam)
@@ -148,7 +148,7 @@ def test_bounds_before_narrowing() raises:
 def test_checked_field_encodings() raises:
     var bam = reader(sample(0, 93))
     var binary = bam.next_record()
-    var sam = SamReader(MemoryReader("q\t4\t*\t0\t0\t1M1I\t*\t0\t0\tAC\t!~\n"))
+    var sam = SamReader(BytesIO("q\t4\t*\t0\t0\t1M1I\t*\t0\t0\tAC\t!~\n"))
     var text = sam.next_record()
     var decoded = DecodedAlignment(text.value())
     var numeric = binary.value().quality().checked()

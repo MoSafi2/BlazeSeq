@@ -1,6 +1,6 @@
 """Transport encoded batches without interpreting tags or rebuilding rows."""
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
-from blazeseq import BamBatchView, BamReader, BamWriter, MemoryReader
+from blazeseq import BamBatchView, BamReader, BamWriter, BytesIO
 from test_batches import _input, _saved
 from test_boundaries import header, member
 
@@ -10,7 +10,7 @@ def test_transport() raises:
     var cut = len(header()) + 2
     var src = member(List[Byte](raw[:cut]))
     src.extend(member(List[Byte](raw[cut:])))
-    var batches = BamReader(MemoryReader(src^), capacity=1).batches(
+    var batches = BamReader(BytesIO(src^), capacity=1).batches(
         max_records=3
     )
     var data = List[Byte]()
@@ -32,7 +32,7 @@ def test_transport() raises:
                     pos += 1
             writer.write_raw(view)
     assert_equal(pos, len(raw))
-    var reader = BamReader(MemoryReader(output^))
+    var reader = BamReader(BytesIO(output^))
     for i in range(10):
         assert_equal(
             String(reader.next_view().value().qname()), String(chr(65 + i))
@@ -99,7 +99,7 @@ def test_deferred_validation() raises:
     var bad = body()
     bad.extend(StringSpan("NMi").as_bytes())
     raw.extend(frame(bad))
-    var batches = BamReader(decoded=MemoryReader(raw^)).batches()
+    var batches = BamReader(decoded=BytesIO(raw^)).batches()
     var pending = batches.next_batch()
     var batch = pending.take()
     var data = List[Byte](length=batch.encoded_size(), fill=0)
@@ -110,7 +110,7 @@ def test_deferred_validation() raises:
     with BamWriter(output, batches.header()) as writer:
         with assert_raises():
             writer.write_raw(view)
-    var reader = BamReader(MemoryReader(output^))
+    var reader = BamReader(BytesIO(output^))
     assert_equal(String(reader.next_view().value().qname()), "A")
     assert_true(not reader.next_view())
 

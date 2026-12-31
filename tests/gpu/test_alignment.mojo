@@ -1,6 +1,6 @@
 """Check the benchmark kernel against known scores and the CPU reference."""
 
-from blazeseq import FastqReader, MemoryReader
+from blazeseq import FastqReader, BytesIO
 from max.gpu.host import DeviceContext
 from std.sys import has_accelerator
 from std.testing import assert_equal, TestSuite
@@ -26,7 +26,7 @@ def assert_alignment(
             + "\n"
         )
     with DeviceContext() as ctx:
-        var reader = FastqReader(MemoryReader(data^))
+        var reader = FastqReader(BytesIO(data^))
         var result = run_gpu[True, False](
             ctx, reader, reference, Span(expected), batch_size=2
         )

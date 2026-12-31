@@ -5,7 +5,7 @@ from std.testing import TestSuite, assert_equal
 
 from max.gpu.host import DeviceContext
 
-from blazeseq import Encoding, FastqReader, MemoryReader, Seq
+from blazeseq import Encoding, FastqReader, BytesIO, Seq
 
 from benchmark.nw_gpu.kernels import needleman_wunsch_cpu
 from examples.device_batches import count_kmers
@@ -21,7 +21,7 @@ def test_single_pass_examples() raises:
         data += (
             String("@r\n") + q + "\n+\n" + String("I") * q.byte_length() + "\n"
         )
-    var reader = FastqReader(MemoryReader(data^))
+    var reader = FastqReader(BytesIO(data^))
     with DeviceContext() as ctx:
         var batches = reader.device_batches[Seq[Encoding.dna2n]](
             ctx, max_records=3

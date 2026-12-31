@@ -1,5 +1,6 @@
 """BAI and CSI interoperability for BGZF SAM with records spanning 23-byte members."""
 
+from blazeseq.io.readers import _FileReader
 from blazeseq import (
     SamRecord,
     SamReader,
@@ -11,14 +12,13 @@ from blazeseq import (
     IndexFormat,
     DecodedAlignment,
     AlignmentQueryPlan,
-    BgzfReader,
-    FileReader,
-    MemoryReader,
+    BgzfDecoder,
+    BytesIO,
     VirtualOffset,
     Seekable,
     Tellable,
 )
-from blazeseq.io import Reader, ByteSink
+from blazeseq.io import Readable, ByteSink
 from std.pathlib import Path
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
@@ -113,7 +113,7 @@ def test_reuse() raises:
         assert_equal(String(right.next_decoded().value().qname()), expected)
     assert_true(not left.next_view())
     assert_true(not right.next_view())
-    var hits: SamQuery[BgzfReader[FileReader], origin_of(a)] = a.query(
+    var hits: SamQuery[BgzfDecoder[_FileReader], origin_of(a)] = a.query(
         Index.build(SOURCE), Region("chr1", 0, 5)
     )
     var names = String()
@@ -129,19 +129,19 @@ def test_reuse() raises:
 
 
 @fieldwise_init
-struct _Stream(Reader):
+struct _Stream(Readable):
     comptime requires_init = True
-    var source: FileReader
+    var source: _FileReader
 
     def read_into(mut self, mut dst: Some[ByteSink]) raises:
         self.source.read_into(dst)
 
 
 def test_forward_only() raises:
-    var stream = SamReader(BgzfReader(_Stream(FileReader(Path(SOURCE)))))
+    var stream = SamReader(BgzfDecoder(_Stream(_FileReader(Path(SOURCE)))))
     _check(Index.build(stream, format=.auto), 1, .bai)
     assert_true(not stream.next_view())
-    var sam = SamReader(BgzfReader(_Stream(FileReader(Path(SOURCE)))))
+    var sam = SamReader(BgzfDecoder(_Stream(_FileReader(Path(SOURCE)))))
     comptime assert conforms_to(type_of(sam), Tellable)
     comptime assert not conforms_to(type_of(sam), Seekable)
     var builder = IndexBuilder(sam.header(), format=.csi)
@@ -187,7 +187,7 @@ def test_validation() raises:
     assert_true(not empty.next_view())
     var wrong = SamReader.open_bgzf(ROOT + "reads.sam.bgz")
     # Same reference count alone cannot identify a file. Use a one-entry index.
-    var single = SamReader(MemoryReader(HD + SQ))
+    var single = SamReader(BytesIO(HD + SQ))
     var builder = IndexBuilder(single.header(), format=.csi)
     var one = builder^.finish()
     assert_true(one.is_csi())
@@ -204,7 +204,7 @@ def test_invalid_streams() raises:
         (HD + "x\t4\tr\t0\t0\t*\t*\t0\t0\t*\t*", "reference"),
         (HD + "x\t5\t*\t0\t0\t*\tr\t1\t0\t*\t*", "mate reference"),
     ]:
-        var r = SamReader(MemoryReader(text.copy()))
+        var r = SamReader(BytesIO(text.copy()))
         var builder = IndexBuilder(r.header())
         var pos = 0
         with assert_raises(contains=reason):

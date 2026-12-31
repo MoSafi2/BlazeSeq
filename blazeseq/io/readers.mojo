@@ -1,15 +1,8 @@
 # Mojo Zlib binding is copied from ´ish´ https://github.com/BioRadOpenSource/ish/tree/main
-"""
-Mojo bindings for zlib.
-
-Note that `GZFile` will auto detect compression. If the file is not compressed
-it pass through to a normal reader that is quite fast when paired with a
-`BufferedReader`.
-
-"""
+"""Byte source traits, seekable memory streams and file adapters."""
 
 from std.builtin.rebind import downcast
-from std.memory import unsafe_memset_zero, Pointer, unsafe_memcpy
+from std.memory import unsafe_memset_zero, Pointer
 from std.ffi import OwnedDLHandle, c_char
 from std.sys.info import CompilationTarget
 from std.pathlib import Path
@@ -69,6 +62,7 @@ trait ByteSink:
     """Destination for incremental reader output. Implementations track
     available space and commit bytes as they are written.
     """
+
     def parallel(mut self, mut stream: Parallel) raises:
         """Receive a chunk from the parallel decoder within the remaining byte
         capacity. A chunk may leave space unused.
@@ -149,10 +143,11 @@ comptime _can_tell[R: AnyType, P: AnyType] = (
 )
 
 
-trait Reader(Deinitable, Movable):
+trait Readable(Deinitable, Movable):
     """Supply bytes to a sink. A read that produces no bytes signals EOF.
     Propagate input failures to the caller.
     """
+
     def exhausted(self) -> Bool:
         """True only if no further bytes can be delivered without probing."""
         return False
@@ -243,7 +238,7 @@ struct _Tail[init: Bool, o: MutOrigin](ByteSink, Movable):
 def read_into_span[
     o: MutOrigin
 ](
-    mut reader: Some[Reader], buf: Span[Byte, o], amt: Int, pos: Int = 0
+    mut reader: Some[Readable], buf: Span[Byte, o], amt: Int, pos: Int = 0
 ) raises -> UInt64:
     """Read into a bounded subrange of caller-initialized memory."""
     if pos < 0 or pos > len(buf):
@@ -262,19 +257,11 @@ def read_into_span[
     return UInt64(sink._written)
 
 
-struct FileReader(Movable, Reader, Seekable):
-    """Reader that reads from a file on disk. Use with `FastqReader` for .fastq files.
+struct _FileReader(Movable, Readable, Seekable):
+    """Adapt an owned Mojo file to the byte sink protocol."""
 
-    Example:
-        ```mojo
-        from blazeseq import FileReader, FastqReader
-        from std.pathlib import Path
-        var r = FileReader(Path("data.fastq"))
-        var parser = FastqReader[FileReader](r^, "generic")
-        for record in parser.records():
-            _ = record.id()
-        ```
-    """
+    def __init__(out self, var file: FileHandle):
+        self.handle = file^
 
     var handle: FileHandle
     """File supplying the input bytes."""
@@ -320,34 +307,68 @@ struct FileReader(Movable, Reader, Seekable):
         dst.read_from(self.handle)
 
 
-struct MemoryReader(Movable, Reader, Seekable):
-    """Reader that reads from an in-memory buffer.
+struct BytesIO(Movable, Readable, Seekable):
+    """A seekable, owned byte stream with one position for reads and writes.
 
-    Use for testing, benchmarking (without disk I/O), or when FASTQ data is
-    already in memory. Implements the same Reader trait as FileReader and GZFile.
+    Writes replace bytes at the current position and extend the stream as needed.
+    Call reset() after writing to read from the beginning.
     """
 
-    var data: List[Byte]
-    """In-memory source of input bytes."""
-    var position: Int
-    """Offset of the next unread byte."""
+    var _data: List[Byte]
+    var _position: Int
+
+    def __init__(out self):
+        """Create an empty stream."""
+        self = Self(List[Byte]())
 
     def __init__(out self, var data: List[Byte]):
         """Take ownership of a byte list and start reading at offset zero."""
-        self.data = data^
-        self.position = 0
+        self._data = data^
+        self._position = 0
 
     def __init__(out self, data: Span[Byte, _]):
         """Copy the span into independent storage and start at offset zero."""
-        self.data = List[Byte](capacity=len(data))
-        self.data.extend(data)
-        self.position = 0
+        self._data = List[Byte](capacity=len(data))
+        self._data.extend(data)
+        self._position = 0
 
     def __init__(out self, var content: String) raises:
         """Initialize from a string; copies its bytes into an internal buffer.
         """
-        self.data = List(content.as_bytes())
-        self.position = 0
+        self._data = List(content.as_bytes())
+        self._position = 0
+
+    def read_bytes(mut self, amt: Int = -1) -> List[Byte]:
+        """Read up to amt bytes, or all remaining bytes for a negative amt."""
+        var n = len(self._data) - self._position
+        if amt >= 0:
+            n = min(n, amt)
+        var start = self._position
+        self._position += n
+        return List(self._data[start : self._position])
+
+    def write_bytes(mut self, data: Span[Byte, _]):
+        """Overwrite at the current position, preserving any untouched suffix.
+        """
+        var overlap = min(len(data), len(self._data) - self._position)
+        if overlap:
+            self._data[self._position : self._position + overlap].copy_from(
+                data[:overlap]
+            )
+        self._data.extend(data[overlap:])
+        self._position += len(data)
+
+    def write_bytes(mut self, data: List[Byte]):
+        """Write the list at the current position and advance by its length."""
+        self.write_bytes(data[:])
+
+    def getvalue(self) -> List[Byte]:
+        """Copy the entire stream without changing its position."""
+        return self._data.copy()
+
+    def into_bytes(deinit self) -> List[Byte]:
+        """Consume the stream and transfer its storage without copying."""
+        return self._data^
 
     comptime requires_init = False
     """Whether the destination must contain initialized bytes before a read."""
@@ -356,49 +377,49 @@ struct MemoryReader(Movable, Reader, Seekable):
         """Append available input to the destination. At EOF no bytes are
         added.
         """
-        var n = min(dst.remaining(), len(self.data) - self.position)
-        dst.extend(self.data[self.position : self.position + n])
-        self.position += n
+        var n = min(dst.remaining(), len(self._data) - self._position)
+        dst.extend(self._data[self._position : self._position + n])
+        self._position += n
 
     def exhausted(self) -> Bool:
         """Test whether all source bytes have been consumed."""
-        return self.position == len(self.data)
+        return self._position == len(self._data)
 
     comptime Position = Int
     """Zero-based index into the memory source."""
 
     def tell(self) -> Int:
         """Return the next byte offset."""
-        return self.position
+        return self._position
 
     def seek(mut self, offset: Int) raises:
         """Move to an absolute byte offset, including EOF."""
-        if offset < 0 or offset > len(self.data):
+        if offset < 0 or offset > len(self._data):
             raise Error("Offset beyond EOF")
-        self.position = offset
+        self._position = offset
 
     def reset(mut self):
         """Reset the read position to the start. Use to re-read the same buffer (e.g. for benchmarking).
         """
-        self.position = 0
+        self._position = 0
 
     def __init__(out self, *, deinit move: Self):
         """Move constructor for Movable trait compliance."""
-        self.data = move.data^
-        self.position = move.position
+        self._data = move._data^
+        self._position = move._position
 
 
-def _can_prefetch[R: Reader](source: R) -> Bool:
-    # A FileReader may wrap a pipe. Never wait for speculative input from
+def _can_prefetch[R: Readable](source: R) -> Bool:
+    # A _FileReader may wrap a pipe. Never wait for speculative input from
     # a source that cannot be repositioned or interrupted on early exit.
-    comptime if R == FileReader:
+    comptime if R == _FileReader:
         try:
-            _ = rebind[FileReader](source).tell()
+            _ = rebind[_FileReader](source).tell()
             return True
         except:
             return False
     else:
-        return R == MemoryReader
+        return R == BytesIO
 
 
 @doc_hidden
@@ -458,12 +479,11 @@ struct ZLib(Movable):
         ](file, buffer, length)
 
 
-struct GZFile(Movable, Reader):
-    """Reader for gzip-compressed files (.gz). Implements the `Reader` trait like `FileReader`.
+struct GZFile(Movable, Readable):
+    """Read a file through the zlib gzFile interface.
 
-    Use for .fastq.gz files with `FastqReader`. Some builds auto-detect uncompressed
-    files and pass through; see module docstring. Same interface as `FileReader`
-    for drop-in use with parsers.
+    Use this adapter for explicit gzopen modes. For automatic detection and
+    parallel decompression, pass the path directly to a format reader.
 
     Example:
         ```mojo

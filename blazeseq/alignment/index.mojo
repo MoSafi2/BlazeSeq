@@ -15,7 +15,7 @@ from blazeseq.alignment.query import (
 )
 from blazeseq.alignment.record import Alignment
 from blazeseq.features import Interval, Region
-from blazeseq.io import BgzfReader, FileReader, VirtualOffset, read_into_span
+from blazeseq.io import BgzfDecoder, VirtualOffset, read_into_span
 
 from .reader import _IndexSource
 
@@ -250,7 +250,7 @@ struct Index(Movable, Sized):
         from blazeseq.bam.reader import BamReader
         from blazeseq.sam.reader import SamReader
 
-        var source = BgzfReader(FileReader(Path(path)))
+        var source = BgzfDecoder(open(path, "r"))
         # The four-byte signature can span more than one BGZF member.
         var magic = Array[Byte, 4](fill=0)
         var size = 0
@@ -693,16 +693,16 @@ struct _Cursor[o: ImmOrigin](Movable):
 
 
 def _read_index(path: String, limit: Int) raises -> List[Byte]:
-    var f = FileReader(Path(path))
-    var size = f.handle.seek(0, 2)
+    var f = open(path, "r")
+    var size = f.seek(0, 2)
     if limit < 8 or size > UInt64(limit):
         raise Error("Alignment index exceeds size limit")
-    _ = f.handle.seek(0)
+    _ = f.seek(0)
     var magic = f.read_bytes(2)
-    _ = f.handle.seek(0)
+    _ = f.seek(0)
     if len(magic) != 2 or magic[0] != 31 or magic[1] != 139:
         return f.read_bytes()
-    var r = BgzfReader(f^)
+    var r = BgzfDecoder(f^)
     var result = List[Byte]()
     var buf = List[Byte](length=65536, fill=0)
     while True:

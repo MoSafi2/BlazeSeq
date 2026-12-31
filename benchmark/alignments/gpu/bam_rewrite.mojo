@@ -11,7 +11,6 @@ from blazeseq import (
     DeviceBamBatchView,
     DeviceBamGather,
 )
-from blazeseq.io import FileReader
 
 comptime Out = MutPointer[Int64, MutUntrackedOrigin]
 comptime In = ImmPointer[Int64, ImmUntrackedOrigin]
@@ -211,8 +210,8 @@ def main() raises:
                         if j and n != rows:
                             raise Error("Record count mismatch")
                         rows = n
-                    var left = FileReader(base + "0.bam")
-                    var right = FileReader(base + "1.bam")
+                    var left = open(base + "0.bam", "r")
+                    var right = open(base + "1.bam", "r")
                     var size = 0
                     while True:
                         var a = left.read_bytes(1048576)

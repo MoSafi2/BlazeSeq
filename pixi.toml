@@ -1,6 +1,6 @@
 [workspace]
 name = "blazeseq"
-version = "0.5.0"
+version = "0.5.1"
 description = "Streaming bioinformatics I/O and GPU batches for Mojo."
 authors = []
 channels = ["https://conda.modular.com/max", "https://forge.mojolang.org", "conda-forge"]
@@ -10,7 +10,7 @@ preview = ["pixi-build"]
 
 [package]
 name = "blazeseq"
-version = "0.5.0"
+version = "0.5.1"
 
 [package.build]
 backend = { name = "pixi-build-mojo", version = "0.*", channels = [

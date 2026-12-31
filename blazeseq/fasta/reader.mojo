@@ -1,7 +1,7 @@
 from blazeseq.errors import ParseContext, ParseError, _report_diagnostic
 from blazeseq.io.fields import field_error
-from blazeseq.io.readers import Reader, FileReader
-from blazeseq.io.compression import GzipReader
+from blazeseq.io.readers import Readable
+from blazeseq.io.compression import GzipDecoder
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
 
 from blazeseq.errors import FastxErrorCode
@@ -12,7 +12,7 @@ from std.collections.string import StringSpan
 
 
 struct FastaReader[
-    R: Reader = GzipReader[FileReader],
+    R: Readable = GzipDecoder[],
     check_ascii: Bool = False,
     strict: Bool = False,
 ](Movable):
@@ -88,9 +88,7 @@ struct FastaReader[
         self.limit = max_capacity
 
     def __init__(
-        out self: FastaReader[
-            GzipReader[FileReader], Self.check_ascii, Self.strict
-        ],
+        out self: FastaReader[GzipDecoder[], Self.check_ascii, Self.strict],
         path: String,
         *,
         threads: Int = 1,
@@ -109,7 +107,23 @@ struct FastaReader[
             Error: Invalid settings or failure to initialize the input stream.
         """
         self = type_of(self)(
-            GzipReader[FileReader](path, threads=threads),
+            GzipDecoder(path, threads=threads),
+            capacity=capacity,
+            max_capacity=max_capacity,
+        )
+
+    def __init__(
+        out self: FastaReader[GzipDecoder[], Self.check_ascii, Self.strict],
+        var file: FileHandle,
+        *,
+        threads: Int = 1,
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = MAX_CAPACITY,
+    ) raises:
+        """Take ownership and detect plain or gzip input at the current position.
+        """
+        self = type_of(self)(
+            GzipDecoder(file^, threads=threads),
             capacity=capacity,
             max_capacity=max_capacity,
         )
@@ -383,7 +397,7 @@ struct FastaReader[
 
 
 @fieldwise_init
-struct _FastaViews[R: Reader, check_ascii: Bool, strict: Bool, o: MutOrigin](
+struct _FastaViews[R: Readable, check_ascii: Bool, strict: Bool, o: MutOrigin](
     Movable
 ):
     var src: Pointer[FastaReader[Self.R, Self.check_ascii, Self.strict], Self.o]
@@ -411,9 +425,9 @@ struct _FastaViews[R: Reader, check_ascii: Bool, strict: Bool, o: MutOrigin](
 
 
 @fieldwise_init
-struct _FastaRecords[R: Reader, check_ascii: Bool, strict: Bool, o: MutOrigin](
-    Movable
-):
+struct _FastaRecords[
+    R: Readable, check_ascii: Bool, strict: Bool, o: MutOrigin
+](Movable):
     var src: Pointer[FastaReader[Self.R, Self.check_ascii, Self.strict], Self.o]
 
     def __iter__(var self) -> Self:

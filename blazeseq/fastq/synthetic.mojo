@@ -225,7 +225,7 @@ def generate_synthetic_fastq_buffer(
                  Values above 0.5 increase G/C frequency; below 0.5 increase A/T frequency.
 
     Returns:
-        Four-line FASTQ records as bytes ready for MemoryReader.
+        Four-line FASTQ records as bytes ready for BytesIO.
 
     Raises:
         Error: If num_reads < 0, min_length > max_length, or min_phred > max_phred.

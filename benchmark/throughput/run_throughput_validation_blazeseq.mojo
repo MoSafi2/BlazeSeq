@@ -11,16 +11,14 @@ Usage:
 """
 
 from std.sys import argv
-from std.pathlib import Path
 from blazeseq.CONSTS import KB
-from blazeseq.io.readers import FileReader
 from blazeseq.fastq.reader import FastqReader
 
 
 def run_mode_none(path: String, mode: String) raises -> Tuple[Int, Int]:
-    var parser = FastqReader[
-        FileReader, check_ascii=False, check_quality=False
-    ](FileReader(Path(path)), capacity=64 * KB)
+    var parser = FastqReader[check_ascii=False, check_quality=False](
+        path, capacity=64 * KB
+    )
     var total_reads: Int = 0
     var total_base_pairs: Int = 0
 
@@ -45,8 +43,8 @@ def run_mode_none(path: String, mode: String) raises -> Tuple[Int, Int]:
 
 
 def run_mode_ascii(path: String, mode: String) raises -> Tuple[Int, Int]:
-    var parser = FastqReader[FileReader, check_ascii=True, check_quality=False](
-        FileReader(Path(path)), capacity=64 * KB
+    var parser = FastqReader[check_ascii=True, check_quality=False](
+        path, capacity=64 * KB
     )
     var total_reads: Int = 0
     var total_base_pairs: Int = 0
@@ -74,8 +72,8 @@ def run_mode_ascii(path: String, mode: String) raises -> Tuple[Int, Int]:
 def run_mode_ascii_quality(
     path: String, mode: String
 ) raises -> Tuple[Int, Int]:
-    var parser = FastqReader[FileReader, check_ascii=True, check_quality=True](
-        FileReader(Path(path)), capacity=64 * KB
+    var parser = FastqReader[check_ascii=True, check_quality=True](
+        path, capacity=64 * KB
     )
     var total_reads: Int = 0
     var total_base_pairs: Int = 0

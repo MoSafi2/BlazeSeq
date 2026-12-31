@@ -4,7 +4,8 @@ Test data from Biopython Tests/Fasta (SeqIO-style and .pro / .nu files).
 URL: https://github.com/biopython/biopython/tree/master/Tests/Fasta
 """
 
-from blazeseq import FastaReader, FastaRecord, FileReader
+from blazeseq import FastaReader, FastaRecord
+from blazeseq.io.readers import _FileReader
 from std.pathlib import Path
 from std.testing import assert_equal, assert_true, TestSuite
 from std.collections import List
@@ -14,8 +15,8 @@ comptime test_dir = "tests/test_data/fasta_parser/"
 
 def _parse_fasta_file(path: String) raises -> List[FastaRecord]:
     """Parse a FASTA file and return a list of owned records."""
-    var reader = FileReader(Path(path))
-    var parser = FastaReader[FileReader](reader^)
+    var reader = _FileReader(Path(path))
+    var parser = FastaReader[_FileReader](reader^)
     var records = List[FastaRecord]()
     for rec in parser.records():
         records.append(rec.copy())

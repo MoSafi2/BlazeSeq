@@ -7,7 +7,7 @@ from blazeseq import (
     GtfReader,
     SamReader,
     BamReader,
-    MemoryReader,
+    BytesIO,
     Interval,
     Position,
     Region,
@@ -52,8 +52,8 @@ def _check(row: Region) raises:
 
 
 def test_bed() raises:
-    var reader = BedReader[8, MemoryReader](
-        MemoryReader("chr1\t10\t11\ta\t0\t.\t10\t10\n")
+    var reader = BedReader[8, BytesIO](
+        BytesIO("chr1\t10\t11\ta\t0\t.\t10\t10\n")
     )
     var view = reader.next_view().value().copy()
     assert_equal(view.chrom_start(), 10)
@@ -69,13 +69,13 @@ def test_bed() raises:
     assert_equal(record.interval().start(), 10)
     assert_true(record.thick_interval().value().is_empty())
     assert_true("chr1\t10\t11\t" in String(record))
-    var reread = BedReader[8, MemoryReader](MemoryReader(String(record)))
+    var reread = BedReader[8, BytesIO](BytesIO(String(record)))
     _check(reread.next_view().value().to_region())
 
 
 def test_empty_bed() raises:
-    var reader = BedReader[3, MemoryReader](
-        MemoryReader(
+    var reader = BedReader[3, BytesIO](
+        BytesIO(
             "r\t0\t0\nr\t10\t10\nr\t18446744073709551615\t18446744073709551615\n"
         )
     )
@@ -98,7 +98,7 @@ def test_empty_bed() raises:
 
 def test_gff3() raises:
     var reader = Gff3Reader(
-        MemoryReader(
+        BytesIO(
             "##gff-version 3\n##sequence-region chr%31 11 11\n"
             "chr%31\ts\tgene\t11\t11\t.\t?\t.\tID=g\n"
         )
@@ -116,7 +116,7 @@ def test_gff3() raises:
     assert_equal(record.region.bounds.start(), 10)
     assert_equal(record.interval().end_position().value().get(), 11)
     assert_true("chr1\ts\tgene\t11\t11\t.\t?\t" in String(record))
-    var reread = Gff3Reader(MemoryReader(String(record)))
+    var reread = Gff3Reader(BytesIO(String(record)))
     _check(reread.next_view().value().to_region())
     _check(reader.sequence_regions()[0])
     var target = parse_target_attribute(BString("chr1 11 11 +"))
@@ -127,7 +127,7 @@ def test_gff3() raises:
 
 def test_gtf() raises:
     var reader = GtfReader(
-        MemoryReader(
+        BytesIO(
             'chr1\ts\texon\t11\t11\t.\t.\t.\tgene_id "g"; transcript_id "t";\n'
         )
     )
@@ -144,9 +144,9 @@ def test_gtf() raises:
     assert_equal(record.interval().start_position().value().get(), 11)
     assert_equal(record.interval().end_position().value().get(), 11)
     assert_true("chr1\ts\texon\t11\t11\t.\t.\t" in String(record))
-    var reread = GtfReader(MemoryReader(String(record)))
+    var reread = GtfReader(BytesIO(String(record)))
     _check(reread.next_view().value().to_region())
-    var bad = GtfReader(MemoryReader("r\ts\tgene\t1\t1\t.\t?\t.\t.\n"))
+    var bad = GtfReader(BytesIO("r\ts\tgene\t1\t1\t.\t?\t.\t.\n"))
     with assert_raises():
         _ = bad.next_view().value().strand()
 
@@ -180,7 +180,7 @@ def test_sam_bam() raises:
     assert_true(not placed.interval() and not placed.to_region())
     assert_true(placed.intersects(Region("chr1", 99, 100)))
     var reader = SamReader(
-        MemoryReader("a\t0\tchr1\t11\t60\t2I\t*\t0\t0\tAC\t!!\n")
+        BytesIO("a\t0\tchr1\t11\t60\t2I\t*\t0\t0\tAC\t!!\n")
     )
     var zero = reader.next_view().value()
     assert_true(zero.interval().value().is_empty())
@@ -192,10 +192,10 @@ def test_sam_bam() raises:
 def test_annotation_to_bam_query() raises:
     from blazeseq import Index
 
-    var gff = Gff3Reader(MemoryReader("chr1\ts\tgene\t3\t3\t.\t+\t.\tID=g\n"))
-    var bed = BedReader[3, MemoryReader](MemoryReader("chr1\t2\t3\n"))
+    var gff = Gff3Reader(BytesIO("chr1\ts\tgene\t3\t3\t.\t+\t.\tID=g\n"))
+    var bed = BedReader[3, BytesIO](BytesIO("chr1\t2\t3\n"))
     var gtf = GtfReader(
-        MemoryReader(
+        BytesIO(
             'chr1\ts\texon\t3\t3\t.\t+\t.\tgene_id "g"; transcript_id "t";\n'
         )
     )
@@ -215,7 +215,7 @@ def test_annotation_to_bam_query() raises:
 
 def test_last_representable_bases() raises:
     var gtf = GtfReader(
-        MemoryReader(
+        BytesIO(
             "r\ts\texon\t18446744073709551614\t18446744073709551615\t.\t+\t.\tgene_id"
             ' "g"; transcript_id "t";\n'
         )
@@ -226,8 +226,8 @@ def test_last_representable_bases() raises:
         record.interval().start_position().value().get(), UInt64.max - 1
     )
     assert_equal(record.interval().end_position().value().get(), UInt64.max)
-    var bed = BedReader[3, MemoryReader](
-        MemoryReader("r\t18446744073709551613\t18446744073709551615\n")
+    var bed = BedReader[3, BytesIO](
+        BytesIO("r\t18446744073709551613\t18446744073709551615\n")
     )
     var view = bed.next_view().value().copy()
     assert_true(view.interval() == record.interval())
@@ -238,5 +238,5 @@ def test_last_representable_bases() raises:
 
 def test_bed_writer_preserves_blocks_and_extras() raises:
     var line = "chr1\t10\t20\tx\t3\t-\t11\t19\t1,2,3\t2\t3,4\t0,6\ta\tb\n"
-    var reader = BedReader[12, MemoryReader](MemoryReader(line))
+    var reader = BedReader[12, BytesIO](BytesIO(line))
     assert_equal(String(reader.next_record().value()), line)

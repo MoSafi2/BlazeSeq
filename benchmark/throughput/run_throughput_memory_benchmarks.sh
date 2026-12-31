@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # In-memory throughput benchmark: BlazeSeq batches vs records vs views.
-# Generates ~3 GB synthetic FASTQ in process, reads via MemoryReader (no disk I/O).
+# Generates ~3 GB synthetic FASTQ in process, reads via BytesIO (no disk I/O).
 # Runs each mode multiple times, captures parse_seconds from Mojo output, writes
 # JSON for plotting (no hyperfine).
 # Run from repository root: ./benchmark/throughput/run_throughput_memory_benchmarks.sh

@@ -6,7 +6,7 @@ from blazeseq import (
     FastaRecord,
 )
 from blazeseq.byte_string import BString
-from blazeseq.io import GzipReader, MemoryReader, read_into_span
+from blazeseq.io import GzipDecoder, BytesIO, read_into_span
 from std.os import remove
 from std.pathlib import Path
 
@@ -158,7 +158,7 @@ def test_scope_expiry() raises:
 
 
 def _decode(data: List[Byte], expected: Span[Byte, _]) raises:
-    var decoder = GzipReader(MemoryReader(data[:]), chunk=1024)
+    var decoder = GzipDecoder(BytesIO(data[:]), chunk=1024)
     var buf = List[Byte](fill=0, length=len(expected) + 1)
     var n = 0
     while n < len(buf):

@@ -5,7 +5,7 @@ from blazeseq import (
     BedReader,
     FaiReader,
     FastaReader,
-    MemoryReader,
+    BytesIO,
     Gff3Reader,
     GtfReader,
     DelimitedReader,
@@ -46,22 +46,22 @@ def main() raises:
                 legacy.skip_sequence()
 
     var count = 0
-    var bed = BedReader[3, MemoryReader](MemoryReader("x\t1\t2\nx\t2\tbad\n"))
+    var bed = BedReader[3, BytesIO](BytesIO("x\t1\t2\nx\t2\tbad\n"))
     for _ in bed.records():
         count += 1
-    var gff = Gff3Reader(MemoryReader("bad\n"))
+    var gff = Gff3Reader(BytesIO("bad\n"))
     for _ in gff.views():
         count += 1
-    var gtf = GtfReader(MemoryReader("bad\n"))
+    var gtf = GtfReader(BytesIO("bad\n"))
     for _ in gtf.records():
         count += 1
-    var fasta = FastaReader(MemoryReader(">a\nC\n>b\n"))
+    var fasta = FastaReader(BytesIO(">a\nC\n>b\n"))
     for _ in fasta.views():
         count += 1
-    var fai = FaiReader(MemoryReader("bad\n"))
+    var fai = FaiReader(BytesIO("bad\n"))
     for _ in fai.views():
         count += 1
-    var rows = DelimitedReader(MemoryReader("a\tb\nc"))
+    var rows = DelimitedReader(BytesIO("a\tb\nc"))
     for _ in rows.records():
         count += 1
     assert_equal(count, 3)

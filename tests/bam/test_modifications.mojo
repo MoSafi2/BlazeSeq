@@ -6,7 +6,7 @@ from blazeseq import (
     Alignment,
     BaseModificationGroup,
     DecodedAlignment,
-    MemoryReader,
+    BytesIO,
     FundamentalBase,
     ModificationCodes,
     ModificationErrorKind,
@@ -86,7 +86,7 @@ def test_groups() raises:
         var row = String(ROW)
         if reverse:
             row = "r\t20\t*\t0\t0\t*\t*\t0\t0\tACGGGT\t*"
-        var sam = SamReader(MemoryReader(row + "\tMM:Z:" + MM + "\n" + ROW))
+        var sam = SamReader(BytesIO(row + "\tMM:Z:" + MM + "\n" + ROW))
         var bam = reader(packed(reverse, MM))
         var text = sam.next_view().value()
         var binary = bam.next_view().value()
@@ -106,7 +106,7 @@ def test_groups() raises:
         assert_true(replacement_bam.read_into(retained))
         check(from_view.value(), reverse)
         check(from_record.value(), reverse)
-        var replacement = SamReader(MemoryReader(ROW))
+        var replacement = SamReader(BytesIO(ROW))
         assert_true(replacement.read_into(decoded))
         assert_true(not decoded.base_modifications())
         check(saved.value(), reverse)
@@ -159,7 +159,7 @@ def test_standalone_sequence_validation() raises:
 
 def test_special_bases() raises:
     var r = SamReader(
-        MemoryReader(
+        BytesIO(
             "r\t4\t*\t0\t0\t*\t*\t0\t0\tacgRUN\t*\tMM:Z:N+n,0,2,1;C+m,0;U+X,0;A+4294967295,0;"
         )
     )
@@ -178,13 +178,13 @@ def test_special_bases() raises:
 
 
 def test_absent_and_empty() raises:
-    var r = SamReader(MemoryReader(ROW + "\n" + ROW + "\tMM:Z:"))
+    var r = SamReader(BytesIO(ROW + "\n" + ROW + "\tMM:Z:"))
     assert_true(not r.next_view().value().base_modifications())
     assert_equal(len(r.next_view().value().base_modifications().value()), 0)
     var bam = reader(packed(False, ""))
     assert_equal(len(bam.next_view().value().base_modifications().value()), 0)
     var missing = SamReader(
-        MemoryReader("r\t4\t*\t0\t0\t*\t*\t0\t0\t*\t*\tMM:Z:C+m,0;")
+        BytesIO("r\t4\t*\t0\t0\t*\t*\t0\t0\t*\t*\tMM:Z:C+m,0;")
     )
     expect_error(missing.next_view().value(), .missing_sequence, 0, 4)
     var data = body()
@@ -209,10 +209,10 @@ def test_codes() raises:
 
 def test_matching_and_order() raises:
     var mm = String("U+mmX,00;T-m,0;T-m,0;C+0;")
-    var sam = SamReader(MemoryReader(ROW + "\tMM:Z:" + mm))
+    var sam = SamReader(BytesIO(ROW + "\tMM:Z:" + mm))
     var bam = reader(packed(False, mm))
     var rna = SamReader(
-        MemoryReader("r\t4\t*\t0\t0\t*\t*\t0\t0\tACCCGu\t*\tMM:Z:" + mm)
+        BytesIO("r\t4\t*\t0\t0\t*\t*\t0\t0\tACCCGu\t*\tMM:Z:" + mm)
     )
     var s = sam.next_view().value().base_modifications()
     var b = bam.next_view().value().base_modifications()
@@ -280,7 +280,7 @@ def test_invalid() raises:
             assert_equal(e.byte_offset.value(), offset + 6)
             rejected = True
         assert_true(rejected)
-        var sam = SamReader(MemoryReader(ROW + "\tMM:Z:" + value))
+        var sam = SamReader(BytesIO(ROW + "\tMM:Z:" + value))
         var bam = reader(packed(False, value))
         var text = sam.next_view().value()
         var binary = bam.next_view().value()
@@ -303,7 +303,7 @@ def wrong_type[A: Alignment](ref row: A) raises:
 
 
 def test_tag_error() raises:
-    var sam = SamReader(MemoryReader(ROW + "\tMM:i:1"))
+    var sam = SamReader(BytesIO(ROW + "\tMM:i:1"))
     var data = body()
     data.extend("MMC".as_bytes())
     data.append(1)
@@ -347,7 +347,7 @@ def test_legacy_tags() raises:
             True,
         ),
     ]:
-        var sam = SamReader(MemoryReader(String(t"{ROW}\t{text}")))
+        var sam = SamReader(BytesIO(String(t"{ROW}\t{text}")))
         var data = packed_bases(False)
         data.extend(binary.as_bytes())
         var bam = reader(data)
@@ -363,7 +363,7 @@ def test_legacy_tags() raises:
 
 def test_legacy_precedence() raises:
     var sam = SamReader(
-        MemoryReader(
+        BytesIO(
             ROW
             + "\tMm:Z:A+m,0;\tMM:Z:\tMl:B:C,1\tML:i:2\n"
             + ROW
@@ -421,7 +421,7 @@ def test_mn() raises:
             elif mismatch and not missing:
                 expected = K.sequence_length_mismatch
             var sam = SamReader(
-                MemoryReader(String(t"{row}\tMN:{text}\tMm:Z:C+m;"))
+                BytesIO(String(t"{row}\tMN:{text}\tMm:Z:C+m;"))
             )
             var data = body() if missing else packed_bases(False)
             data.extend("MMZC+m;\x00MN".as_bytes())
@@ -443,7 +443,7 @@ def test_mn() raises:
 
 def test_mn_validation_order() raises:
     var sam = SamReader(
-        MemoryReader(
+        BytesIO(
             ROW
             + "\tMN:Z:x\n"
             + ROW

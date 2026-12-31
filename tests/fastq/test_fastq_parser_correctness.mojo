@@ -7,7 +7,7 @@ URL: https://github.com/biopython/biopython/tree/master/Tests/Quality
 """
 
 from blazeseq.fastq.reader import FastqReader
-from blazeseq.io.readers import FileReader
+from blazeseq.io.readers import _FileReader
 from blazeseq.CONSTS import EOF
 from std.pathlib import Path
 from std.testing import assert_true, TestSuite
@@ -28,8 +28,8 @@ def invalid_file_test_fun(file: String, msg: String = "") raises:
     var err_msg = String("")
     try:
         var parser = FastqReader[
-            FileReader, check_ascii=True, check_quality=True
-        ](FileReader(test_dir + file))
+            _FileReader, check_ascii=True, check_quality=True
+        ](_FileReader(test_dir + file))
         while parser.next_record():
             pass
     except e:
@@ -61,7 +61,7 @@ def invalid_file_test_fun(file: String, msg: String = "") raises:
 
 
 def valid_file_test_fun(file: String, schema: String = "generic") raises:
-    var parser = FastqReader[FileReader](FileReader(test_dir + file), schema)
+    var parser = FastqReader[_FileReader](_FileReader(test_dir + file), schema)
     for _ in parser.records():
         pass
 
@@ -69,7 +69,7 @@ def valid_file_test_fun(file: String, schema: String = "generic") raises:
 def valid_file_test_fun_ref(file: String, schema: String = "generic") raises:
     """Same valid files as valid_file_test_fun but iterate via views() (FastqView path).
     """
-    var parser = FastqReader[FileReader](FileReader(test_dir + file), schema)
+    var parser = FastqReader[_FileReader](_FileReader(test_dir + file), schema)
     for view in parser.views():
         _ = view.id()
         _ = view.sequence()
@@ -83,8 +83,8 @@ def invalid_file_test_fun_ref(file: String, msg: String = "") raises:
     var err_msg = String("")
     try:
         var parser = FastqReader[
-            FileReader, check_ascii=True, check_quality=True
-        ](FileReader(test_dir + file))
+            _FileReader, check_ascii=True, check_quality=True
+        ](_FileReader(test_dir + file))
         while parser.next_view():
             pass
     except e:

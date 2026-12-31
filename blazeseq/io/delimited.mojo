@@ -6,10 +6,9 @@ from std.collections import Array
 from blazeseq.byte_string import BString
 from blazeseq.CONSTS import DEFAULT_CAPACITY, MAX_CAPACITY
 from blazeseq.io.fields import field_error
-from blazeseq.io.compression import GzipReader
-from blazeseq.io.readers import FileReader
+from blazeseq.io.compression import GzipDecoder
 from blazeseq.io.buffered import LineIterator
-from blazeseq.io.readers import Reader
+from blazeseq.io.readers import Readable
 from std.memory import pack_bits, unsafe_memcpy
 from std.bit import count_trailing_zeros
 from blazeseq.CONSTS import simd_width
@@ -347,7 +346,7 @@ struct DelimitedRecord[MAX: Int = 64](Copyable, Movable, Sized, Writable):
 
 
 struct DelimitedReader[
-    R: Reader = GzipReader[FileReader],
+    R: Readable = GzipDecoder[],
     P: LinePolicy = DefaultLinePolicy,
     MAX: Int = 64,
     flexible: Bool = False,
@@ -433,7 +432,7 @@ struct DelimitedReader[
 
     def __init__(
         out self: DelimitedReader[
-            GzipReader[FileReader],
+            GzipDecoder[],
             Self.P,
             Self.MAX,
             Self.flexible,
@@ -461,7 +460,33 @@ struct DelimitedReader[
             Error: Invalid settings or failure to initialize the input stream.
         """
         self = type_of(self)(
-            GzipReader[FileReader](path, threads=threads),
+            GzipDecoder(path, threads=threads),
+            capacity=capacity,
+            max_capacity=max_capacity,
+            delimiter=delimiter,
+            has_header=has_header,
+        )
+
+    def __init__(
+        out self: DelimitedReader[
+            GzipDecoder[],
+            Self.P,
+            Self.MAX,
+            Self.flexible,
+            Self.bed_space,
+        ],
+        var file: FileHandle,
+        *,
+        threads: Int = 1,
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = MAX_CAPACITY,
+        delimiter: Byte = 9,
+        has_header: Bool = False,
+    ) raises:
+        """Take ownership and detect plain or gzip input at the current position.
+        """
+        self = type_of(self)(
+            GzipDecoder(file^, threads=threads),
             capacity=capacity,
             max_capacity=max_capacity,
             delimiter=delimiter,
@@ -638,7 +663,7 @@ struct DelimitedReader[
 
 @fieldwise_init
 struct _DelimitedViews[
-    R: Reader,
+    R: Readable,
     P: LinePolicy,
     MAX: Int,
     flexible: Bool,
@@ -676,7 +701,7 @@ struct _DelimitedViews[
 
 @fieldwise_init
 struct _DelimitedRecords[
-    R: Reader,
+    R: Readable,
     P: LinePolicy,
     MAX: Int,
     flexible: Bool,

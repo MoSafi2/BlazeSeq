@@ -17,8 +17,8 @@ from blazeseq.fastq.record import (
 )
 from blazeseq.fastq.record_batch import Fastq, FastqBatch, DEFAULT_BATCH_SIZE
 from blazeseq.fastq.sources import BufferedSource
-from blazeseq.io.compression import GzipReader
-from blazeseq.io.readers import Reader, FileReader
+from blazeseq.io.compression import GzipDecoder
+from blazeseq.io.readers import Readable
 
 
 def _validate_limits(
@@ -32,7 +32,7 @@ def _validate_limits(
 
 
 struct FastqReader[
-    R: Reader = GzipReader[FileReader],
+    R: Readable = GzipDecoder[],
     *,
     check_ascii: Bool = False,
     check_quality: Bool = False,
@@ -95,7 +95,7 @@ struct FastqReader[
 
     def __init__(
         out self: FastqReader[
-            GzipReader[FileReader],
+            GzipDecoder[],
             check_ascii=Self.check_ascii,
             check_quality=Self.check_quality,
         ],
@@ -125,7 +125,32 @@ struct FastqReader[
         """
         _validate_limits(capacity, max_capacity, batch_size)
         self = type_of(self)(
-            GzipReader[FileReader](path, threads=threads),
+            GzipDecoder(path, threads=threads),
+            schema,
+            capacity=capacity,
+            max_capacity=max_capacity,
+            batch_size=batch_size,
+        )
+
+    def __init__(
+        out self: FastqReader[
+            GzipDecoder[],
+            check_ascii=Self.check_ascii,
+            check_quality=Self.check_quality,
+        ],
+        var file: FileHandle,
+        *,
+        threads: Int = 1,
+        schema: String = "generic",
+        capacity: Int = DEFAULT_CAPACITY,
+        max_capacity: Int = FASTQ_MAX_CAPACITY,
+        batch_size: Int = DEFAULT_BATCH_SIZE,
+    ) raises:
+        """Take ownership and detect plain or gzip input at the current position.
+        """
+        _validate_limits(capacity, max_capacity, batch_size)
+        self = type_of(self)(
+            GzipDecoder(file^, threads=threads),
             schema,
             capacity=capacity,
             max_capacity=max_capacity,
@@ -426,7 +451,7 @@ struct FastqReader[
 
 
 @fieldwise_init
-struct _Views[R: Reader, a: Bool, q: Bool, o: MutOrigin](Movable):
+struct _Views[R: Readable, a: Bool, q: Bool, o: MutOrigin](Movable):
     var src: Pointer[
         FastqReader[Self.R, check_ascii=Self.a, check_quality=Self.q],
         Self.o,
@@ -461,7 +486,7 @@ struct _Views[R: Reader, a: Bool, q: Bool, o: MutOrigin](Movable):
         return _Enumerate(self^, start)
 
     def zip[
-        B: Reader, x: Bool, y: Bool, p: MutOrigin
+        B: Readable, x: Bool, y: Bool, p: MutOrigin
     ](var self, var other: _Views[B, x, y, p]) -> _Zip[
         Self.R, Self.a, Self.q, Self.o, B, x, y, p
     ]:
@@ -472,7 +497,7 @@ struct _Views[R: Reader, a: Bool, q: Bool, o: MutOrigin](Movable):
 
 
 @fieldwise_init
-struct _Enumerate[R: Reader, a: Bool, q: Bool, o: MutOrigin](Movable):
+struct _Enumerate[R: Readable, a: Bool, q: Bool, o: MutOrigin](Movable):
     var cursor: _Views[Self.R, Self.a, Self.q, Self.o]
     var index: Int
 
@@ -493,11 +518,11 @@ struct _Enumerate[R: Reader, a: Bool, q: Bool, o: MutOrigin](Movable):
 
 @fieldwise_init
 struct _Zip[
-    R: Reader,
+    R: Readable,
     a: Bool,
     q: Bool,
     o: MutOrigin,
-    B: Reader,
+    B: Readable,
     x: Bool,
     y: Bool,
     p: MutOrigin,
@@ -521,7 +546,7 @@ struct _Zip[
 
 
 @fieldwise_init
-struct _Records[R: Reader, a: Bool, q: Bool, o: MutOrigin](
+struct _Records[R: Readable, a: Bool, q: Bool, o: MutOrigin](
     IterableOwned, Iterator
 ):
     comptime Element = FastqRecord
@@ -540,7 +565,7 @@ struct _Records[R: Reader, a: Bool, q: Bool, o: MutOrigin](
 
 
 @fieldwise_init
-struct _Batches[R: Reader, a: Bool, q: Bool, o: MutOrigin](
+struct _Batches[R: Readable, a: Bool, q: Bool, o: MutOrigin](
     IterableOwned, Iterator
 ):
     comptime Element = FastqBatch

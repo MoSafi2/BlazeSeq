@@ -6,7 +6,7 @@ from blazeseq.CONSTS import (
     carriage_return,
 )
 from blazeseq.io.buffered import LineIterator
-from blazeseq.io.readers import MemoryReader
+from blazeseq.io.readers import BytesIO
 from std.collections.string import StringSpan
 from std.testing import TestSuite
 
@@ -16,10 +16,10 @@ from std.testing import TestSuite
 # ============================================================================
 
 
-def create_memory_reader(content: String) -> MemoryReader:
-    """Helper function to create MemoryReader from string content."""
+def create_memory_reader(content: String) -> BytesIO:
+    """Helper function to create BytesIO from string content."""
     var content_bytes = content.as_bytes()
-    return MemoryReader(content_bytes)
+    return BytesIO(content_bytes)
 
 
 def span_to_string(span: Span[Byte, _]) -> String:
@@ -504,7 +504,7 @@ def test_next_line_exceeds_capacity() raises:
 def test_exact_limit_final_line() raises:
     for size in [1, 3]:
         var lines = LineIterator(
-            MemoryReader("x\nabc"), capacity=size, growth_enabled=size == 1,
+            BytesIO("x\nabc"), capacity=size, growth_enabled=size == 1,
             max_capacity=3,
         )
         assert_equal(span_to_string(lines.next_line()), "x")
@@ -516,7 +516,7 @@ def test_exact_limit_final_line() raises:
 
 
 def test_line_limit_retry_preserves_error() raises:
-    var lines = LineIterator(MemoryReader("abcd"), capacity=3)
+    var lines = LineIterator(BytesIO("abcd"), capacity=3)
     for _ in range(2):
         with assert_raises(contains="Line exceeds buffer capacity"):
             _ = lines.read_line()
@@ -821,7 +821,7 @@ def main() raises:
 
 def test_checked_lines_keep_empty_and_resume_growth() raises:
     var lines = LineIterator(
-        MemoryReader("\nabcdef\r\nlast"),
+        BytesIO("\nabcdef\r\nlast"),
         capacity=2,
         growth_enabled=True,
         max_capacity=16,
@@ -836,11 +836,9 @@ def test_checked_lines_keep_empty_and_resume_growth() raises:
 
 
 def test_exact_limit_file_eof_probe() raises:
-    from blazeseq.io import FileReader
-    from std.pathlib import Path
 
     var lines = LineIterator(
-        FileReader(Path("tests/test_data/line_exact_eof.txt")),
+        open("tests/test_data/line_exact_eof.txt", "r"),
         capacity=2,
     )
     assert_equal(span_to_string(lines.next_line()), "ab")

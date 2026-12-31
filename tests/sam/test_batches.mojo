@@ -7,7 +7,7 @@ from blazeseq import (
     Index,
     Region,
     SamBatch,
-    MemoryReader,
+    BytesIO,
     DecodedAlignmentBatch,
     BamBatch,
 )
@@ -20,7 +20,7 @@ comptime B = "B\t4\t*\t0\t0\t*\t*\t0\t0\tT\t*"
 
 def test_lines() raises:
     var stream = SamReader(
-        MemoryReader(String(A + "\r\n" + B + "\n" + A)), capacity=1
+        BytesIO(String(A + "\r\n" + B + "\n" + A)), capacity=1
     ).batches(max_records=2)
     var first = stream.next_batch()
     var last = stream.next_batch()
@@ -49,7 +49,7 @@ def test_lines() raises:
 
 def test_decoded() raises:
     var src = SamReader(
-        MemoryReader(String(A + "\n" + B + "\n" + A))
+        BytesIO(String(A + "\n" + B + "\n" + A))
     ).decoded_batches()
     var pending = src.next_batch()
     var batch: DecodedAlignmentBatch = pending.take()
@@ -65,19 +65,19 @@ def test_decoded() raises:
 
 def test_error_order() raises:
     with assert_raises():
-        _ = SamReader(MemoryReader(String(A))).batches(max_records=0)
-    var src = SamReader(MemoryReader(String(A + "\nbad\n"))).batches()
+        _ = SamReader(BytesIO(String(A))).batches(max_records=0)
+    var src = SamReader(BytesIO(String(A + "\nbad\n"))).batches()
     assert_equal(len(src.next_batch().value()), 1)
     with assert_raises():
         _ = src.next_batch()
     assert_true(not src.next_batch())
     var broken = String(A + "\n" + B + "\tNM:i:x")
-    var encoded = SamReader(MemoryReader(broken.copy())).batches()
+    var encoded = SamReader(BytesIO(broken.copy())).batches()
     var b = encoded.next_batch()
     assert_equal(len(b.value()), 2)
     with assert_raises():
         b.value()[1].validate()
-    var checked = SamReader(MemoryReader(broken^)).decoded_batches()
+    var checked = SamReader(BytesIO(broken^)).decoded_batches()
     assert_equal(len(checked.next_batch().value()), 1)
     with assert_raises():
         _ = checked.next_batch()
@@ -154,7 +154,7 @@ def test_query_window_reuse() raises:
 
 
 def test_refill_and_decode() raises:
-    var stream = SamReader(MemoryReader(String(A + "\n" + B))).batches(
+    var stream = SamReader(BytesIO(String(A + "\n" + B))).batches(
         max_records=1
     )
     var batch = SamBatch()
@@ -171,14 +171,14 @@ def test_refill_and_decode() raises:
     assert_equal(len(batch), 0)
     assert_equal(String(decoded[0].qname()), "B")
     assert_equal(saved.tag("NM").value().as_int(), 2)
-    var errors = SamReader(MemoryReader(String(A + "\nbad"))).batches()
+    var errors = SamReader(BytesIO(String(A + "\nbad"))).batches()
     assert_true(errors.read_into(batch))
     with assert_raises():
         _ = errors.read_into(batch)
     assert_equal(String(batch[0].qname()), "A")
     assert_true(not errors.read_into(batch))
     var invalid = SamReader(
-        MemoryReader(String(B + "\n" + A + "\tXX:i:x"))
+        BytesIO(String(B + "\n" + A + "\tXX:i:x"))
     ).batches()
     assert_true(invalid.read_into(batch))
     with assert_raises():
@@ -189,7 +189,7 @@ def test_refill_and_decode() raises:
 
 def test_headerless_decoded_names() raises:
     var text = String("pair\t1\tleft\t1\t60\t1M\tright\t2\t0\tA\t!")
-    var batches = SamReader(MemoryReader(text^)).decoded_batches()
+    var batches = SamReader(BytesIO(text^)).decoded_batches()
     var batch = batches.next_batch()
     var saved = batch.value()[0].to_record()
     var copy = DecodedAlignmentBatch()

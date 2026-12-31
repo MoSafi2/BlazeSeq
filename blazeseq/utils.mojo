@@ -237,7 +237,7 @@ def generate_synthetic_fasta_buffer(
         gc_bias: Target GC fraction from 0.0 through 1.0. Default 0.5.
 
     Returns:
-        Multiline FASTA records as bytes ready for MemoryReader.
+        Multiline FASTA records as bytes ready for BytesIO.
 
     Raises:
         Error: If arguments are invalid.

@@ -10,7 +10,7 @@ from blazeseq.io.bgzf_backend import BgzfBackend
 from blazeseq.alignment.header import AlignmentHeader
 from blazeseq.errors import _report_diagnostic
 from blazeseq.io.bgzf import _BgzfSource
-from blazeseq.io.readers import Reader
+from blazeseq.io.readers import Readable
 from .batch import BamBatch, _Batches
 from .device import DeviceBamBatch, StagedBamBatch, _Spare
 
@@ -188,7 +188,7 @@ struct _GpuWindows(Movable):
             self.buffers[index].as_span()[: self.size].copy_from(Span(tail))
 
     def fill[
-        R: Reader
+        R: Readable
     ](
         mut self,
         mut src: _Batches[R, False],
@@ -230,7 +230,7 @@ struct _GpuWindows(Movable):
 
 
 struct BamDeviceBatches[
-    R: Reader, target: CompilationTarget = DeviceContext.Unknown.target
+    R: Readable, target: CompilationTarget = DeviceContext.Unknown.target
 ](Movable):
     """Upload successive BAM batches on one device context.
 

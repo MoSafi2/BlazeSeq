@@ -4,18 +4,18 @@ from blazeseq.alignment.cursor import _QuerySource
 from blazeseq import (
     BamReader,
     SamReader,
-    BgzfReader,
+    BgzfDecoder,
     Index,
     IndexBuilder,
     Region,
     IndexFormat,
-    MemoryReader,
+    BytesIO,
     VirtualOffset,
     BamRecord,
     DecodedAlignment,
 )
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
-from blazeseq.io import Reader, ByteSink
+from blazeseq.io import Readable, ByteSink
 from test_boundaries import body, frame, header, member, put
 
 comptime SAMPLE = "tests/test_data/alignment/indexed.bam"
@@ -43,7 +43,7 @@ def _row(id: Int, pos: Int, unmapped: Bool = False) -> List[Byte]:
     return frame(data)
 
 
-def _scan[R: Reader](mut r: BamReader[BgzfReader[R]]) raises -> Index:
+def _scan[R: Readable](mut r: BamReader[BgzfDecoder[R]]) raises -> Index:
     var builder = IndexBuilder(r.header(), format=.auto)
     var start = r.tell()
     while case .some(row) = r.next_view():
@@ -115,7 +115,7 @@ def test_unterminated_sam_row_before_eof_markers() raises:
     stream.extend(member(List[Byte]()))
     for workers in [1, 4]:
         var reader = SamReader(
-            BgzfReader(MemoryReader(stream.copy()), workers=workers), capacity=1
+            BgzfDecoder(BytesIO(stream.copy()), workers=workers), capacity=1
         )
         var idx = Index.build(reader)
         var plan = idx.plan(reader.header(), Region("r", 0, 1))
@@ -135,11 +135,11 @@ def test_match_error_preserves_owner_and_stops_cursor() raises:
     var second = len(data)
     data.extend(_row(0, 1))
     data.extend(_row(0, 2))
-    var original = BamReader(MemoryReader(member(data)))
+    var original = BamReader(BytesIO(member(data)))
     var idx = Index.build(original)
     # Keep every boundary valid but corrupt the second row's reference ID.
     data[second + 4] = 2
-    var reader = BamReader(MemoryReader(member(data)), workers=4)
+    var reader = BamReader(BytesIO(member(data)), workers=4)
     var hits = reader.query(idx, "r", 0, 3)
     var saved = BamRecord()
     assert_true(hits.read_into(saved))
@@ -189,8 +189,8 @@ def test_header_alias_and_empty_members_before_chunk_end() raises:
             # Separate bins ensure the first query has a finite chunk end.
             bam.extend(member(_row(1, 19999)))
             sam.extend(member(List(second.as_bytes())))
-            var br = BamReader(MemoryReader(bam^), workers=workers)
-            var sr = SamReader(BgzfReader(MemoryReader(sam^), workers=workers))
+            var br = BamReader(BytesIO(bam^), workers=workers)
+            var sr = SamReader(BgzfDecoder(BytesIO(sam^), workers=workers))
             _check_boundaries(br, len(h), b)
             _check_boundaries(sr, text.byte_length(), s)
 
@@ -200,7 +200,7 @@ def test_member_end_chunk() raises:
     data.extend(_row(0, 0))
     var stream = member(data)
     stream.extend(member(List[Byte]()))
-    var reader = BamReader(MemoryReader(stream^), workers=2)
+    var reader = BamReader(BytesIO(stream^), workers=2)
     var idx = Index.build(reader)
     var plan = idx.plan(reader.header(), Region("r", 0, 1))
     plan._chunks[0].end = VirtualOffset(0, len(data)).packed
@@ -221,7 +221,7 @@ def test_boundary() raises:
         var stream = member(data)
         stream.extend(member(List(first[9:])))
         stream.extend(member(List[Byte]()))
-        var reader = BamReader(MemoryReader(stream^), capacity=1, workers=2)
+        var reader = BamReader(BytesIO(stream^), capacity=1, workers=2)
         if length > LIMIT:
             with assert_raises(contains="BAI"):
                 _ = Index.build(reader, format=.bai)
@@ -244,7 +244,7 @@ def test_empty_and_unplaced() raises:
         var data = _header(100)
         for _ in range(count):
             data.extend(_row(-1, -1, True))
-        var r = BamReader(MemoryReader(member(data)))
+        var r = BamReader(BytesIO(member(data)))
         var idx = _scan(r)
         assert_equal(len(idx), 2)
         assert_true(not idx.metadata(0) and not idx.metadata(1))
@@ -263,7 +263,7 @@ def test_ties_and_reference_order() raises:
     data.extend(_row(0, 4))
     data.extend(_row(0, 4, True))
     data.extend(_row(1, 0))
-    var r = BamReader(MemoryReader(member(data)))
+    var r = BamReader(BytesIO(member(data)))
     var idx = _scan(r)
     assert_equal(idx.metadata(0).value().mapped, UInt64(1))
     assert_equal(idx.metadata(0).value().unmapped, UInt64(1))
@@ -276,7 +276,7 @@ def test_ties_and_reference_order() raises:
 
 def test_reject_invalid() raises:
     for text in ["", "@HD\tVN:1.6\n", "@HD\tVN:1.6\tSO:queryname\n"]:
-        var r = BamReader(MemoryReader(member(header(text))))
+        var r = BamReader(BytesIO(member(header(text))))
         with assert_raises(contains="SO:coordinate"):
             _ = _scan(r)
     for id, pos, reason in [
@@ -290,13 +290,13 @@ def test_reject_invalid() raises:
         var data = _header(100)
         data.extend(_row(1, 4))
         data.extend(_row(id, pos))
-        var r = BamReader(MemoryReader(member(data)))
+        var r = BamReader(BytesIO(member(data)))
         with assert_raises(contains=reason):
             _ = _scan(r)
     var data = _header(100)
     data.extend(_row(-1, -1, True))
     data.extend(_row(0, 0))
-    var r = BamReader(MemoryReader(member(data)))
+    var r = BamReader(BytesIO(member(data)))
     with assert_raises(contains="tail"):
         _ = _scan(r)
 
@@ -305,7 +305,7 @@ def test_truncated() raises:
     var data = _header(100)
     data.extend(_row(0, 1))
     put(data, 44)
-    var r = BamReader(MemoryReader(member(data)))
+    var r = BamReader(BytesIO(member(data)))
     with assert_raises(contains="Truncated"):
         _ = _scan(r)
     with assert_raises(contains="earlier failure"):
@@ -313,9 +313,9 @@ def test_truncated() raises:
 
 
 @fieldwise_init
-struct _ForwardOnly(Reader):
+struct _ForwardOnly(Readable):
     # BGZF can track virtual offsets even when this reader cannot seek.
-    var source: MemoryReader
+    var source: BytesIO
     comptime requires_init = False
 
     def read_into(mut self, mut dst: Some[ByteSink]) raises:
@@ -327,7 +327,7 @@ struct _ForwardOnly(Reader):
 
 def test_forward_only() raises:
     var f = open(SAMPLE, "r")
-    var r = BamReader(_ForwardOnly(MemoryReader(f.read_bytes())), capacity=1)
+    var r = BamReader(_ForwardOnly(BytesIO(f.read_bytes())), capacity=1)
     var builder = IndexBuilder(r.header())
     var encoded = BamRecord()
     var decoded = DecodedAlignment()
@@ -378,7 +378,7 @@ def test_parallel_query_to_decoded_batches() raises:
     for _ in range(7):
         data.extend(Span(compressed))
     data.extend(member(_row(-1, -1, True)))
-    var r = BamReader(MemoryReader(data^), workers=4)
+    var r = BamReader(BytesIO(data^), workers=4)
     var idx = _scan(r)
     var hits = r.query(idx, "r", 1, 2)
     assert_true(Bool(hits.next_view()))

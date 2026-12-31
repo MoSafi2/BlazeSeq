@@ -120,9 +120,9 @@ Generates ~3 GB synthetic FASTQ on tmpfs/ramfs, then runs batches / records / vi
 pixi run -e benchmark benchmark-throughput
 ```
 
-### In-memory (MemoryReader)
+### In-memory (BytesIO)
 
-Generates ~3 GB FASTQ in process (no disk I/O), reads via `MemoryReader`. Timing is measured inside Mojo (parse-only); the script runs each mode multiple times, captures `parse_seconds`, and writes JSON + plots (no hyperfine):
+Generates ~3 GB FASTQ in process (no disk I/O), reads via `BytesIO`. Timing is measured inside Mojo (parse-only); the script runs each mode multiple times, captures `parse_seconds`, and writes JSON + plots (no hyperfine):
 
 ```bash
 pixi run -e benchmark benchmark-throughput-memory

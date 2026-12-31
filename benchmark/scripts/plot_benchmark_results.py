@@ -127,7 +127,7 @@ def setup_text_for_basename(basename: str) -> str:
     if basename == "throughput":
         return "3 GB synthetic FASTQ, 5 runs"
     if basename == "throughput_memory":
-        return "3 GB in-memory (MemoryReader), 5 runs"
+        return "3 GB in-memory (BytesIO), 5 runs"
     if basename == "throughput_validation":
         return "3 GB FASTQ, 9 mode/validation cases"
     return ""

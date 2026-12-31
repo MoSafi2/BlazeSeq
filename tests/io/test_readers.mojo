@@ -1,9 +1,9 @@
-"""Tests for FileReader and MemoryReader from blazeseq.readers module."""
+"""Tests for _FileReader and BytesIO from blazeseq.readers module."""
 
 from std.testing import assert_equal, assert_raises, assert_true, assert_false
 from std.pathlib import Path
 from std.os import remove
-from blazeseq.io.readers import read_into_span, FileReader, MemoryReader
+from blazeseq.io.readers import read_into_span, _FileReader, BytesIO
 from std.testing import TestSuite
 
 
@@ -20,19 +20,19 @@ def create_test_file(path: Path, content: String) raises -> Path:
     return new_path
 
 
-def create_memory_reader_from_string(content: String) -> MemoryReader:
-    """Helper function to create MemoryReader from string content."""
+def create_memory_reader_from_string(content: String) -> BytesIO:
+    """Helper function to create BytesIO from string content."""
     var content_bytes = content.as_bytes()
-    return MemoryReader(content_bytes)
+    return BytesIO(content_bytes)
 
 
 # ============================================================================
-# MemoryReader Initialization Tests
+# BytesIO Initialization Tests
 # ============================================================================
 
 
 def test_memory_reader_init_from_list() raises:
-    """Test MemoryReader initialization from List[Byte]."""
+    """Test BytesIO initialization from List[Byte]."""
     var data = List[Byte]()
     data.append(72)  # 'H'
     data.append(101)  # 'e'
@@ -40,8 +40,8 @@ def test_memory_reader_init_from_list() raises:
     data.append(108)  # 'l'
     data.append(111)  # 'o'
 
-    var reader = MemoryReader(data^)
-    assert_equal(reader.position, 0, "Position should start at 0")
+    var reader = BytesIO(data^)
+    assert_equal(reader.tell(), 0, "Position should start at 0")
 
     # Verify we can read the data
     var buf = Array[Byte, 5](fill=0)
@@ -49,18 +49,18 @@ def test_memory_reader_init_from_list() raises:
     var bytes_read = read_into_span(reader, span, 5)
 
     assert_equal(bytes_read, 5, "Should read 5 bytes")
-    assert_equal(reader.position, 5, "Position should advance to 5")
+    assert_equal(reader.tell(), 5, "Position should advance to 5")
 
     print("✓ test_memory_reader_init_from_list passed")
 
 
 def test_memory_reader_init_from_span() raises:
-    """Test MemoryReader initialization from Span[Byte]."""
+    """Test BytesIO initialization from Span[Byte]."""
     var data = "Hello World"
     var data_bytes = data.as_bytes()
-    # MemoryReader accepts Span[Byte] (any origin), so we can pass it directly
-    var reader = MemoryReader(data_bytes)
-    assert_equal(reader.position, 0, "Position should start at 0")
+    # BytesIO accepts Span[Byte] (any origin), so we can pass it directly
+    var reader = BytesIO(data_bytes)
+    assert_equal(reader.tell(), 0, "Position should start at 0")
 
     # Verify we can read the data
     var buf = Array[Byte, 11](fill=0)
@@ -68,27 +68,27 @@ def test_memory_reader_init_from_span() raises:
     var bytes_read = read_into_span(reader, read_span, 11)
 
     assert_equal(bytes_read, 11, "Should read 11 bytes")
-    assert_equal(reader.position, 11, "Position should advance to 11")
+    assert_equal(reader.tell(), 11, "Position should advance to 11")
 
     print("✓ test_memory_reader_init_from_span passed")
 
 
 def test_memory_reader_init_from_string() raises:
-    """Test MemoryReader initialization from string helper."""
+    """Test BytesIO initialization from string helper."""
     var content = "Test content\n"
     var reader = create_memory_reader_from_string(content)
 
-    assert_equal(reader.position, 0, "Position should start at 0")
+    assert_equal(reader.tell(), 0, "Position should start at 0")
 
     print("✓ test_memory_reader_init_from_string passed")
 
 
 def test_memory_reader_init_empty() raises:
-    """Test MemoryReader initialization with empty data."""
+    """Test BytesIO initialization with empty data."""
     var data = List[Byte]()
-    var reader = MemoryReader(data^)
+    var reader = BytesIO(data^)
 
-    assert_equal(reader.position, 0, "Position should start at 0")
+    assert_equal(reader.tell(), 0, "Position should start at 0")
 
     # Reading should return 0 (EOF)
     var buf = Array[Byte, 10](fill=0)
@@ -101,7 +101,7 @@ def test_memory_reader_init_empty() raises:
 
 
 # ============================================================================
-# MemoryReader read_to_buffer Tests
+# BytesIO read_to_buffer Tests
 # ============================================================================
 
 
@@ -115,7 +115,7 @@ def test_memory_reader_read_to_buffer_basic() raises:
     var bytes_read = read_into_span(reader, span, 11)
 
     assert_equal(bytes_read, 11, "Should read 11 bytes")
-    assert_equal(reader.position, 11, "Position should be at end")
+    assert_equal(reader.tell(), 11, "Position should be at end")
 
     # Verify content
     assert_equal(span[0], 72, "First byte should be 'H'")
@@ -134,7 +134,7 @@ def test_memory_reader_read_to_buffer_partial() raises:
     var bytes_read = read_into_span(reader, span, 5)
 
     assert_equal(bytes_read, 5, "Should read 5 bytes")
-    assert_equal(reader.position, 5, "Position should be at 5")
+    assert_equal(reader.tell(), 5, "Position should be at 5")
 
     # Verify content
     assert_equal(span[0], 72, "First byte should be 'H'")
@@ -155,7 +155,7 @@ def test_memory_reader_read_to_buffer_with_pos() raises:
     var bytes_read = read_into_span(reader, span, 5, pos=3)
 
     assert_equal(bytes_read, 5, "Should read 5 bytes")
-    assert_equal(reader.position, 5, "Position should advance")
+    assert_equal(reader.tell(), 5, "Position should advance")
 
     # Verify content was written at offset position
     assert_equal(span[3], 72, "Byte at position 3 should be 'H'")
@@ -175,12 +175,12 @@ def test_memory_reader_read_to_buffer_multiple_reads() raises:
     # First read
     var bytes_read1 = read_into_span(reader, span, 5)
     assert_equal(bytes_read1, 5, "First read should return 5 bytes")
-    assert_equal(reader.position, 5, "Position should be at 5")
+    assert_equal(reader.tell(), 5, "Position should be at 5")
 
     # Second read
     var bytes_read2 = read_into_span(reader, span, 6)
     assert_equal(bytes_read2, 6, "Second read should return 6 bytes")
-    assert_equal(reader.position, 11, "Position should be at 11")
+    assert_equal(reader.tell(), 11, "Position should be at 11")
 
     print("✓ test_memory_reader_read_to_buffer_multiple_reads passed")
 
@@ -197,7 +197,7 @@ def test_memory_reader_read_to_buffer_eof() raises:
     var bytes_read = read_into_span(reader, span, 10)
 
     assert_equal(bytes_read, 5, "Should only read 5 bytes (available)")
-    assert_equal(reader.position, 5, "Position should be at end")
+    assert_equal(reader.tell(), 5, "Position should be at end")
 
     # Next read should return 0 (EOF)
     var bytes_read2 = read_into_span(reader, span, 10)
@@ -219,18 +219,18 @@ def test_memory_reader_read_to_buffer_large_content() raises:
 
     var bytes_read = read_into_span(reader, span, 500)
     assert_equal(bytes_read, 500, "Should read 500 bytes")
-    assert_equal(reader.position, 500, "Position should be at 500")
+    assert_equal(reader.tell(), 500, "Position should be at 500")
 
     # Read remaining
     var bytes_read2 = read_into_span(reader, span, 500)
     assert_equal(bytes_read2, 500, "Should read remaining 500 bytes")
-    assert_equal(reader.position, 1000, "Position should be at 1000")
+    assert_equal(reader.tell(), 1000, "Position should be at 1000")
 
     print("✓ test_memory_reader_read_to_buffer_large_content passed")
 
 
 # ============================================================================
-# MemoryReader Error Handling Tests
+# BytesIO Error Handling Tests
 # ============================================================================
 
 
@@ -295,17 +295,17 @@ def test_memory_reader_read_to_buffer_amt_too_large_with_pos() raises:
 
 
 # ============================================================================
-# FileReader Initialization Tests
+# _FileReader Initialization Tests
 # ============================================================================
 
 
 def test_file_reader_init() raises:
-    """Test FileReader initialization."""
+    """Test _FileReader initialization."""
     var test_path = create_test_file(
         Path("test_file_reader_init.txt"), "Hello World\n"
     )
 
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
 
     # Verify file was opened successfully by reading from it
     var buf = Array[Byte, 12](fill=0)
@@ -318,29 +318,29 @@ def test_file_reader_init() raises:
 
 
 def test_file_reader_init_nonexistent_file() raises:
-    """Test FileReader initialization with nonexistent file."""
+    """Test _FileReader initialization with nonexistent file."""
     var nonexistent_path = Path("tests/test_data/nonexistent_file.txt")
 
     with assert_raises():
-        var reader = FileReader(nonexistent_path)
+        var reader = _FileReader(nonexistent_path)
         _ = reader
 
     print("✓ test_file_reader_init_nonexistent_file passed")
 
 
 # ============================================================================
-# FileReader read_bytes Tests
+# _FileReader read_bytes Tests
 # ============================================================================
 
 
 def test_file_reader_read_bytes() raises:
-    """Test FileReader read_bytes method."""
+    """Test _FileReader read_bytes method."""
     var content = "Hello World\n"
     var test_path = create_test_file(
         Path("test_file_reader_read_bytes.txt"), content
     )
 
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
     var bytes = reader.read_bytes()
 
     assert_equal(len(bytes), 12, "Should read 12 bytes")
@@ -351,13 +351,13 @@ def test_file_reader_read_bytes() raises:
 
 
 def test_file_reader_read_bytes_partial() raises:
-    """Test FileReader read_bytes with specific amount."""
+    """Test _FileReader read_bytes with specific amount."""
     var content = "Hello World\n"
     var test_path = create_test_file(
         Path("test_file_reader_read_bytes_partial.txt"), content
     )
 
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
     var bytes = reader.read_bytes(5)
 
     assert_equal(len(bytes), 5, "Should read 5 bytes")
@@ -368,12 +368,12 @@ def test_file_reader_read_bytes_partial() raises:
 
 
 def test_file_reader_read_bytes_empty_file() raises:
-    """Test FileReader read_bytes on empty file."""
+    """Test _FileReader read_bytes on empty file."""
     var test_path = create_test_file(
         Path("test_file_reader_read_bytes_empty.txt"), ""
     )
 
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
     var bytes = reader.read_bytes()
 
     assert_equal(len(bytes), 0, "Should read 0 bytes from empty file")
@@ -382,7 +382,7 @@ def test_file_reader_read_bytes_empty_file() raises:
 
 
 def test_file_reader_read_bytes_large_file() raises:
-    """Test FileReader read_bytes on large file."""
+    """Test _FileReader read_bytes on large file."""
     var content = String("")
     for _ in range(1000):
         content += "A"
@@ -391,7 +391,7 @@ def test_file_reader_read_bytes_large_file() raises:
         Path("test_file_reader_read_bytes_large.txt"), content
     )
 
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
     var bytes = reader.read_bytes()
 
     assert_equal(len(bytes), 1000, "Should read 1000 bytes")
@@ -402,18 +402,18 @@ def test_file_reader_read_bytes_large_file() raises:
 
 
 # ============================================================================
-# FileReader read_to_buffer Tests
+# _FileReader read_to_buffer Tests
 # ============================================================================
 
 
 def test_file_reader_read_to_buffer_basic() raises:
-    """Test FileReader read_to_buffer basic functionality."""
+    """Test _FileReader read_to_buffer basic functionality."""
     var content = "Hello World\n"
     var test_path = create_test_file(
         Path("test_file_reader_read_to_buffer_basic.txt"), content
     )
 
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
 
     var buf = Array[Byte, 12](fill=0)
     var span = Span(buf)
@@ -429,13 +429,13 @@ def test_file_reader_read_to_buffer_basic() raises:
 
 
 def test_file_reader_read_to_buffer_partial() raises:
-    """Test FileReader read_to_buffer with partial read."""
+    """Test _FileReader read_to_buffer with partial read."""
     var content = "Hello World\n"
     var test_path = create_test_file(
         Path("test_file_reader_read_to_buffer_partial.txt"), content
     )
 
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
 
     var buf = Array[Byte, 5](fill=0)
     var span = Span(buf)
@@ -451,13 +451,13 @@ def test_file_reader_read_to_buffer_partial() raises:
 
 
 def test_file_reader_read_to_buffer_with_pos() raises:
-    """Test FileReader read_to_buffer with position offset."""
+    """Test _FileReader read_to_buffer with position offset."""
     var content = "Hello World\n"
     var test_path = create_test_file(
         Path("test_file_reader_read_to_buffer_with_pos.txt"), content
     )
 
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
 
     var buf = Array[Byte, 12](fill=0)
     var span = Span(buf)
@@ -474,13 +474,13 @@ def test_file_reader_read_to_buffer_with_pos() raises:
 
 
 def test_file_reader_read_to_buffer_multiple_reads() raises:
-    """Test FileReader multiple sequential reads."""
+    """Test _FileReader multiple sequential reads."""
     var content = "Hello World\n"
     var test_path = create_test_file(
         Path("test_file_reader_read_to_buffer_multiple.txt"), content
     )
 
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
 
     var buf = Array[Byte, 12](fill=0)
     var span = Span(buf)
@@ -494,7 +494,7 @@ def test_file_reader_read_to_buffer_multiple_reads() raises:
 
 
 def test_file_reader_read_to_buffer_large_file() raises:
-    """Test FileReader read_to_buffer on large file."""
+    """Test _FileReader read_to_buffer on large file."""
     var content = String("")
     for _ in range(2000):
         content += "A"
@@ -503,7 +503,7 @@ def test_file_reader_read_to_buffer_large_file() raises:
         Path("test_file_reader_read_to_buffer_large.txt"), content
     )
 
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
 
     var buf = Array[Byte, 1000](fill=0)
     var span = Span(buf)
@@ -519,18 +519,18 @@ def test_file_reader_read_to_buffer_large_file() raises:
 
 
 # ============================================================================
-# FileReader Error Handling Tests
+# _FileReader Error Handling Tests
 # ============================================================================
 
 
 def test_file_reader_read_to_buffer_invalid_pos() raises:
-    """Test FileReader read_to_buffer with invalid position."""
+    """Test _FileReader read_to_buffer with invalid position."""
     var content = "Hello"
     var test_path = create_test_file(
         Path("test_file_reader_read_to_buffer_invalid_pos.txt"), content
     )
 
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
 
     var buf = Array[Byte, 5](fill=0)
     var span = Span(buf)
@@ -542,13 +542,13 @@ def test_file_reader_read_to_buffer_invalid_pos() raises:
 
 
 def test_file_reader_read_to_buffer_negative_amt() raises:
-    """Test FileReader read_to_buffer with negative amount."""
+    """Test _FileReader read_to_buffer with negative amount."""
     var content = "Hello"
     var test_path = create_test_file(
         Path("test_file_reader_read_to_buffer_negative_amt.txt"), content
     )
 
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
 
     var buf = Array[Byte, 5](fill=0)
     var span = Span(buf)
@@ -560,13 +560,13 @@ def test_file_reader_read_to_buffer_negative_amt() raises:
 
 
 def test_file_reader_read_to_buffer_amt_too_large() raises:
-    """Test FileReader read_to_buffer with amount larger than buffer space."""
+    """Test _FileReader read_to_buffer with amount larger than buffer space."""
     var content = "Hello"
     var test_path = create_test_file(
         Path("test_file_reader_read_to_buffer_amt_too_large.txt"), content
     )
 
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
 
     var buf = Array[Byte, 5](fill=0)
     var span = Span(buf)
@@ -580,7 +580,7 @@ def test_file_reader_read_to_buffer_amt_too_large() raises:
 
 
 def test_file_reader_read_to_buffer_amt_too_large_with_pos() raises:
-    """Test FileReader read_to_buffer with amount larger than remaining buffer space.
+    """Test _FileReader read_to_buffer with amount larger than remaining buffer space.
     """
     var content = "Hello"
     var test_path = create_test_file(
@@ -588,7 +588,7 @@ def test_file_reader_read_to_buffer_amt_too_large_with_pos() raises:
         content,
     )
 
-    var reader = FileReader(test_path)
+    var reader = _FileReader(test_path)
 
     var buf = Array[Byte, 10](fill=0)
     var span = Span(buf)
@@ -637,17 +637,17 @@ def cleanup_reader_test_files() raises:
 
 def main() raises:
     """Run all tests."""
-    print("Running FileReader and MemoryReader tests...\n")
+    print("Running _FileReader and BytesIO tests...\n")
     TestSuite.discover_tests[__functions_in_module()]().run()
     cleanup_reader_test_files()
     print("\n✓ All tests passed!")
 
 
-from blazeseq.io import ByteSink, Reader, BufferedReader
+from blazeseq.io import ByteSink, Readable, BufferedReader
 
 
 @fieldwise_init
-struct FailingSource(Reader):
+struct FailingSource(Readable):
     comptime requires_init = False
     var started: Bool
 

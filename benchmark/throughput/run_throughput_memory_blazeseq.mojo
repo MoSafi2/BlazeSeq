@@ -1,6 +1,6 @@
-"""BlazeSeq in-memory throughput runner: generate ~3 GB FASTQ, keep in process, parse via MemoryReader.
+"""BlazeSeq in-memory throughput runner: generate ~3 GB FASTQ, keep in process, parse via BytesIO.
 
-Generates synthetic FASTQ in memory (no disk I/O), wraps the buffer in MemoryReader,
+Generates synthetic FASTQ in memory (no disk I/O), wraps the buffer in BytesIO,
 runs the chosen iteration mode (batches / records / views), and prints
 "records base_pairs" on one line for verification. Used with hyperfine for
 throughput benchmarking without file I/O.
@@ -14,7 +14,7 @@ Usage:
 from std.sys import argv
 from std.time import perf_counter_ns
 from blazeseq.CONSTS import KB, GB
-from blazeseq.io.readers import MemoryReader
+from blazeseq.io.readers import BytesIO
 from blazeseq.fastq.reader import FastqReader
 from blazeseq.fastq.synthetic import (
     generate_synthetic_fastq_buffer,
@@ -48,9 +48,9 @@ def main() raises:
     )
 
     var buffer_bytes = len(data)
-    var reader = MemoryReader(data^)
+    var reader = BytesIO(data^)
     var parser = FastqReader[
-        MemoryReader, check_ascii=False, check_quality=False
+        BytesIO, check_ascii=False, check_quality=False
     ](reader^, capacity=64 * KB)
     var total_reads: Int = 0
     var total_base_pairs: Int = 0

@@ -6,7 +6,13 @@ from std.memory import unsafe_memcpy, Pointer
 from std.utils import StaticTuple
 from std.builtin.builtin_slice import ContiguousSlice
 from std.collections.string import StringSpan, String
-from blazeseq.io.readers import Reader, Destination, _Tail, read_into_span
+from blazeseq.io.readers import (
+    _FileReader,
+    Readable,
+    Destination,
+    _Tail,
+    read_into_span,
+)
 from blazeseq.io.writers import BufferedWriter
 from blazeseq.CONSTS import *
 from blazeseq.errors import buffer_capacity_error
@@ -119,7 +125,9 @@ struct EOFError(TrivialRegisterPassable, Writable):
         writer.write(EOF)
 
 
-struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
+struct BufferedReader[R: Readable = _FileReader](
+    Deinitable, Movable, Sized, Writable
+):
     """Borrow the unread portion of a byte source from a reusable buffer.
 
     Given unread bytes ABCD, `view()` exposes ABCD without advancing. `take(2)`
@@ -136,6 +144,14 @@ struct BufferedReader[R: Reader](Deinitable, Movable, Sized, Writable):
     var _end: Int
     var _is_eof: Bool
     var _stream_position: Int  # Bytes consumed/discarded from stream so far
+
+    def __init__(
+        out self: BufferedReader[_FileReader],
+        var file: FileHandle,
+        capacity: Int = DEFAULT_CAPACITY,
+    ) raises:
+        """Buffer raw bytes from an owned file at its current position."""
+        self = type_of(self)(_FileReader(file^), capacity)
 
     def __init__(
         out self, var reader: Self.R, capacity: Int = DEFAULT_CAPACITY
@@ -385,7 +401,7 @@ def _trim_trailing_cr(view: Span[Byte, _], end: Int) -> Int:
     return end
 
 
-struct LineIterator[R: Reader](Movable):
+struct LineIterator[R: Readable = _FileReader](Movable):
     """Borrow one line at a time, including blank lines.
 
     Use `read_line()` for automatic refill and None at EOF. A blank line is an
@@ -403,16 +419,28 @@ struct LineIterator[R: Reader](Movable):
     var _file_position: Int64  # Track byte position in file
 
     def __init__(
+        out self: LineIterator[_FileReader],
+        var file: FileHandle,
+        capacity: Int = DEFAULT_CAPACITY,
+        growth_enabled: Bool = False,
+        max_capacity: Int = MAX_CAPACITY,
+    ) raises:
+        """Read lines from an owned file at its current position."""
+        self = type_of(self)(
+            _FileReader(file^), capacity, growth_enabled, max_capacity
+        )
+
+    def __init__(
         out self,
         var reader: Self.R,
         capacity: Int = DEFAULT_CAPACITY,
         growth_enabled: Bool = False,
         max_capacity: Int = MAX_CAPACITY,
     ) raises:
-        """Build a line iterator over a `Reader`. Optionally allow buffer growth for long lines.
+        """Build a line iterator over a `Readable`. Optionally allow buffer growth for long lines.
 
         Args:
-            reader: Source (e.g. `FileReader`, `MemoryReader`).
+            reader: Byte source, such as `BytesIO`.
             capacity: Initial buffer size in bytes.
             growth_enabled: If True, buffer can grow up to max_capacity for long lines.
             max_capacity: Maximum buffer size when growth is enabled.
@@ -636,7 +664,7 @@ struct LineIterator[R: Reader](Movable):
 
 
 @fieldwise_init
-struct _LineIteratorIter[R: Reader, o: MutOrigin](Movable):
+struct _LineIteratorIter[R: Readable, o: MutOrigin](Movable):
     var src: Pointer[LineIterator[Self.R], Self.o]
 
     def __next__(

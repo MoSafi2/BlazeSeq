@@ -8,7 +8,7 @@ from blazeseq import (
     AlignmentFlags,
     BamReader,
     SamReader,
-    MemoryReader,
+    BytesIO,
 )
 
 comptime ROOT = "tests/test_data/alignment/"
@@ -154,7 +154,7 @@ def test_iteration() raises:
 
 def test_stored_orientation() raises:
     var reader = SamReader(
-        MemoryReader("r\t16\tref\t1\t60\t2M\t*\t0\t0\tGA\t~!\n")
+        BytesIO("r\t16\tref\t1\t60\t2M\t*\t0\t0\tGA\t~!\n")
     )
     var dst = List[Byte]()
     check(reader.next_view().value(), "GA", [93, 0], dst)
