@@ -1,38 +1,31 @@
 context:
-  version: "0.4.0"
+  version: "0.5.0"
 
 package:
-  name: "blazeseq"
+  name: blazeseq
   version: ${{ version }}
 
 source:
-  path: .
+  path: blazeseq
+  target_directory: blazeseq
 
 build:
-  number: 1
-  # Let pixi-build-mojo handle the script internally 
-  # OR if using rattler-build directly, keep it simple:
+  number: 0
+  noarch: generic
   script:
-    - mkdir -p $PREFIX/lib/mojo
-    - mojo precompile --Werror blazeseq -o $PREFIX/lib/mojo/blazeseq.mojoc
+    - mkdir -p "$PREFIX/lib/mojo"
+    - cp -R blazeseq "$PREFIX/lib/mojo/"
 
 requirements:
-  build:
-    - ${{ compiler('cxx') }} # Needed if any shim logic is triggered
-    - mojo >=1.3
-    - max >=26.8
-  host:
-    - mojo >=1.3
-    - max >=26.8
   run:
     - libdeflate >=1.23,<2
     - mojo >=1.3
     - max >=26.8
-    - rapidgzip-mojo ==0.2.0
+    - rapidgzip-mojo >=0.2.1,<0.3
 
 tests:
   - script:
-      - test -f $PREFIX/lib/mojo/blazeseq.mojoc
+      - test -f $PREFIX/lib/mojo/blazeseq/__init__.mojo
       - mojo --version
       - test -f $PREFIX/lib/librapidgzip_shim.so || test -f $PREFIX/lib/librapidgzip_shim.dylib
       - test -f $PREFIX/lib/libdeflate.so.0 || test -f $PREFIX/lib/libdeflate.0.dylib
@@ -51,3 +44,10 @@ tests:
             assert_equal(batch.get_record(0).sequence(), "AC")
         MOJO
         mojo run --Werror -D ASSERT=all package_smoke.mojo
+
+about:
+  homepage: https://github.com/MoSafi2/BlazeSeq
+  documentation: https://github.com/MoSafi2/BlazeSeq/tree/main/docs
+  license: MIT
+  license_file: LICENSE
+  summary: Streaming bioinformatics I/O and GPU batches for Mojo

@@ -1,0 +1,64 @@
+name: Publish to Mojo Forge
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: BlazeSeq version in pixi.toml and recipe.yaml
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency: blazeseq-forge
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check release version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          python3 - <<'PY'
+          import os, tomllib
+          with open('pixi.toml', 'rb') as f:
+              manifest = tomllib.load(f)
+          assert manifest['workspace']['version'] == manifest['package']['version'] == os.environ['VERSION']
+          PY
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          run-install: false
+      - name: Build and test the installed source package
+        run: pixi run --locked -e dev rtest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blazeseq
+          path: .pixi/build/noarch/blazeseq-${{ inputs.version }}-*.conda
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          run-install: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: blazeseq
+      - name: Upload the tested package with a GitHub attestation
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          files=(blazeseq-"$VERSION"-*.conda)
+          [[ ${#files[@]} == 1 && -f ${files[0]} ]]
+          pixi upload prefix --channel mojo-forge --generate-attestation "${files[0]}"

@@ -21,6 +21,7 @@ environments:
   benchmark:
     channels:
     - url: https://conda.modular.com/max/
+    - url: https://forge.mojolang.org/
     - url: https://conda.anaconda.org/conda-forge/
     indexes:
     - https://pypi.org/simple
@@ -232,7 +233,7 @@ environments:
       - conda: https://conda.modular.com/max/linux-64/mojo-compiler-1.3.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mblack-26.8.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mojo-python-1.3.0-libpython_release.conda
-      - conda: https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.2.0/rapidgzip-mojo-0.2.0-hb0f4dca_0.conda
+      - conda: https://forge.mojolang.org/linux-64/rapidgzip-mojo-0.2.1-hb0f4dca_0.conda
       - pypi: https://files.pythonhosted.org/packages/4b/89/90600d5b873c2f0e63f4f8494821dbc6c7c0bec18149006f203c532f676e/pymodo-0.11.13-py3-none-any.whl
       linux-aarch64:
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/_openmp_mutex-4.5-20_gnu.conda
@@ -441,7 +442,7 @@ environments:
       - conda: https://conda.modular.com/max/linux-aarch64/mojo-compiler-1.3.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mblack-26.8.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mojo-python-1.3.0-libpython_release.conda
-      - conda: https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.2.0/rapidgzip-mojo-0.2.0-he8cfe8b_0.conda
+      - conda: https://forge.mojolang.org/linux-aarch64/rapidgzip-mojo-0.2.1-he8cfe8b_0.conda
       - pypi: https://files.pythonhosted.org/packages/4b/89/90600d5b873c2f0e63f4f8494821dbc6c7c0bec18149006f203c532f676e/pymodo-0.11.13-py3-none-any.whl
       osx-arm64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/_python_abi3_support-1.0-hd8ed1ab_2.conda
@@ -589,11 +590,12 @@ environments:
       - conda: https://conda.modular.com/max/osx-arm64/max-core-26.8.0-release.conda
       - conda: https://conda.modular.com/max/osx-arm64/mojo-1.3.0-release.conda
       - conda: https://conda.modular.com/max/osx-arm64/mojo-compiler-1.3.0-release.conda
-      - conda: https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.2.0/rapidgzip-mojo-0.2.0-h60d57d3_0.conda
+      - conda: https://forge.mojolang.org/osx-arm64/rapidgzip-mojo-0.2.1-h60d57d3_0.conda
       - pypi: https://files.pythonhosted.org/packages/4b/89/90600d5b873c2f0e63f4f8494821dbc6c7c0bec18149006f203c532f676e/pymodo-0.11.13-py3-none-any.whl
   default:
     channels:
     - url: https://conda.modular.com/max/
+    - url: https://forge.mojolang.org/
     - url: https://conda.anaconda.org/conda-forge/
     indexes:
     - https://pypi.org/simple
@@ -670,7 +672,7 @@ environments:
       - conda: https://conda.modular.com/max/linux-64/mojo-compiler-1.3.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mblack-26.8.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mojo-python-1.3.0-libpython_release.conda
-      - conda: https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.2.0/rapidgzip-mojo-0.2.0-hb0f4dca_0.conda
+      - conda: https://forge.mojolang.org/linux-64/rapidgzip-mojo-0.2.1-hb0f4dca_0.conda
       - pypi: https://files.pythonhosted.org/packages/4b/89/90600d5b873c2f0e63f4f8494821dbc6c7c0bec18149006f203c532f676e/pymodo-0.11.13-py3-none-any.whl
       linux-aarch64:
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/_openmp_mutex-4.5-20_gnu.conda
@@ -743,7 +745,7 @@ environments:
       - conda: https://conda.modular.com/max/linux-aarch64/mojo-compiler-1.3.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mblack-26.8.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mojo-python-1.3.0-libpython_release.conda
-      - conda: https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.2.0/rapidgzip-mojo-0.2.0-he8cfe8b_0.conda
+      - conda: https://forge.mojolang.org/linux-aarch64/rapidgzip-mojo-0.2.1-he8cfe8b_0.conda
       - pypi: https://files.pythonhosted.org/packages/4b/89/90600d5b873c2f0e63f4f8494821dbc6c7c0bec18149006f203c532f676e/pymodo-0.11.13-py3-none-any.whl
       osx-arm64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/_python_abi3_support-1.0-hd8ed1ab_2.conda
@@ -813,11 +815,12 @@ environments:
       - conda: https://conda.modular.com/max/osx-arm64/max-core-26.8.0-release.conda
       - conda: https://conda.modular.com/max/osx-arm64/mojo-1.3.0-release.conda
       - conda: https://conda.modular.com/max/osx-arm64/mojo-compiler-1.3.0-release.conda
-      - conda: https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.2.0/rapidgzip-mojo-0.2.0-h60d57d3_0.conda
+      - conda: https://forge.mojolang.org/osx-arm64/rapidgzip-mojo-0.2.1-h60d57d3_0.conda
       - pypi: https://files.pythonhosted.org/packages/4b/89/90600d5b873c2f0e63f4f8494821dbc6c7c0bec18149006f203c532f676e/pymodo-0.11.13-py3-none-any.whl
   dev:
     channels:
     - url: https://conda.modular.com/max/
+    - url: https://forge.mojolang.org/
     - url: https://conda.anaconda.org/conda-forge/
     indexes:
     - https://pypi.org/simple
@@ -903,7 +906,7 @@ environments:
       - conda: https://conda.modular.com/max/linux-64/mojo-compiler-1.3.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mblack-26.8.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mojo-python-1.3.0-libpython_release.conda
-      - conda: https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.2.0/rapidgzip-mojo-0.2.0-hb0f4dca_0.conda
+      - conda: https://forge.mojolang.org/linux-64/rapidgzip-mojo-0.2.1-hb0f4dca_0.conda
       - pypi: https://files.pythonhosted.org/packages/4b/89/90600d5b873c2f0e63f4f8494821dbc6c7c0bec18149006f203c532f676e/pymodo-0.11.13-py3-none-any.whl
       linux-aarch64:
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/_openmp_mutex-4.5-20_gnu.conda
@@ -986,7 +989,7 @@ environments:
       - conda: https://conda.modular.com/max/linux-aarch64/mojo-compiler-1.3.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mblack-26.8.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mojo-python-1.3.0-libpython_release.conda
-      - conda: https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.2.0/rapidgzip-mojo-0.2.0-he8cfe8b_0.conda
+      - conda: https://forge.mojolang.org/linux-aarch64/rapidgzip-mojo-0.2.1-he8cfe8b_0.conda
       - pypi: https://files.pythonhosted.org/packages/4b/89/90600d5b873c2f0e63f4f8494821dbc6c7c0bec18149006f203c532f676e/pymodo-0.11.13-py3-none-any.whl
       osx-arm64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/_python_abi3_support-1.0-hd8ed1ab_2.conda
@@ -1065,7 +1068,7 @@ environments:
       - conda: https://conda.modular.com/max/osx-arm64/max-core-26.8.0-release.conda
       - conda: https://conda.modular.com/max/osx-arm64/mojo-1.3.0-release.conda
       - conda: https://conda.modular.com/max/osx-arm64/mojo-compiler-1.3.0-release.conda
-      - conda: https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.2.0/rapidgzip-mojo-0.2.0-h60d57d3_0.conda
+      - conda: https://forge.mojolang.org/osx-arm64/rapidgzip-mojo-0.2.1-h60d57d3_0.conda
       - pypi: https://files.pythonhosted.org/packages/4b/89/90600d5b873c2f0e63f4f8494821dbc6c7c0bec18149006f203c532f676e/pymodo-0.11.13-py3-none-any.whl
 packages:
 - conda: https://conda.anaconda.org/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda
@@ -9213,17 +9216,23 @@ packages:
   run_exports: {}
   size: 59349113
   timestamp: 1797487020135
-- conda: https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.2.0/rapidgzip-mojo-0.2.0-h60d57d3_0.conda
-  subdir: osx-arm64
+- conda: https://forge.mojolang.org/osx-arm64/rapidgzip-mojo-0.2.1-h60d57d3_0.conda
+  sha256: ca08506e035023891a5cb0c1ca45579d32e3eefdd086fef4bb29c48c1bc92d28
+  md5: 022b72bfa5978f6f0b03c627ae625ea9
+  attestations_sha256: 09f0f76e93001c9569437d359c02697fcdf479cee8c5acd71eed29365196e0ef
   depends:
   - mojo >=1.3.0
   - zlib
   - libcxx >=23
   - libzlib >=1.3.2,<2.0a0
   license: MIT
-  timestamp: 1797739179590
-- conda: https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.2.0/rapidgzip-mojo-0.2.0-hb0f4dca_0.conda
-  subdir: linux-64
+  run_exports: {}
+  size: 524350
+  timestamp: 1798213978864
+- conda: https://forge.mojolang.org/linux-64/rapidgzip-mojo-0.2.1-hb0f4dca_0.conda
+  sha256: d1bdd38291fb4bb8814dc0362fdf6b015e6445e74821b5fe9cf6255131266332
+  md5: 54af9d676638d344165da665368ba421
+  attestations_sha256: 302cd3f5e3cc00b8af412f6f77c0f141fbfbe2d710a11ecbf2b5e7e4cd684a94
   depends:
   - mojo >=1.3.0
   - zlib
@@ -9231,9 +9240,13 @@ packages:
   - libstdcxx >=16
   - libzlib >=1.3.2,<2.0a0
   license: MIT
-  timestamp: 1797739239457
-- conda: https://github.com/MoSafi2/rapidgzip_mojo/releases/download/v0.2.0/rapidgzip-mojo-0.2.0-he8cfe8b_0.conda
-  subdir: linux-aarch64
+  run_exports: {}
+  size: 662201
+  timestamp: 1798213769299
+- conda: https://forge.mojolang.org/linux-aarch64/rapidgzip-mojo-0.2.1-he8cfe8b_0.conda
+  sha256: 0ab0a8412696f33aa62b553e7b6d9fcc3790b8ef4736216b38f09bec82af7c0e
+  md5: d661808fe6ab22389c62df40c7d3ba42
+  attestations_sha256: c60fee0be898c5ca6957519c8c50631b520e3a6f727deed0f134b9d03efdab65
   depends:
   - mojo >=1.3.0
   - zlib
@@ -9241,7 +9254,9 @@ packages:
   - libstdcxx >=16
   - libzlib >=1.3.2,<2.0a0
   license: MIT
-  timestamp: 1797739192302
+  run_exports: {}
+  size: 641400
+  timestamp: 1798213693741
 - pypi: https://files.pythonhosted.org/packages/4b/89/90600d5b873c2f0e63f4f8494821dbc6c7c0bec18149006f203c532f676e/pymodo-0.11.13-py3-none-any.whl
   name: pymodo
   version: 0.11.13

@@ -1,4 +1,4 @@
-"""Private LP64 bridge to rapidgzip-mojo 0.2.0."""
+"""Private LP64 bridge to rapidgzip-mojo 0.2.x."""
 
 from std.ffi import OwnedDLHandle, external_call
 from std.io.file_descriptor import RawFileDescriptor
