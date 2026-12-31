@@ -1,12 +1,9 @@
 name: Publish to Mojo Forge
 
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: BlazeSeq version in pixi.toml and recipe.yaml
-        required: true
-        type: string
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
 
 permissions:
   contents: read
@@ -15,32 +12,54 @@ concurrency: blazeseq-forge
 
 jobs:
   package:
-    if: github.ref == 'refs/heads/main'
+    if: github.event.created && !github.event.deleted
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Check release version
-        env:
-          VERSION: ${{ inputs.version }}
+          fetch-depth: 0
+      - name: Check tagged commit and release version
+        id: release
         run: |
-          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git merge-base --is-ancestor HEAD origin/main || {
+            echo "::error::The release commit must be on main."
+            exit 1
+          }
           python3 - <<'PY'
           import os, tomllib
-          with open('pixi.toml', 'rb') as f:
-              manifest = tomllib.load(f)
-          assert manifest['workspace']['version'] == manifest['package']['version'] == os.environ['VERSION']
+          from pathlib import Path
+
+          version = os.environ['GITHUB_REF_NAME'].removeprefix('v')
+          pixi = tomllib.loads(Path('pixi.toml').read_text())
+          python = tomllib.loads(Path('python/pyproject.toml').read_text())
+          for field, value in {
+              'pixi.toml [workspace]': pixi['workspace']['version'],
+              'pixi.toml [package]': pixi['package']['version'],
+              'python/pyproject.toml': python['project']['version'],
+          }.items():
+              if value != version:
+                  raise SystemExit(f'::error::{field} has version {value}, expected {version}')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              print(f'version={version}', file=output)
           PY
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
           run-install: false
       - name: Build and test the installed source package
         run: pixi run --locked -e dev rtest
+      - name: Verify the recipe produced the tagged version
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          files=(.pixi/build/noarch/blazeseq-*.conda)
+          [[ ${#files[@]} == 1 && -f ${files[0]} && ${files[0]} == .pixi/build/noarch/blazeseq-"$VERSION"-*.conda ]]
       - uses: actions/upload-artifact@v4
         with:
           name: blazeseq
-          path: .pixi/build/noarch/blazeseq-${{ inputs.version }}-*.conda
+          path: .pixi/build/noarch/blazeseq-${{ steps.release.outputs.version }}-*.conda
           if-no-files-found: error
 
   publish:
@@ -57,7 +76,7 @@ jobs:
           name: blazeseq
       - name: Upload the tested package with a GitHub attestation
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ needs.package.outputs.version }}
         run: |
           files=(blazeseq-"$VERSION"-*.conda)
           [[ ${#files[@]} == 1 && -f ${files[0]} ]]

@@ -168,17 +168,17 @@ Keep generated files and machine-specific reports out of the commit.
 
 ## Publish the Mojo package
 
-Keep the workspace and package versions in `pixi.toml` in sync with
-`recipe.yaml`. Run `pixi run --locked -e dev rtest` to build the source
+Keep `pixi.toml`, `recipe.yaml` and `python/pyproject.toml` at the same
+version. Run `pixi run --locked -e dev rtest` to build the source
 package and test it in an isolated environment. Check the artifact in
 `.pixi/build/noarch/`. The Mojo sources are portable. Pixi selects the
 native compression libraries for each platform.
 
-Once the release commit is on `main`, maintainers can run
-[Publish to Mojo Forge](../.github/workflows/publish.yml) on that branch
-with the exact version, without a `v` prefix. The upload uses the GitHub
-workflow connected to the `blazeseq` claim on prefix.dev. A `v*` tag
-triggers the separate Python release workflow.
+Tag the release commit on `main` with `git tag v0.5.1` and push it with
+`git push origin v0.5.1`. Substitute the release version.
+[Publish to Mojo Forge](../.github/workflows/publish.yml) checks the tag,
+builds and tests the package, then uploads it to prefix.dev.
+Python wheels are built and tested on the same tag. PyPI publishing is disabled.
 
 Verify the [installation instructions](../README.md#install-from-mojo-forge)
 in a fresh directory outside the checkout. Run the CPU example without
