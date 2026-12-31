@@ -13,71 +13,83 @@ and BAM batches to your own GPU kernels.
 | [BED](docs/bed.md), [GFF3 and GTF](docs/gff3-gtf.md) | Intervals, blocks and feature attributes |
 | [SAM and BAM](docs/sam-bam.md) | Reading, writing, conversion, BAI/CSI queries, pileup and BAM GPU batches |
 
-## Quick start
+## Install from Mojo Forge
 
-Install [Pixi](https://pixi.sh/). The checkout supplies Mojo 1.3 or later,
-MAX 26.8 or later and the native dependencies. CPU examples run without a GPU.
-For the Python FASTQ reader, see the [wheel instructions](python/README.md).
+Create a project with [Pixi](https://pixi.sh/) and install
+[BlazeSeq](https://prefix.dev/channels/mojo-forge/packages/blazeseq) from
+Mojo Forge. Pixi resolves Mojo, MAX and the compression libraries on
+Linux (x86-64 or ARM64) and macOS (Apple silicon).
 
 ```bash
-git clone https://github.com/MoSafi2/BlazeSeq.git
-cd BlazeSeq
-pixi install
-pixi run mojo run -I . examples/checked_fastq.mojo tests/test_data/fastq_parser/example.fastq
+pixi init -c https://conda.modular.com/max -c https://forge.mojolang.org -c conda-forge reads-demo
+cd reads-demo
+pixi add blazeseq
 ```
 
-The command prints three read identifiers, each followed by `25`. The examples
-below use the same checkout. Save a block as `demo.mojo` and run
-`pixi run mojo run -I . demo.mojo`.
+In an existing Pixi project, add any missing channels first.
+
+```bash
+pixi workspace channel add https://conda.modular.com/max https://forge.mojolang.org conda-forge
+pixi add blazeseq
+```
+
+For the Python FASTQ reader, see the [wheel instructions](python/README.md).
+
+## Quick start
+
+Save any example below as `demo.mojo` and run `pixi run mojo run demo.mojo`.
+Only the GPU example needs a GPU.
 
 ### Count bases on the CPU
 
 ```mojo
-from blazeseq import FastqReader
+from blazeseq import FastqReader, MemoryReader
 
 def main() raises:
-    var reader = FastqReader("tests/test_data/fastq_parser/example.fastq")
+    var reader = FastqReader(MemoryReader("@r1\nACGT\n+\nIIII\n"))
     var bases = 0
     while case .some(row) = reader.next_view():
         bases += len(row)
     print(bases)
 ```
 
-The result is `75`. Each view borrows the reader's storage until the next
-read. `next_view()` raises on failure and returns an empty optional at EOF.
+The result is `4`. To read a file, use `FastqReader("reads.fastq.gz")`.
+Each view borrows the reader’s storage until the next read.
+`next_view()` raises on failure and returns an empty optional at EOF.
 
 ### Send sequences to a GPU
 
 ```mojo
 from max.gpu.host import DeviceContext
-from blazeseq import Encoding, FastqReader, Seq
+from blazeseq import Encoding, FastqReader, MemoryReader, Seq
 
 def main() raises:
     with DeviceContext() as ctx:
-        var reader = FastqReader("tests/test_data/fastq_parser/example.fastq")
+        var reader = FastqReader(MemoryReader("@r1\nACGT\n+\nIIII\n"))
         var batches = reader.device_batches[Seq[Encoding.dna2n]](ctx)
         while case .some(batch) = batches.next_batch():
-            print(len(batch), "reads")
+            print("Reads:", len(batch))
         ctx.synchronize()
 ```
 
-This uploads packed sequences without names or qualities. The count comes
-from host metadata. The [GPU guide](docs/gpu.md) shows how a kernel uses
+This prints `Reads: 1` and uploads only the packed sequence column.
+The count comes from host metadata. The [GPU guide](docs/gpu.md) shows how a kernel uses
 `batch.view()` to compute on the device.
 
 ### Filter alignments
 
 ```mojo
-from blazeseq import BamReader
+from blazeseq import MemoryReader, SamReader
 
 def main() raises:
-    var reader = BamReader("tests/test_data/alignment/reads.bam")
+    var sam = "@SQ\tSN:chr1\tLN:100\nr1\t0\tchr1\t1\t60\t2M\t*\t0\t0\tAC\tII\n"
+    var reader = SamReader(MemoryReader(sam))
     while case .some(row) = reader.next_view():
         if not row.flags().is_unmapped():
             print(row.qname(), row.start())
 ```
 
-The sample prints `pair1 0`. Use `SamReader` for SAM input.
+The sample prints `r1 0`. For binary input, use `BamReader("reads.bam")`.
 [The alignment example](examples/checked_alignments.mojo) shares a
 filter across both readers.
 

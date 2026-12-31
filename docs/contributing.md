@@ -10,6 +10,8 @@ Install [Pixi](https://pixi.sh/) and run these commands from the repository root
 The default environment includes Mojo, MAX, libdeflate and Modo.
 
 ```bash
+git clone https://github.com/MoSafi2/BlazeSeq.git
+cd BlazeSeq
 pixi install --locked
 pixi run build
 pixi run mojo run --Werror -I . examples/checked_readers.mojo
@@ -163,3 +165,21 @@ For performance claims, include the baseline and candidate commits, commands,
 compiler and driver versions, hardware, input size and read distribution,
 compression, validation, worker counts, peak memory and trial variation.
 Keep generated files and machine-specific reports out of the commit.
+
+## Publish the Mojo package
+
+Keep the workspace and package versions in `pixi.toml` in sync with
+`recipe.yaml`. Run `pixi run --locked -e dev rtest` to build the source
+package and test it in an isolated environment. Check the artifact in
+`.pixi/build/noarch/`. The Mojo sources are portable. Pixi selects the
+native compression libraries for each platform.
+
+Once the release commit is on `main`, maintainers can run
+[Publish to Mojo Forge](../.github/workflows/publish.yml) on that branch
+with the exact version, without a `v` prefix. The upload uses the GitHub
+workflow connected to the `blazeseq` claim on prefix.dev. A `v*` tag
+triggers the separate Python release workflow.
+
+Verify the [installation instructions](../README.md#install-from-mojo-forge)
+in a fresh directory outside the checkout. Run the CPU example without
+`-I .` to check that the installed package supplies the import.

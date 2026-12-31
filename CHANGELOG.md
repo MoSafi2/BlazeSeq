@@ -4,6 +4,14 @@ All notable changes to BlazeSeq are documented here.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-31
+
+### Distribution
+
+- Install the Mojo source package from [Mojo Forge](README.md#install-from-mojo-forge). Pixi resolves rapidgzip-mojo 0.2.1 or later in the 0.2 series from the same channel.
+- Read the [guides](docs/README.md) on GitHub or run `pixi run docs` for a local API reference.
+- Read, write and index SAM and BAM, stream pileup columns and transfer native BAM batches to the GPU.
+
 ### Changed
 
 - Replace `Full[e]` with `Fastq[e]` for complete GPU batches. `DeviceFastqBatch` remains the raw specialization for standalone and streamed data.
@@ -30,7 +38,7 @@ All notable changes to BlazeSeq are documented here.
 - FASTA supports bounded sequence chunks and explicit skipping. Annotation attribute cursors support selective lookup, escaped values and repeated keys. Legacy gzip reads now report truncated members.
 
 - Require Mojo 1.3 or newer and MAX 26.8 or newer.
-- Rename format parsers to readers and replace `ParserConfig` with named options. See the [migration guide](README.md#migrating-to-mojo-13).
+- Rename format parsers to readers and replace `ParserConfig` with named options. See the [reader guide](docs/README.md).
 - Use a single-use `with` scope for buffered output. Custom backends implement `write_once` instead of `write_from_buffer`.
 - Restore GPU batching to the core library: `FastqBatch.to_device()` and `.stage()`, consuming `StagedFastqBatch.to_device()`, device/staged batch types, and transfer helpers are available from `blazeseq` and `blazeseq.fastq`.
 - Remove the separate `blazeseq_gpu` namespace, `blazeseq-gpu` recipe, and optional GPU environment. Replace `from blazeseq_gpu import ...` with `from blazeseq import ...`.

@@ -20,8 +20,8 @@ Indexed SAM and BAM both require coordinate order and a matching index.
 
 ## Inspect a read
 
-Count reads at least 25 bases long. Run this from the checkout using the
-[README instructions](../README.md#quick-start). The sample has three matches.
+Count reads at least 25 bases long. Run this after following the
+[checkout instructions](contributing.md#set-up-a-checkout). The sample has three matches.
 
 ```mojo
 from blazeseq import FastqReader

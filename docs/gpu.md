@@ -5,7 +5,7 @@ and reads a view of one batch. BlazeSeq supplies the data and its layout.
 Your program chooses the computation, allocates space for results and decides
 which results to bring back.
 
-Use the [checkout setup](../README.md#quick-start) and a GPU supported by
+Use the [checkout setup](contributing.md#set-up-a-checkout) and a GPU supported by
 your MAX installation. Run the examples from the repository root.
 `pixi run check-gpu` checks compilation only. Running a kernel requires
 a working device and driver.
