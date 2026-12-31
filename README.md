@@ -1,44 +1,59 @@
-# BlazeSeq
+<h1 align="center">
+  <img src="assets/blazeseq.svg" width="72" height="88" alt=""><br>
+  BlazeSeq
+</h1>
 
-[![Mojo tests](https://github.com/MoSafi2/BlazeSeq/actions/workflows/run-tests.yml/badge.svg?branch=main)](https://github.com/MoSafi2/BlazeSeq/actions/workflows/run-tests.yml)
+<p align="center">
+  <strong>Sequencing I/O for Mojo</strong><br>
+  Stream FASTQ. Query BAM. Run your own GPU kernels.
+</p>
 
-BlazeSeq is a streaming bioinformatics I/O library for Mojo. Inspect records
-without copying them, keep selected reads in owned storage, or pass FASTQ
-and BAM batches to your own GPU kernels.
+<p align="center">
+  <a href="https://prefix.dev/channels/mojo-forge/packages/blazeseq"><img alt="BlazeSeq on Mojo Forge" src="https://img.shields.io/badge/Mojo_Forge-blazeseq-ed501e"></a>
+  <a href="https://github.com/MoSafi2/BlazeSeq/actions/workflows/run-tests.yml"><img alt="Mojo tests" src="https://github.com/MoSafi2/BlazeSeq/actions/workflows/run-tests.yml/badge.svg?branch=main"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-317863"></a>
+</p>
 
-| Input | Operations |
-| --- | --- |
-| [FASTQ](docs/fastq.md) | Single and paired reads, quality decoding, gzip, writing and GPU batches |
-| [FASTA and FAI](docs/fasta.md) | Whole sequences, bounded chunks and index entries |
-| [BED](docs/bed.md), [GFF3 and GTF](docs/gff3-gtf.md) | Intervals, blocks and feature attributes |
-| [SAM and BAM](docs/sam-bam.md) | Reading, writing, conversion, BAI/CSI queries, pileup and BAM GPU batches |
+BlazeSeq lets you inspect a read without copying it, keep just the records
+you need, or send whole batches of FASTQ and BAM data to the GPU.
 
 ## Install from Mojo Forge
 
-Create a project with [Pixi](https://pixi.sh/) and install
-[BlazeSeq](https://prefix.dev/channels/mojo-forge/packages/blazeseq) from
-Mojo Forge. Pixi resolves Mojo, MAX and the compression libraries on
-Linux (x86-64 or ARM64) and macOS (Apple silicon).
+If [Mojo Forge](https://prefix.dev/channels/mojo-forge/packages/blazeseq)
+isn't in your Mojo workspace yet, add it first.
 
 ```bash
-pixi init -c https://conda.modular.com/max -c https://forge.mojolang.org -c conda-forge reads-demo
+pixi workspace channel prepend https://prefix.dev/mojo-forge
+```
+
+Then install BlazeSeq.
+
+```bash
+pixi add blazeseq
+```
+
+<details>
+<summary>Starting a new project or using an older version of Pixi?</summary>
+
+With [Pixi](https://pixi.sh/) installed, create a workspace with the Modular
+and conda-forge channels. Then run the two commands above.
+
+```bash
+pixi init -c https://conda.modular.com/max -c conda-forge reads-demo
 cd reads-demo
-pixi add blazeseq
 ```
 
-In an existing Pixi project, add any missing channels first.
+If an existing workspace can't resolve Mojo or MAX, run
+`pixi workspace channel add https://conda.modular.com/max` and retry the install.
 
-```bash
-pixi workspace channel add https://conda.modular.com/max https://forge.mojolang.org conda-forge
-pixi add blazeseq
-```
+On older Pixi versions, add Mojo Forge with
+`pixi workspace channel add --prepend https://prefix.dev/mojo-forge`.
 
-For the Python FASTQ reader, see the [wheel instructions](python/README.md).
+</details>
 
 ## Quick start
 
-Save any example below as `demo.mojo` and run `pixi run mojo run demo.mojo`.
-Only the GPU example needs a GPU.
+Save an example as `demo.mojo` and run `pixi run mojo run demo.mojo`.
 
 ### Count bases on the CPU
 
@@ -93,10 +108,20 @@ The sample prints `r1 0`. For binary input, use `BamReader("reads.bam")`.
 [The alignment example](examples/checked_alignments.mojo) shares a
 filter across both readers.
 
+## Supported formats
+
+| Format | What you can do |
+| --- | --- |
+| [FASTQ](docs/fastq.md) | Read single or paired files, decode quality scores, write gzip output and upload selected columns to a GPU. |
+| [FASTA and FAI](docs/fasta.md) | Read whole sequences, scan long contigs in chunks or inspect index entries. |
+| [BED](docs/bed.md) | Read and write intervals, expand BED12 blocks and preserve extra columns. |
+| [GFF3 and GTF](docs/gff3-gtf.md) | Read annotations and look up repeated attributes. |
+| [SAM and BAM](docs/sam-bam.md) | Convert alignments, query BAI/CSI indexes, stream pileups and process native BAM batches on a GPU. |
+
 ## Documentation
 
-- [Choose an API](docs/README.md) by format, ownership and batch support.
-- [Run examples](examples/README.md) or [compare workloads](benchmark/README.md).
-- [Contribute](docs/contributing.md), run tests and benchmarks, or generate the local API reference.
-
-[MIT license](LICENSE)
+- [Choose between views, records and batches](docs/README.md)
+- [Write your first GPU kernel](docs/gpu.md)
+- [Run the examples](examples/README.md) or [compare benchmarks](benchmark/README.md)
+- [Install the Python FASTQ reader](python/README.md)
+- [Contribute to BlazeSeq](docs/contributing.md)
