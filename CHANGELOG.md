@@ -25,7 +25,7 @@ All notable changes to BlazeSeq are documented here.
 
 ### Changed
 
-- **Breaking** — FASTA, FAI, BED, GFF3, GTF and delimited readers now use checked optional reads, explicit `.views()` and `.records()` loops, and reusable `read_into()`. Accessors parse fields lazily. Use `validate()` for a complete check. [Migration guide](docs/site/src/content/docs/reading.md#other-readers).
+- **Breaking** — FASTA, FAI, BED, GFF3, GTF and delimited readers now use checked optional reads, explicit `.views()` and `.records()` loops, and reusable `read_into()`. Accessors parse fields lazily. Use `validate()` for a complete check. [Reader guide](docs/README.md).
 - BED defaults to BED3 with preserved extras. Select 3–9 or 12 standard columns explicitly. Delimited rows retain overflow and trailing empty fields.
 - FASTA supports bounded sequence chunks and explicit skipping. Annotation attribute cursors support selective lookup, escaped values and repeated keys. Legacy gzip reads now report truncated members.
 

@@ -8,14 +8,6 @@ data/
 !.gitignore
 .VSCodeCounter
 .vscode
-# Modo-generated API docs (plain markdown)
-docs/site/src/content/docs/api/*
-
-# Astro Starlight docs site
-docs/site/node_modules/
-docs/site/dist/
-docs/site/.astro/
-
 # Rust (Cargo) build output — avoid watching build dirs
 **/target/
 

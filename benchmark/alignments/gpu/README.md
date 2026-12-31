@@ -2,7 +2,7 @@
 
 These drivers exercise the public reader, field accessors, gather and writer.
 The [coverage and pileup example](../../../examples/bam_gpu_pileup/README.md)
-walks through the kernels. The [I/O notes](../../../docs/bam-io-primitives.md)
+walks through the kernels. The [I/O notes](../../../docs/sam-bam.md#stream-bam-to-the-gpu)
 explain ownership, validation and transfer order.
 
 ## Reproduce

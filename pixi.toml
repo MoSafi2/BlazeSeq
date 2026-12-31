@@ -38,6 +38,7 @@ mojo = ">=1.3"
 max = ">=26.8"
 
 [tasks]
+docs = "modo build"
 alignment-setup = "bash tests/alignments/setup.sh"
 alignment-build = "python tests/alignments/build.py"
 alignment-data = "python tests/alignments/datasets.py"
@@ -54,13 +55,6 @@ build = "mojo precompile --Werror -I . blazeseq -o blazeseq.mojoc"
 test = { cmd = "bash -c 'set -euo pipefail; for file in $(find tests -path tests/gpu -prune -o -name \"test_*.mojo\" -print | sort); do mojo run --Werror -I . -D ASSERT=all \"$file\"; done'" }
 [pypi-dependencies]
 pymodo = ">=0.11.13, <0.12"
-
-[feature.docs.dependencies]
-nodejs = ">=26.6.0,<26.7"
-
-[feature.docs.tasks]
-docs = "rm -rf docs/site/src/content/docs/api && modo build && cd docs/site && npm install && node scripts/add-frontmatter.mjs && npm run build"
-docs-serve = "modo build && cd docs/site && npm install && node scripts/add-frontmatter.mjs && npm run dev"
 
 [feature.benchmark.dependencies]
 hyperfine = ">=1.20.0,<2"
@@ -107,7 +101,6 @@ rtest = { cmd = "bash -c 'set -euo pipefail; package=$(find .pixi/build -name \"
 ] }
 
 [environments]
-docs = ["default", "docs"]
 benchmark = ["default", "benchmark"]
 dev = ["default", "dev"]
 

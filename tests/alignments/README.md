@@ -28,7 +28,7 @@ pixi run alignment-data --records 1000 --rich
 pixi run alignment-diff --suite records .pixi/alignment-suite/data/synthetic.{sam,sam.bgz,bam}
 ```
 
-See [reader semantics](../../docs/alignment-parity.md) for normalization
+See [reader semantics](../../docs/contributing.md#compare-alignment-results) for normalization
 rules. The [research branch](https://github.com/MoSafi2/BlazeSeq/tree/research/sam-bam/benchmark/alignments)
 preserves the performance tools, inputs manifest and measurements with
 the reader revision used for the experiments.

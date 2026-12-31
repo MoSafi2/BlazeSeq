@@ -13,6 +13,9 @@ pixi run mojo run -I . examples/biofast_example.mojo "$sample"
 [biofast_example.mojo](biofast_example.mojo) prints `3 75`.
 Both accept plain or gzip input and propagate late parse errors.
 
+[checked_readers.mojo](checked_readers.mojo) uses in-memory FASTA, FAI, BED,
+GFF3, GTF and delimited data. Run it without arguments.
+
 [fastq_batches.mojo](fastq_batches.mojo) uses a checked batch cursor.
 Index the first row with `batch[0]` and borrow all rows with `for row in batch`.
 
