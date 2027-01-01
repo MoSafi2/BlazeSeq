@@ -237,6 +237,8 @@ struct _WindowCache(Movable):
                 Pointer(to=self._p[].mutex)
             )
         )
+        # Mojo frees a field after its last use, and _p points into this one.
+        _ = self._owner^
 
     def take(self) -> _Storage:
         var storage = _Storage()

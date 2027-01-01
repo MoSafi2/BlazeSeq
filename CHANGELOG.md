@@ -4,6 +4,10 @@ All notable changes to BlazeSeq are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Destroy the BAM window cache's mutex before its memory is released. On macOS, reading BAM in batches aborted.
+
 ## [0.5.0] - 2026-12-31
 
 ### Distribution
