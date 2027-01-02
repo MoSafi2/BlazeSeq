@@ -15,6 +15,7 @@ from blazeseq.io._pool import (
     _Task,
     _check,
     _field_slots,
+    _init_mutex,
     _ready,
     _submit,
     _wait,
@@ -222,9 +223,7 @@ struct _WindowCache(Movable):
 
     def __init__(out self) raises:
         var state = OwnedPointer(_FreeList())
-        if external_call["pthread_mutex_init", Int32](
-            Pointer(to=state[].mutex), Int(0)
-        ):
+        if _init_mutex(Pointer(to=state[].mutex)):
             raise Error("Cannot initialize BAM window cache")
         self._owner = state^
         self._p = Pointer(to=self._owner[]).unsafe_origin_cast[

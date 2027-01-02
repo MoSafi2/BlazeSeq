@@ -21,6 +21,29 @@ trait _Task(Deinitable, Movable):
 comptime _Opaque = Array[UInt64, 16]
 
 
+# Mojo accepts one signature per C function in a program. The standard library
+# and other packages pass the attributes as a pointer, which can't be null, so
+# these make a default set instead of passing 0.
+def _init_mutex(mutex: MutPointer[_Opaque, _]) -> Int32:
+    var attr = _Opaque(fill=0)
+    var p = attr.unsafe_ptr()
+    var rc = external_call["pthread_mutexattr_init", Int32](p)
+    if rc == 0:
+        rc = external_call["pthread_mutex_init", Int32](mutex, p)
+        _ = external_call["pthread_mutexattr_destroy", Int32](p)
+    return rc
+
+
+def _init_condition(condition: MutPointer[_Opaque, _]) -> Int32:
+    var attr = _Opaque(fill=0)
+    var p = attr.unsafe_ptr()
+    var rc = external_call["pthread_condattr_init", Int32](p)
+    if rc == 0:
+        rc = external_call["pthread_cond_init", Int32](condition, p)
+        _ = external_call["pthread_condattr_destroy", Int32](p)
+    return rc
+
+
 struct _Lane(Movable):
     var ids: List[Int]
     var head: Int
@@ -221,22 +244,16 @@ struct _Pool(Movable):
         # Keep the exported handle stable through seek and restart.
         debug_assert(not self._state[].active, "Worker pool already active")
         var p = self._ptr()
-        if external_call["pthread_mutex_init", Int32](
-            Pointer(to=p[].mutex), Int(0)
-        ):
+        if _init_mutex(Pointer(to=p[].mutex)):
             raise Error("Cannot initialize reader worker mutex")
-        if external_call["pthread_cond_init", Int32](
-            Pointer(to=p[].work), Int(0)
-        ):
+        if _init_condition(Pointer(to=p[].work)):
             _check(
                 external_call["pthread_mutex_destroy", Int32](
                     Pointer(to=p[].mutex)
                 )
             )
             raise Error("Cannot initialize reader work condition")
-        if external_call["pthread_cond_init", Int32](
-            Pointer(to=p[].completion), Int(0)
-        ):
+        if _init_condition(Pointer(to=p[].completion)):
             _check(
                 external_call["pthread_cond_destroy", Int32](
                     Pointer(to=p[].work)
