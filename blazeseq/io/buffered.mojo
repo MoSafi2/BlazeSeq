@@ -309,8 +309,14 @@ struct BufferedReader[R: Readable = _FileReader](
         var remaining = self._end - from_pos
         var ptr = self._storage.unsafe_ptr()
         # Source and destination can overlap inside this single allocation.
-        _ = external_call["memmove", Int](
-            Int(ptr), Int(ptr.unsafe_offset(from_pos)), remaining
+        # Pointers, as in C: Mojo accepts one signature per C function in a
+        # program. Two into one allocation need the source's origin dropped.
+        _ = external_call["memmove", MutPointer[NoneType, MutUntrackedOrigin]](
+            ptr,
+            ptr.unsafe_offset(from_pos).unsafe_origin_cast[
+                MutUntrackedOrigin
+            ](),
+            remaining,
         )
         if self._head < from_pos:
             self._head = 0
